@@ -387,7 +387,8 @@ AlbumFacts {
   "tracks": 12, "durationSec": 2493, "fans": 1234567,
   "genres": ["Alternative", "Rock"],    // always present, maybe []
   "funFact": "It debuted at number one on the UK Albums Chart.",
-  "funFactUrl": "https://en.wikipedia.org/wiki/AM_(Arctic_Monkeys_album)"
+  "funFactUrl": "https://en.wikipedia.org/wiki/AM_(Arctic_Monkeys_album)",
+  "funFacts": ["It debuted at number one on the UK Albums Chart.", "..."]
 }
 ```
 
@@ -402,7 +403,9 @@ not a disambiguation and its description or opening names an album and the
 artist. `funFact` is one sentence of that opening: the first after the opening
 sentence that tells of records, charts, sales, firsts, awards or controversy,
 else the second, else the first (at most 260 characters); `funFactUrl` is the
-article, for attribution. Each source has about four seconds; one that fails
+article, for attribution. `funFacts` starts with `funFact` and adds up to two
+more sentences of the same opening (remarkable ones first, then the rest in
+order, same length bound), for a poster with room to tell more. Each source has about four seconds; one that fails
 or is slow only leaves its fields out (the answer is still `200`). Answers are
 kept in memory, a few hours per album (a minute after a failure), for at most
 64 albums and 256 tracks. An id that is not a number answers empty facts

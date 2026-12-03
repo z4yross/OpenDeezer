@@ -41,6 +41,8 @@ export interface ApiAlbumFacts {
   /** One remarkable sentence of the album's Wikipedia article, and that article. */
   funFact?: string;
   funFactUrl?: string;
+  /** `funFact` and up to two more sentences of the same opening; newer engines only. */
+  funFacts?: string[];
 }
 
 export interface ApiArtist {

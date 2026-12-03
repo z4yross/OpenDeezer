@@ -153,7 +153,7 @@ function FlowDesktop() {
             </div>
           )}
         </div>
-        {poster && <AlbumNotes />}
+        {poster && <AlbumNotes beside />}
       </div>
       <div className="flow-controls">
         <Transport size={60} />

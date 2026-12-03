@@ -46,6 +46,9 @@ type Facts struct {
 	// FunFactURL is that article, for attribution.
 	FunFact    string `json:"funFact,omitempty"`
 	FunFactURL string `json:"funFactUrl,omitempty"`
+	// FunFacts is FunFact followed by up to two more sentences of the same
+	// opening, remarkable ones first, for a poster with room to tell more.
+	FunFacts []string `json:"funFacts,omitempty"`
 }
 
 // UserAgent is sent to both sources (Wikimedia asks for an identifying one).
@@ -68,6 +71,8 @@ const (
 	maxBody = 1 << 20
 	// maxFact bounds the fun fact, in characters.
 	maxFact = 260
+	// maxFacts bounds FunFacts.
+	maxFacts = 3
 )
 
 // Client looks facts up. The zero value is not usable; call New.
@@ -126,7 +131,10 @@ func (c *Client) ForAlbum(ctx context.Context, albumID string) Facts {
 		return f
 	}
 	if f.RecordType != "single" && f.Title != "" && f.Artist != "" {
-		f.FunFact, f.FunFactURL = c.wikiFact(ctx, f.Title, f.Artist)
+		f.FunFacts, f.FunFactURL = c.wikiFact(ctx, f.Title, f.Artist)
+		if len(f.FunFacts) > 0 {
+			f.FunFact = f.FunFacts[0]
+		}
 	}
 	if ctx.Err() != nil {
 		return f

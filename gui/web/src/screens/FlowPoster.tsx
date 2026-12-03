@@ -4,7 +4,7 @@
  * record's label beside it, as on a museum wall. The lyrics keep their own sheet. The phone has its own poster
  * (FlowMobile); the compact window keeps the plain strip.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import type { CoverRef, Track } from '../data/types';
 import { albumFacts } from '../data/albumFacts';
@@ -17,7 +17,7 @@ import { Icon } from '../components/Icon';
 import { artworkAt } from '../cover/size';
 import { player, useCurrentTrack, usePlayer } from '../state/player';
 import { useLyricsOnScreen } from '../state/lyricsOnScreen';
-import { stagePlan } from './stagePlan';
+import { stagePlanWithNotes } from './stagePlan';
 
 /** Artwork sizes asked for, so a window being resized does not fetch a new picture on every step. */
 const ART_STEPS = [500, 1000];
@@ -132,46 +132,239 @@ function RecordLabel({ height }: { height: number }) {
   );
 }
 
-/* ---------- the album notes, beside the cover ---------- */
+/* ---------- the album notes, beside the cover or under the spread ---------- */
+
+/** The fun fact is cut at an ellipsis rather than dropped, but never to fewer lines than this. */
+const FACT_MIN_LINES = 2;
+/** Nor drawn longer than this: past it the extra sentences and the track list say more. */
+const FACT_MAX_LINES = 6;
+
+/*
+ * Whether the notes beside the cover show the fun fact. When they cannot, the stage gives the notes the room the
+ * spread and the lyric strip leave (stagePlan.ts), so the fun fact has a second home before it is dropped.
+ */
+let besideFact = false;
+const besideListeners = new Set<() => void>();
+
+function setBesideFact(on: boolean): void {
+  if (on === besideFact) return;
+  besideFact = on;
+  besideListeners.forEach((fn) => fn());
+}
+
+function useBesideFact(): boolean {
+  return useSyncExternalStore(
+    (fn) => {
+      besideListeners.add(fn);
+      return () => besideListeners.delete(fn);
+    },
+    () => besideFact,
+    () => false,
+  );
+}
+
+/** Whether `block` sits in the visible first column of `inner` (poster.css wraps what does not fit out of sight). */
+const inFirstColumn = (inner: HTMLElement, block: HTMLElement | null): boolean =>
+  !!block && block.offsetLeft < inner.clientWidth && block.offsetHeight > 0 && block.offsetTop + block.offsetHeight <= inner.clientHeight + 1;
 
 /**
- * The space the title and the actions leave beside the cover (under the buttons on a wide card, right of the
- * cover on a tall one): the album's genres and a line from Wikipedia worth telling. Its blocks are listed most
- * telling first and each shows whole or not at all (poster.css: a block that does not fit wraps out of sight), so
- * the line from Wikipedia goes first when the space is short. Its contents take no height of their own: the
- * notes never push the card into scrolling.
+ * How many lines the first fun fact gets: what the notes' height leaves under the genres, so it shows cut at an
+ * ellipsis rather than not at all where the title and the actions take most of the cover's height. `report` is
+ * told, after each layout, whether the fun fact shows.
  */
-export function AlbumNotes() {
+function useFactLines(inner: RefObject<HTMLElement | null>, key: string, report?: (on: boolean) => void): { lines: number; factFirst: boolean } {
+  const [fit, setFit] = useState({ lines: FACT_MAX_LINES, factFirst: false });
+  const shows = () => {
+    const el = inner.current;
+    if (el && report) report(el.clientHeight > 0 && inFirstColumn(el, el.querySelector<HTMLElement>('.flow-notes-fact')));
+  };
+  useLayoutEffect(() => {
+    const el = inner.current;
+    if (!el) return;
+    const measure = () => {
+      const fact = el.querySelector<HTMLElement>('.flow-notes-fact');
+      const quote = fact?.querySelector<HTMLElement>('blockquote');
+      if (fact && quote) {
+        const genres = el.querySelector<HTMLElement>('.flow-notes-genre');
+        // The genres' height, wherever they sit: measured the same before or after the fact, so the order chosen
+        // below cannot flip back and forth.
+        const genreH = genres ? genres.offsetHeight + parseFloat(getComputedStyle(genres).marginTop) : 0;
+        const lead = genres && genres.dataset.lead === 'true' ? genreH : 0;
+        const css = getComputedStyle(quote);
+        const lh = parseFloat(css.lineHeight) || 22;
+        // The fact's kicker and margins: everything in its block but the quote's lines.
+        const chrome = fact.offsetHeight - quote.offsetHeight + parseFloat(getComputedStyle(fact).marginTop) + parseFloat(css.marginTop);
+        const room = el.clientHeight - chrome - 1;
+        const withGenres = Math.floor((room - lead) / lh);
+        // Too short for the genres and two lines of the fact: the fact goes first, the genres after it (or not at all).
+        const factFirst = lead > 0 && withGenres < FACT_MIN_LINES && Math.floor(room / lh) >= FACT_MIN_LINES;
+        const lines = factFirst ? Math.floor(room / lh) : withGenres;
+        // Under the minimum it is left at the minimum: the block then does not fit and wraps out of sight whole.
+        setFit({ lines: Math.max(FACT_MIN_LINES, Math.min(FACT_MAX_LINES, lines)), factFirst });
+      }
+      shows();
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [key]);
+  // After the clamp is applied: does the fact show now?
+  useLayoutEffect(shows);
+  return fit;
+}
+
+/** How many rows of the album's track list fit the list's box (it takes what the notes leave). */
+function useRowsThatFit(list: RefObject<HTMLElement | null>, count: number): number {
+  const [rows, setRows] = useState(0);
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const measure = () => {
+      const row = el.querySelector<HTMLElement>('li');
+      const h = row?.offsetHeight || 30;
+      setRows(Math.max(0, Math.floor((el.clientHeight + 1) / h)));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [list, count]);
+  return rows;
+}
+
+/** The playing track's album facts, for the notes; nothing for an episode. */
+function useNotesFacts() {
   const track = useCurrentTrack();
   const facts = useResource(track.id && track.kind !== 'episode' ? `albumfacts:${track.id}` : null, (signal) =>
     albumFacts(track, signal),
   ).data;
+  const told = facts?.funFacts.length ? facts.funFacts : facts?.funFact ? [facts.funFact] : [];
+  return { track, facts, told };
+}
+
+/**
+ * What can be told about the album, most telling first: its genres, a line from Wikipedia worth telling, more of
+ * the article, then its tracks with the playing one marked. The line from Wikipedia is cut at an ellipsis to the
+ * lines the space has (two at the least); every other block shows whole or not at all (poster.css: a block that
+ * does not fit wraps out of sight). Its contents take no height of their own: the notes never push the card into
+ * scrolling.
+ *
+ * `beside`: in what the title and the actions leave beside the cover (under the buttons on a wide card, right of
+ * the cover on a tall one). Otherwise in the stage, under the spread, where a wide box puts the words left and the
+ * track list right.
+ */
+export function AlbumNotes({ beside = false, split = false }: { beside?: boolean; split?: boolean }) {
+  const { track, facts, told } = useNotesFacts();
   const genres = facts?.genres.slice(0, 4) ?? [];
-  const fact = facts?.funFact;
-  return (
-    <div className="flow-notes" aria-label="About the album">
-      <div className="flow-notes-in">
-        {genres.length > 0 && (
-          <div className="flow-notes-block">
-            <span className="flow-kicker">{genres.length === 1 ? 'Genre' : 'Genres'}</span>
-            <ul className="flow-notes-genres">
-              {genres.map((g) => (
-                <li key={g}>{g}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {fact && (
-          <figure className="flow-notes-block flow-notes-fact">
+  const list = facts?.list && facts.list.length > 1 ? facts.list : [];
+  const inner = useRef<HTMLDivElement>(null);
+  const listBox = useRef<HTMLOListElement>(null);
+  const { lines, factFirst } = useFactLines(inner, `${told[0] ?? ''}|${genres.join('|')}|${split}`, beside ? setBesideFact : undefined);
+  useEffect(() => (beside ? () => setBesideFact(false) : undefined), [beside]);
+  const fit = useRowsThatFit(listBox, list.length);
+  // A window of the list around the playing track: the one before it, then what comes after.
+  const now = list.findIndex((t) => t.id === track.id);
+  const at = now >= 0 ? now : facts?.place ? facts.place - 1 : -1;
+  const shown = Math.min(fit, list.length);
+  const start = Math.max(0, Math.min(at - 1, list.length - shown));
+  const style = { '--fact-lines': lines } as CSSProperties;
+  const genreBlock = genres.length > 0 && (
+    <div className="flow-notes-block flow-notes-genre" data-lead={beside} style={beside && factFirst ? { order: 1 } : undefined}>
+      <span className="flow-kicker">{genres.length === 1 ? 'Genre' : 'Genres'}</span>
+      <ul className="flow-notes-genres">
+        {genres.map((g) => (
+          <li key={g}>{g}</li>
+        ))}
+      </ul>
+    </div>
+  );
+  // Beside the cover the genres lead; in the stage the notes are there for the fun fact, so it leads.
+  const words = (
+    <>
+      {beside && genreBlock}
+      {told[0] && (
+        <figure className="flow-notes-block flow-notes-fact">
+          <figcaption>
             <span className="flow-kicker">Did you know</span>
-            <blockquote>{fact}</blockquote>
-            <figcaption>From Wikipedia</figcaption>
-          </figure>
-        )}
+            <small>Wikipedia</small>
+          </figcaption>
+          <blockquote>{told[0]}</blockquote>
+        </figure>
+      )}
+      {told.slice(1).map((line) => (
+        <blockquote key={line} className="flow-notes-block flow-notes-more">
+          {line}
+        </blockquote>
+      ))}
+      {!beside && genreBlock}
+    </>
+  );
+  const tracks = list.length > 0 && (
+    <div className="flow-notes-block flow-notes-tracks">
+      <span className="flow-kicker">On the album</span>
+      <ol ref={listBox}>
+        {list.slice(start, start + Math.max(shown, 1)).map((t, i) => {
+          const n = start + i;
+          const playing = n === at;
+          return (
+            <li key={t.id} className={playing ? 'is-now' : undefined} aria-current={playing ? 'true' : undefined}>
+              <button type="button" disabled={playing} onClick={() => player.playTrack(t.id)} aria-label={playing ? `${t.title}, playing` : `Play ${t.title}`}>
+                <span className="flow-notes-n">{playing ? <Icon name="volume" size={14} /> : n + 1}</span>
+                <span className="flow-notes-t">{t.title}</span>
+                <span className="flow-notes-d">{t.duration > 0 ? formatClock(t.duration) : ''}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+  const place = beside ? '' : ' is-stage';
+  if (split && tracks) {
+    return (
+      <div className={`flow-notes${place} is-split`} aria-label="About the album">
+        <div className="flow-notes-col">
+          <div className="flow-notes-in" ref={inner} style={style}>
+            {words}
+          </div>
+        </div>
+        <div className="flow-notes-col">
+          <div className="flow-notes-in">{tracks}</div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className={`flow-notes${place}`} aria-label="About the album">
+      <div className="flow-notes-in" ref={inner} style={style}>
+        {words}
+        {tracks}
       </div>
     </div>
   );
 }
+
+/** Whether the stage should give the notes room: there is a fun fact and the notes beside the cover cannot show it. */
+function useNotesWanted(): boolean {
+  const { told } = useNotesFacts();
+  const beside = useBesideFact();
+  return told.length > 0 && !beside;
+}
+
+/** While the stage shows the notes, the card says so: poster.css hides the ones beside the cover. */
+function useNotesMoved(stage: RefObject<HTMLElement | null>, moved: boolean): void {
+  useLayoutEffect(() => {
+    const flow = stage.current?.closest<HTMLElement>('.flow');
+    if (!flow) return;
+    if (moved) flow.dataset.notes = 'stage';
+    else delete flow.dataset.notes;
+    return () => {
+      delete flow.dataset.notes;
+    };
+  }, [stage, moved]);
+}
+
 
 /* ---------- the artist ---------- */
 
@@ -225,13 +418,36 @@ function useCardCount(box: RefObject<HTMLElement | null>, most: number): number 
 /* ---------- the spread ---------- */
 
 /** Portrait, then the artist with their tracks as small cards, then a hairline and the record's label. */
-function Spread({ height }: { height: number }) {
+/**
+ * The fun fact as a column of the spread, before the record's label: its home on a wide card whose title and
+ * actions leave no height beside the cover and whose stage has none to spare under the spread. Cut at an ellipsis
+ * to the lines the spread's height has.
+ */
+function SpreadFact() {
+  const { told } = useNotesFacts();
+  const column = useRef<HTMLDivElement>(null);
+  const { lines } = useFactLines(column, told[0] ?? '');
+  if (!told[0]) return null;
+  return (
+    <div className="flow-spread-fact" ref={column} style={{ '--fact-lines': lines } as CSSProperties}>
+      <figure className="flow-notes-fact">
+        <figcaption>
+          <span className="flow-kicker">Did you know</span>
+          <small>Wikipedia</small>
+        </figcaption>
+        <blockquote>{told[0]}</blockquote>
+      </figure>
+    </div>
+  );
+}
+
+function Spread({ height, fact = false }: { height: number; fact?: boolean }) {
   const artist = useArtistSpot();
   const column = useRef<HTMLDivElement>(null);
   const cards = useCardCount(column, artist.top.length || 3);
   const style = { '--spread-h': `${height}px`, height } as CSSProperties;
   return (
-    <div className="flow-stage-box flow-spread" style={style}>
+    <div className={`flow-stage-box flow-spread${fact ? ' has-fact' : ''}`} style={style}>
       <Portrait id={artist.id} picture={artist.picture} name={artist.name} />
       <div className="flow-spread-artist" ref={column}>
         <Link className="flow-spread-who" to={`/artist/${artist.id}`}>
@@ -258,6 +474,7 @@ function Spread({ height }: { height: number }) {
           </ul>
         )}
       </div>
+      {fact && <SpreadFact />}
       <RecordLabel height={height} />
     </div>
   );
@@ -291,18 +508,24 @@ function useCardShape(stage: RefObject<HTMLElement | null>): void {
   }, [stage]);
 }
 
+/** Width from which the notes in the stage put the words left and the album's tracks right. */
+const NOTES_SPLIT = 640;
+/** Width from which the spread has room for a column with the fun fact (the artist keeps one track card at least). */
+const SPREAD_FACT_WIDTH = 820;
+
 /**
  * The space under the controls. It takes whatever height the card has left and never more, so the card does not
- * scroll; what shows in it is decided by that height (stagePlan.ts): the spread, the lyric strip, both, or nothing.
+ * scroll; what shows in it is decided by that height (stagePlan.ts): the spread, the lyric strip, both, or nothing,
+ * and the album notes under them when the notes beside the cover cannot show the fun fact.
  */
 export function PosterStage({ strip }: { strip: ReactNode }) {
   const track = useCurrentTrack();
   const ref = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState(0);
+  const [box, setBox] = useState({ height: 0, width: 0 });
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => setHeight(el.clientHeight);
+    const measure = () => setBox({ height: el.clientHeight, width: el.clientWidth });
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -312,13 +535,22 @@ export function PosterStage({ strip }: { strip: ReactNode }) {
   const playing = track.id !== '' && track.kind !== 'episode';
   // The lyrics already on screen in their own sheet or panel: the strip would only repeat them.
   const lyricsElsewhere = useLyricsOnScreen();
-  const plan = stagePlan(height, playing, !lyricsElsewhere);
+  const wanted = useNotesWanted() && playing;
+  const plan = stagePlanWithNotes(box.height, playing, !lyricsElsewhere, wanted);
+  useNotesMoved(ref, plan.notes > 0);
+  // No height for the notes anywhere: on a wide stage the spread gives the fun fact a column of its own.
+  const factInSpread = wanted && plan.notes === 0 && plan.spread > 0 && box.width >= SPREAD_FACT_WIDTH;
   return (
     <div className="flow-stage" ref={ref}>
-      {plan.spread > 0 && <Spread height={plan.spread} />}
+      {plan.spread > 0 && <Spread height={plan.spread} fact={factInSpread} />}
       {plan.strip > 0 && (
         <div className="flow-stage-strip" style={{ height: plan.strip }}>
           {strip}
+        </div>
+      )}
+      {plan.notes > 0 && (
+        <div className="flow-stage-box flow-stage-notes" style={{ height: plan.notes }}>
+          <AlbumNotes split={box.width >= NOTES_SPLIT} />
         </div>
       )}
     </div>

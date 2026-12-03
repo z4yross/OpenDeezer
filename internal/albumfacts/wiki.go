@@ -15,8 +15,8 @@ import (
 // ---- Wikipedia ----
 
 // wikiFact tries the titles an album's article usually has, most precise
-// first, and takes a sentence of the first page that reads as that album.
-func (c *Client) wikiFact(ctx context.Context, album, artist string) (fact, pageURL string) {
+// first, and takes a few sentences of the first page that reads as that album.
+func (c *Client) wikiFact(ctx context.Context, album, artist string) (facts []string, pageURL string) {
 	pctx, cancel := context.WithTimeout(ctx, phaseTimeout)
 	defer cancel()
 	name := baseTitle(album)
@@ -26,19 +26,19 @@ func (c *Client) wikiFact(ctx context.Context, album, artist string) (fact, page
 		name,
 	} {
 		if pctx.Err() != nil {
-			return "", ""
+			return nil, ""
 		}
 		if f, u, ok := c.wikiPage(pctx, title, artist); ok {
 			return f, u
 		}
 	}
-	return "", ""
+	return nil, ""
 }
 
-func (c *Client) wikiPage(ctx context.Context, title, artist string) (fact, pageURL string, ok bool) {
+func (c *Client) wikiPage(ctx context.Context, title, artist string) (facts []string, pageURL string, ok bool) {
 	b, status, err := c.get(ctx, c.wikiURL+"/"+wikiPath(title))
 	if err != nil || status != http.StatusOK {
-		return "", "", false
+		return nil, "", false
 	}
 	var p struct {
 		Type        string `json:"type"`
@@ -51,20 +51,20 @@ func (c *Client) wikiPage(ctx context.Context, title, artist string) (fact, page
 		} `json:"content_urls"`
 	}
 	if json.Unmarshal(b, &p) != nil || p.Type == "disambiguation" || p.Extract == "" {
-		return "", "", false
+		return nil, "", false
 	}
 	if !aboutAlbum(p.Description+" "+p.Extract, artist) {
-		return "", "", false
+		return nil, "", false
 	}
-	fact = funFact(p.Extract)
-	if fact == "" {
-		return "", "", false
+	facts = funFacts(p.Extract)
+	if len(facts) == 0 {
+		return nil, "", false
 	}
 	page := p.ContentURLs.Desktop.Page
 	if !strings.HasPrefix(page, "https://") {
 		page = ""
 	}
-	return fact, page, true
+	return facts, page, true
 }
 
 // aboutAlbum: the page calls itself an album and names the artist.
@@ -142,6 +142,42 @@ func funFact(extract string) string {
 		return all[1]
 	}
 	return clip(all[0])
+}
+
+// funFacts is funFact, then up to maxFacts-1 more sentences after the opening
+// one that fit maxFact: remarkable ones first, the rest in article order.
+func funFacts(extract string) []string {
+	first := funFact(extract)
+	if first == "" {
+		return nil
+	}
+	out := []string{first}
+	all := sentences(extract)
+	if len(all) < 2 {
+		return out
+	}
+	fits := func(s string) bool { n := utf8.RuneCountInString(s); return n >= 20 && n <= maxFact }
+	for _, pass := range []bool{true, false} {
+		for _, s := range all[1:] {
+			if len(out) >= maxFacts {
+				return out
+			}
+			if s == first || !fits(s) || remarkable.MatchString(s) != pass || contains(out, s) {
+				continue
+			}
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 // sentences splits text after ".", "!" or "?" followed by a space and a

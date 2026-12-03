@@ -34,6 +34,17 @@ export interface AlbumFacts {
   /** One sentence from the album's Wikipedia article, and that article. */
   funFact?: string;
   funFactUrl?: string;
+  /** The fun fact, then up to two more sentences of the article, for a poster with room to tell more. */
+  funFacts: string[];
+  /** The album's tracks in order, when known: the notes list them with the playing one marked. */
+  list?: AlbumTrack[];
+}
+
+export interface AlbumTrack {
+  id: string;
+  title: string;
+  /** Seconds. */
+  duration: number;
 }
 
 const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -41,10 +52,19 @@ const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.tri
 function demoFacts(track: Track): AlbumFacts {
   const album = track.albumId ? findAlbum(track.albumId) : undefined;
   const genres = mockGenresOf(track.artistId).map((g) => g.name);
-  if (!album) return { genres };
+  if (!album) return { genres, funFacts: [] };
   const at = album.trackIds.indexOf(track.id);
+  const notes = mockAlbumNotes(album.id);
+  const funFacts = notes?.funFacts ?? [];
   return {
-    ...mockAlbumNotes(album.id),
+    released: notes?.released,
+    label: notes?.label,
+    funFact: funFacts[0],
+    funFacts,
+    list: album.trackIds.map((id) => {
+      const t = getTrack(id);
+      return { id, title: t.title, duration: t.duration };
+    }),
     id: album.id,
     year: album.year,
     tracks: album.trackIds.length,
@@ -62,7 +82,9 @@ export function yearOf(date: string | undefined): number | undefined {
 
 /** The facts the route sent, in the poster's shape. */
 export function fromApi(f: ApiAlbumFacts | null): AlbumFacts {
-  if (!f) return { genres: [] };
+  if (!f) return { genres: [], funFacts: [] };
+  const funFacts = (f.funFacts ?? []).filter(Boolean);
+  if (!funFacts.length && f.funFact) funFacts.push(f.funFact);
   return {
     id: f.albumId || undefined,
     year: yearOf(f.releaseDate),
@@ -73,6 +95,7 @@ export function fromApi(f: ApiAlbumFacts | null): AlbumFacts {
     genres: f.genres ?? [],
     funFact: f.funFact || undefined,
     funFactUrl: f.funFactUrl || undefined,
+    funFacts,
   };
 }
 
@@ -102,6 +125,7 @@ async function liveFacts(track: Track, signal: AbortSignal): Promise<AlbumFacts>
     tracks: facts.tracks ?? tracks.length,
     length: facts.length ?? tracks.reduce((sum, t) => sum + Math.max(0, t.durationMs) / 1000, 0),
     place: at >= 0 ? at + 1 : undefined,
+    list: tracks.map((t) => ({ id: t.id, title: t.name, duration: Math.max(0, t.durationMs) / 1000 })),
   };
 }
 

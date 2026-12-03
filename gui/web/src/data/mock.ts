@@ -539,16 +539,24 @@ const genresByArtist: Record<string, { id: string; name: string }[]> = {
 export const mockGenresOf = (artistId: string): { id: string; name: string }[] => genresByArtist[artistId] ?? [];
 
 /** What the engine's album facts route would add for a few demo albums (release date, label, a Wikipedia line). */
-const albumNotes: Record<string, { released: string; label: string; funFact?: string }> = {
+const albumNotes: Record<string, { released: string; label: string; funFacts?: string[] }> = {
   'low-tide-sessions': {
     released: '2019-09-27',
     label: 'Harbour Wall Records',
-    funFact: 'It was recorded live to tape over one weekend in a disused ferry terminal, with the tide audible on three of its tracks.',
+    funFacts: [
+      'It was recorded live to tape over one weekend in a disused ferry terminal, with the tide audible on three of its tracks.',
+      'The band slept in the ticket hall and cooked on a camping stove between takes.',
+      'Its closing track was the only one cut in a single take, at low tide on the Sunday morning.',
+    ],
   },
-  'salt-and-static': { released: '2022-03-11', label: 'Glasshouse Music', funFact: 'It was the first record of the label to reach the national folk chart.' },
+  'salt-and-static': {
+    released: '2022-03-11',
+    label: 'Glasshouse Music',
+    funFacts: ['It was the first record of the label to reach the national folk chart.', 'Half of its songs began as voice notes recorded on a night train.'],
+  },
   'marble-hour': { released: '2021-10-01', label: 'Northline' },
   'night-bus-north': { released: '2017-02-17', label: 'Northline' },
-  ceniza: { released: '2023-05-05', label: 'Ferran Discos', funFact: 'Every song was written in a single night after a power cut in Valencia.' },
+  ceniza: { released: '2023-05-05', label: 'Ferran Discos', funFacts: ['Every song was written in a single night after a power cut in Valencia.'] },
 };
 
 export const mockAlbumNotes = (albumId: string) => albumNotes[albumId];

@@ -207,6 +207,21 @@ func TestFunFact(t *testing.T) {
 	}
 }
 
+func TestFunFacts(t *testing.T) {
+	in := "X is an album by Y. It is short. It was recorded in a barn in two days. Its cover shows a red horse. It sold a million copies in Japan."
+	want := []string{"It was recorded in a barn in two days.", "It sold a million copies in Japan.", "Its cover shows a red horse."}
+	got := funFacts(in)
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("funFacts = %q, want %q", got, want)
+	}
+	if got := funFacts("X is an album by Y."); len(got) != 1 || got[0] != "X is an album by Y." {
+		t.Errorf("one sentence = %q", got)
+	}
+	if got := funFacts(""); got != nil {
+		t.Errorf("empty = %q", got)
+	}
+}
+
 func TestFold(t *testing.T) {
 	if !aboutAlbum("Lemonade is the sixth studio album by Beyonce.", "Beyoncé") {
 		t.Error("accent fold")

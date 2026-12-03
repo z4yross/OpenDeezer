@@ -42,3 +42,29 @@ export function stagePlan(height: number, spread = true, lyrics = true): StagePl
   }
   return { spread: Math.min(SPREAD_MAX, h), strip: 0 };
 }
+
+/** Smallest height the album notes get in the stage: a hairline, the fun fact's kicker and two lines of it. */
+export const NOTES_MIN = 120;
+
+export interface StagePlanWithNotes extends StagePlan {
+  /** Height of the album notes under the spread (or the strip), or 0 when they do not show there. */
+  notes: number;
+}
+
+/**
+ * The plan when the album notes want room in the stage too (`notes`: the notes beside the cover cannot show the
+ * fun fact). They take what the spread and the strip leave, last; when that is short of NOTES_MIN, the spread
+ * gives up height down to its smallest, never the strip. Still all or nothing: no room, no notes.
+ */
+export function stagePlanWithNotes(height: number, spread = true, lyrics = true, notes = false): StagePlanWithNotes {
+  const h = Math.max(0, Math.floor(height));
+  const base = stagePlan(h, spread, lyrics);
+  if (!notes) return { ...base, notes: 0 };
+  const used = base.spread + base.strip + (base.spread && base.strip ? STAGE_GAP : 0);
+  const left = h - used - (used > 0 ? STAGE_GAP : 0);
+  if (left >= NOTES_MIN) return { ...base, notes: left };
+  // `left` is negative when the spread fills the stage: the gap before the notes is owed too.
+  const short = NOTES_MIN - left;
+  if (base.spread - short >= SPREAD_MIN) return { ...base, spread: base.spread - short, notes: NOTES_MIN };
+  return { ...base, notes: 0 };
+}
