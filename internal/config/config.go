@@ -396,6 +396,45 @@ func SaveDiscordSettings(d DiscordSettings) error {
 	return writeFile("discord.json", string(b))
 }
 
+// AmbientSettings is the persisted "ambient lights" switch (ambient.json in
+// the config dir): while on, the engine publishes the colours of the playing
+// cover for a home automation integration to put on the owner's lights.
+type AmbientSettings struct {
+	Enabled bool `json:"enabled"`
+}
+
+// LoadAmbientSettings reads ambient.json. Off when the file is missing,
+// unreadable, unparseable or has no boolean "enabled": the lights only follow
+// the music when the owner said so.
+func LoadAmbientSettings() AmbientSettings {
+	for _, dir := range configDirs() {
+		b, err := os.ReadFile(filepath.Join(dir, "ambient.json"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return AmbientSettings{}
+		}
+		var v struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if err := json.Unmarshal(b, &v); err != nil || v.Enabled == nil {
+			return AmbientSettings{}
+		}
+		return AmbientSettings{Enabled: *v.Enabled}
+	}
+	return AmbientSettings{}
+}
+
+// SaveAmbientSettings writes ambient.json atomically (writeFile).
+func SaveAmbientSettings(a AmbientSettings) error {
+	b, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	return writeFile("ambient.json", string(b))
+}
+
 // LoadLanguage returns the persisted UI language code (e.g. "fr", "zh"), from
 // $OPENDEEZER_LANG or ~/.config/opendeezer/language.txt. An empty result means
 // "auto" — the caller should fall back to locale detection. Shared across every

@@ -732,6 +732,8 @@ func (h *Handler) routes() {
 	})
 	h.handle("GET /api/discord", h.discordGet)
 	h.handle("PATCH /api/discord", h.discordPatch)
+	h.handle("GET /api/ambient", h.ambientGet)
+	h.handle("PATCH /api/ambient", h.ambientPatch)
 
 	// ---- Connect: the owner's other devices (connect.go; the web host
 	// serves these to the desktop UI only) ----
