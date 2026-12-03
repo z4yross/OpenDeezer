@@ -40,6 +40,11 @@ func upgradeArtworkURL(u string) string {
 	return u
 }
 
+// LargeArtworkURL returns the 500x500 variant of a Deezer artwork URL (the
+// size used for embedded covers and the Discord presence image). URLs that
+// carry no known size are returned unchanged.
+func LargeArtworkURL(u string) string { return upgradeArtworkURL(u) }
+
 func defaultArtworkFetcher(ctx context.Context, url string) ([]byte, error) {
 	if url == "" {
 		return nil, nil

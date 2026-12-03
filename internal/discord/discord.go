@@ -1,12 +1,14 @@
 // Package discord publishes the now-playing track to Discord as Rich Presence
 // ("Listening to …") over Discord's local IPC socket. It needs a Discord
-// application client id (configure via $OPENDEEZER_DISCORD_APP_ID or
-// ~/.config/opendeezer/discord-app-id.txt); with none set it is a no-op.
+// application client id (configure via $OPENDEEZER_DISCORD_APP_ID,
+// discord-app-id.txt in the config dir, or the build-time default in
+// internal/config); with none set it is a no-op.
 //
 // Connection is best-effort and lazy: all IPC work runs on a dedicated worker
 // goroutine fed by Update, so the caller (the Bubble Tea update loop) never
-// blocks on a dial or a wedged Discord. Works on macOS/Linux (unix socket);
-// Windows (named pipe) is currently a no-op.
+// blocks on a dial or a wedged Discord. Works on macOS/Linux (unix socket
+// discord-ipc-N) and Windows (named pipe \\?\pipe\discord-ipc-N, see
+// conn_windows.go).
 package discord
 
 import (
@@ -17,6 +19,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +34,14 @@ type State struct {
 	Album      string
 	PositionMS int64
 	DurationMS int64
+
+	// CoverURL is the album cover shown as the large image. Only an https URL
+	// of at most maxImageURL bytes is used; anything else (empty, a local
+	// file, a data: URL) falls back to the "opendeezer" app asset.
+	CoverURL string
+	// TrackID is the Deezer track id. A numeric id adds an "Open in Deezer"
+	// button; leave it empty for podcast episodes and local files.
+	TrackID string
 }
 
 // Presence publishes State to Discord and is closed on shutdown.
@@ -51,6 +62,16 @@ const (
 const (
 	ipcTimeout       = 2 * time.Second  // dial / read READY / write frame
 	reconnectBackoff = 15 * time.Second // gap between failed connect attempts
+)
+
+// Discord activity limits and defaults.
+const (
+	defaultLargeImage = "opendeezer" // art asset key of the Discord application
+	maxImageURL       = 256          // large_image length limit
+	maxButtonLabel    = 32
+	maxButtonURL      = 512
+	openInDeezerLabel = "Open in Deezer"
+	deezerTrackURL    = "https://www.deezer.com/track/"
 )
 
 var errNoIPC = errors.New("discord: no IPC socket")
@@ -176,7 +197,7 @@ func (r *richPresence) push(s State) {
 // throttleKey identifies a presence-visible state; timestamps are excluded.
 func throttleKey(s State) string {
 	return s.Status + "|" + s.Title + "|" + s.Artist + "|" + s.Album + "|" +
-		strconv.FormatInt(s.DurationMS, 10)
+		strconv.FormatInt(s.DurationMS, 10) + "|" + s.CoverURL + "|" + s.TrackID
 }
 
 // positionJumped reports whether the reported position has drifted from where
@@ -307,9 +328,12 @@ func (r *richPresence) activityFrame(s State) []byte {
 		"type":    2, // Listening
 		"details": pad2(trim(s.Title, 128)),
 		"assets": map[string]any{
-			"large_image": "opendeezer",
-			"large_text":  firstNonEmpty(s.Album, "OpenDeezer"),
+			"large_image": largeImage(s.CoverURL),
+			"large_text":  pad2(trim(firstNonEmpty(s.Album, "OpenDeezer"), 128)),
 		},
+	}
+	if b := buttons(s.TrackID); b != nil {
+		act["buttons"] = b
 	}
 	if s.Artist != "" {
 		act["state"] = trim("by "+s.Artist, 128)
@@ -377,6 +401,48 @@ func readFrame(r io.Reader) (int32, []byte, error) {
 }
 
 // ---- helpers ----
+
+// largeImage returns the cover URL when Discord can show it (an https URL
+// within the length limit, no whitespace), else the application's art asset.
+func largeImage(cover string) string {
+	if strings.HasPrefix(cover, "https://") && len(cover) > len("https://") &&
+		len(cover) <= maxImageURL && !strings.ContainsAny(cover, " \t\r\n") {
+		return cover
+	}
+	return defaultLargeImage
+}
+
+// buttons returns the activity buttons for a track: "Open in Deezer" when the
+// id is a Deezer track id (all digits, not zero), else nil. Discord allows at
+// most two buttons, labels of 1..32 chars and URLs of 1..512 chars.
+func buttons(trackID string) []map[string]string {
+	if !isNumericID(trackID) {
+		return nil
+	}
+	u := deezerTrackURL + trackID
+	if len(u) > maxButtonURL || len(openInDeezerLabel) > maxButtonLabel {
+		return nil
+	}
+	return []map[string]string{{"label": openInDeezerLabel, "url": u}}
+}
+
+// isNumericID reports whether id is a positive decimal Deezer id. Local files
+// and other non-Deezer sources use ids that are not all digits.
+func isNumericID(id string) bool {
+	if id == "" || len(id) > 20 {
+		return false
+	}
+	zero := true
+	for _, c := range id {
+		if c < '0' || c > '9' {
+			return false
+		}
+		if c != '0' {
+			zero = false
+		}
+	}
+	return !zero
+}
 
 func trim(s string, n int) string {
 	if len(s) <= n {
