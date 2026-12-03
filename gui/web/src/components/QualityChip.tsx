@@ -46,7 +46,7 @@ export function QualityChip() {
   }
 
   return (
-    <div className="quality status-wide" ref={root}>
+    <div className="chip-pop status-wide" ref={root}>
       <button
         type="button"
         className={`chip${open ? ' is-open' : ''}`}
@@ -60,7 +60,7 @@ export function QualityChip() {
         {label}
       </button>
       {open && (
-        <div className="sheet quality-menu" id={menuId} role="radiogroup" aria-label="Stream quality">
+        <div className="sheet chip-menu" id={menuId} role="radiogroup" aria-label="Stream quality">
           {settings.qualities.map((q) => (
             <button
               key={q}
@@ -77,7 +77,7 @@ export function QualityChip() {
               <small>{hints[q] ?? ''}</small>
             </button>
           ))}
-          <p className="quality-note">Applies from the next track.</p>
+          <p className="chip-menu-note">Applies from the next track.</p>
         </div>
       )}
     </div>

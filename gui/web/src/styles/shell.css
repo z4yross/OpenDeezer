@@ -891,18 +891,18 @@
   }
 }
 
-/* ---------- quality chip and its menu ---------- */
+/* ---------- chips that open a small menu (quality, sleep timer) ---------- */
 
-.quality {
+.chip-pop {
   position: relative;
   display: inline-flex;
 }
 
-.quality > .chip {
+.chip-pop > .chip {
   cursor: pointer;
 }
 
-.quality-menu {
+.chip-menu {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
@@ -915,7 +915,7 @@
   border-radius: var(--radius-card);
 }
 
-.quality-menu > button {
+.chip-menu > button {
   display: grid;
   gap: 2px;
   padding: 9px 12px;
@@ -924,20 +924,20 @@
   white-space: normal;
 }
 
-.quality-menu > button:hover {
+.chip-menu > button:hover {
   background: var(--glass-chip);
 }
 
-.quality-menu > button.is-on {
+.chip-menu > button.is-on {
   background: var(--primary);
   color: var(--on-light);
 }
 
-.quality-menu small {
+.chip-menu small {
   opacity: 0.75;
 }
 
-.quality-note {
+.chip-menu-note {
   padding: 6px 12px 2px;
   font-size: 0.8em;
   opacity: 0.7;

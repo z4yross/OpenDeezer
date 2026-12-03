@@ -3,6 +3,7 @@ import { createContext, useContext } from 'react';
 import type { CSSProperties } from 'react';
 import { artistOf } from '../data/catalog';
 import { QualityChip } from './QualityChip';
+import { SleepChip } from './SleepChip';
 import { percent } from '../data/format';
 import { source } from '../data/useResource';
 import { Link, goBack, navigate, useCanGoBack } from '../router';
@@ -165,7 +166,6 @@ export function MoodChips() {
 export function TopBar({ route }: { route: Route }) {
   const output = useOutput();
   const preset = useEqPreset();
-  const sleep = usePlayer((s) => s.sleep);
   return (
     <header className="topbar">
       <Link to="/" className="wordmark">
@@ -184,10 +184,7 @@ export function TopBar({ route }: { route: Route }) {
           <Icon name="device" />
           {output.short}
         </button>
-        <Link className="chip status-wide" to="/settings" aria-label={`Sleep timer: ${sleep}`}>
-          <Icon name="moon" />
-          {sleep}
-        </Link>
+        <SleepChip />
         <Link className="chip" to="/settings" aria-label={`Equalizer: ${preset.name}`}>
           <Icon name="eq" />
           {preset.name}
