@@ -78,3 +78,30 @@ func (c *Client) SearchTracks(artist, title string) ([]Track, error) {
 	}
 	return out, nil
 }
+
+// SearchArtists searches artists only (public REST /search/artist), best
+// matches first. Used to match an artist name from another service.
+func (c *Client) SearchArtists(name string, limit int) ([]ArtistInfo, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, fmt.Errorf("empty search")
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 10
+	}
+	b, err := c.restGet(fmt.Sprintf("/search/artist?q=%s&limit=%d", url.QueryEscape(name), limit))
+	if err != nil {
+		return nil, err
+	}
+	var r struct {
+		Data []restArtistDTO `json:"data"`
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, err
+	}
+	out := make([]ArtistInfo, 0, len(r.Data))
+	for _, a := range r.Data {
+		out = append(out, a.toArtistInfo())
+	}
+	return out, nil
+}

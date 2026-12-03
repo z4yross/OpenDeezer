@@ -154,7 +154,11 @@ export function QueueList() {
                   {track.title}
                 </button>
                 {track.isNew && <NewBadge />}
-                <small>{artistOf(track).name}</small>
+                <small>
+                  {artistOf(track).name}
+                  {/* A varied Flow says which lane sent the row. */}
+                  {track.lane && <span className="queue-lane"> · from {track.lane}</span>}
+                </small>
               </div>
               <span className="queue-time">{formatClock(track.duration)}</span>
               <MoreButton label={track.title} />

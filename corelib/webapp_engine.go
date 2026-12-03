@@ -76,6 +76,7 @@ func newWebServer(cfg webhost.Config) (*webhost.Server, *webEngine) {
 			cfg.StateDir = dir
 		}
 	}
+	servePort.Store(int32(cfg.Port))
 	h := webhost.New(cfg)
 	if old := webHandler.Swap(h); old != nil {
 		old.Close()
@@ -335,6 +336,7 @@ func resetPlayback() {
 	queueMu.Unlock()
 	clearEnginePreload()
 	setCurrentTrack(deezer.Track{})
+	lanesForget() // a varied Flow's state and profile sessions go with the session
 }
 
 // Logout ends the session everywhere in the process: playback, the queue, the
@@ -593,6 +595,8 @@ func (e *webEngine) PlayerState() webapi.PlayerState {
 	st.QueueSource = queueSource(engineQ.Source())
 	queueMu.Unlock()
 	st.BlocklistVersion = blockVersion()
+	st.Private = privateState()
+	st.MixesVersion = mixesVersion()
 
 	if cur, kind := currentTrackSnapshot(); cur.ID != "" {
 		t := bridge.FromTrack(cur)
@@ -678,6 +682,12 @@ func (e *webEngine) Play(req webapi.PlayRequest) error {
 		src = queue.Source{Kind: queue.SourceMixArtist, ID: req.MixArtistID}
 	case req.Flow:
 		src = queue.Source{Kind: queue.SourceFlow}
+	case req.MixID != "":
+		// A varied Flow (webapp_flowlanes.go): its lanes start from scratch.
+		if err := lanesStart(c, req.MixID); err != nil {
+			return err
+		}
+		src = queue.Source{Kind: queue.SourceFlowLanes, ID: req.MixID}
 	}
 	// Flow and the mixes are endless: the source is remembered on the queue
 	// and the refiller keeps it topped up (webapp_endless.go).
@@ -715,7 +725,8 @@ func withAudio(fn func()) error {
 	return nil
 }
 
-func (e *webEngine) Pause() error       { return withAudio(func() { DZPause() }) }
+func (e *webEngine) Pause() error { return withAudio(func() { DZPause() }) }
+
 // Resume and TogglePause act on the group's session where it is when another
 // Connect device holds it (connectResume).
 func (e *webEngine) Resume() error      { return withAudio(func() { connectResume(false) }) }
@@ -1090,7 +1101,11 @@ var reportPlay = func(c *deezer.Client, id string) { _ = c.NowPlaying(id) }
 // DZPlay, so this is the only report for the play. NowPlaying honours the
 // user's adsDisabled opt-out itself.
 func engineTrackStarted(t deezer.Track) {
-	if c := curClient(); c != nil && t.ID != "" {
+	// Private mode and mixes that do not learn are not reported
+	// (webapp_private.go); likes are separate and still go out. The decision
+	// is taken now and kept for the track's history entry.
+	private := stampPrivate(t)
+	if c := curClient(); c != nil && t.ID != "" && !private {
 		go reportPlay(c, t.ID) // best-effort, off the play path (like DZPlay)
 	}
 	kickPreload()

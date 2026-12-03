@@ -493,6 +493,8 @@ export const remotePlayer: PlaybackActions = {
         return startOn({ mixArtistId: ref.id }, ref.label);
       case 'trackMix':
         return startOn({ mixTrackId: ref.id }, ref.label);
+      case 'mix':
+        return startOn({ mixId: ref.id }, ref.label);
       case 'episode':
         return startOn({ episodeId: ref.id, durationMs: ref.durationMs ?? 0 }, ref.label);
       case 'artist':

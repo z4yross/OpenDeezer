@@ -1,9 +1,10 @@
 /** App chrome: top bar, dock, mobile bar and the mini now-playing bar. */
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useEffect } from 'react';
 import type { CSSProperties } from 'react';
 import { artistOf } from '../data/catalog';
 import { useControlled } from '../state/connect';
 import { ConnectChip, HolderNote } from './Connect';
+import { PrivateBadge } from './PrivateChip';
 import { ProfileChip } from './ProfileSwitch';
 import { QualityChip } from './QualityChip';
 import { SleepChip } from './SleepChip';
@@ -12,6 +13,7 @@ import { titleParts, withNotes } from '../data/titleParts';
 import { source } from '../data/useResource';
 import { Link, goBack, navigate, useCanGoBack } from '../router';
 import type { Route } from '../router';
+import { mixes, useMixes } from '../state/mixes';
 import { useIsDevice } from '../state/session';
 import { player, useCurrentTrack, useDuration, useEqPreset, useOutput, usePlayer } from '../state/player';
 import { KeepToggle } from './bits';
@@ -62,6 +64,8 @@ export const sections: Section[] = [
 export function sectionOf(route: Route): string {
   const head = route.segments[0] ?? 'flow';
   if (head === 'album' || head === 'playlist') return 'kept';
+  // The mixes are Flow's.
+  if (head === 'mixes') return 'flow';
   return sections.some((s) => s.id === head) ? head : '';
 }
 
@@ -74,6 +78,8 @@ const underMore = ['charts', 'podcasts', 'history', 'downloads', 'settings', 're
 export function parentOf(route: Route, mobile: boolean): string {
   const head = route.segments[0] ?? '';
   if (head === 'lyrics') return '/';
+  // The mixes are reached from Flow; an open editor goes back to the list.
+  if (head === 'mixes') return route.segments.length > 1 ? '/mixes' : '/';
   if (head === 'album' || head === 'playlist') return '/kept';
   if (mobile && underMore.includes(head)) return '/more';
   if (head === 'podcasts' && route.segments.length > 1) return '/podcasts';
@@ -145,26 +151,53 @@ export function SearchField({ route, autoFocus = false, short = false }: { route
   );
 }
 
-/** Flow and its moods. Lives at the top of the Flow screen; the top bar is the search field's. */
+/** A saved varied Flow: its lanes interleaved, played by the engine. */
+export function startMix(id: string, name: string): void {
+  player.play({ kind: 'mix', id, label: name });
+  navigate('/');
+}
+
+/**
+ * Flow, its moods and the listener's saved mixes. Lives at the top of the Flow screen; the top bar is the search
+ * field's. Mixes are the computer's: a joined device sees Flow only.
+ */
 export function MoodChips() {
   const playingFrom = usePlayer((s) => s.source);
+  const device = useIsDevice();
+  const saved = useMixes((s) => s.data.mixes);
+  useEffect(() => {
+    if (!device) mixes.ensure();
+  }, [device]);
+  const moods = source.flowMoods();
+  const moodChip = (mood: { id: string; label: string }) => {
+    const on = playingFrom === mood.label;
+    return (
+      <button key={mood.id} type="button" className={`chip${on ? ' is-on' : ''}`} aria-pressed={on} onClick={() => startStation(mood.id, mood.label)}>
+        {mood.id === 'flow' && <Icon name="flow" />}
+        {mood.label}
+      </button>
+    );
+  };
   return (
     <div className="moods" role="group" aria-label="What Flow sends">
-      {source.flowMoods().map((mood) => {
-        const on = playingFrom === mood.label;
-        return (
-          <button
-            key={mood.id}
-            type="button"
-            className={`chip${on ? ' is-on' : ''}`}
-            aria-pressed={on}
-            onClick={() => startStation(mood.id, mood.label)}
-          >
-            {mood.id === 'flow' && <Icon name="flow" />}
-            {mood.label}
-          </button>
-        );
-      })}
+      {/* Flow first, then the way to the mixes: a long row is clipped at its end, never there. */}
+      {moods.slice(0, 1).map(moodChip)}
+      {!device && (
+        <Link className="chip" to="/mixes" aria-label="Mixes: make and edit your own Flow mixes" title="Your mixes">
+          <Icon name="plus" />
+          Mixes
+        </Link>
+      )}
+      {!device &&
+        (saved ?? []).map((mix) => {
+          const on = playingFrom === mix.name;
+          return (
+            <button key={mix.id} type="button" className={`chip${on ? ' is-on' : ''}`} aria-pressed={on} onClick={() => startMix(mix.id, mix.name)}>
+              {mix.name}
+            </button>
+          );
+        })}
+      {moods.slice(1).map(moodChip)}
     </div>
   );
 }
@@ -196,6 +229,7 @@ export function TopBar({ route }: { route: Route }) {
             <span className="chip-label">{output.short}</span>
           </button>
         )}
+        <PrivateBadge />
         <ConnectChip />
         <SleepChip />
         {!device && !remote && (

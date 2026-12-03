@@ -141,7 +141,7 @@ export const mockPlayer: PlayerActions = {
   play(ref): void {
     const byArtist = () => tracks.filter((t) => t.artistId === ref.id).map((t) => t.id);
     let ids: string[] = [];
-    if (ref.kind === 'flow') ids = flowQueue;
+    if (ref.kind === 'flow' || ref.kind === 'mix') ids = flowQueue;
     else if (ref.kind === 'station') ids = stations.find((s) => s.id === ref.id)?.trackIds ?? playlists.find((p) => p.id === ref.id)?.trackIds ?? [];
     else if (ref.kind === 'album') ids = albums.find((a) => a.id === ref.id)?.trackIds ?? [];
     else if (ref.kind === 'playlist') ids = playlists.find((p) => p.id === ref.id)?.trackIds ?? [];
@@ -150,7 +150,7 @@ export const mockPlayer: PlayerActions = {
     else if (ref.kind === 'trackMix') ids = [ref.id, ...flowQueue.filter((id) => id !== ref.id)];
     else if (ref.kind === 'episode') ids = [ref.id];
     mockPlayer.playQueue(ids, ref.index ?? 0, ref.label);
-    if (ids.length > 0) set({ endless: ref.kind === 'flow' || ref.kind === 'station' || ref.kind === 'artistMix' || ref.kind === 'trackMix' });
+    if (ids.length > 0) set({ endless: ref.kind === 'flow' || ref.kind === 'station' || ref.kind === 'mix' || ref.kind === 'artistMix' || ref.kind === 'trackMix' });
   },
 
   clearUpNext(): void {

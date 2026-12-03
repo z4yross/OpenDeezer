@@ -607,15 +607,21 @@ type restTrackDTO struct {
 	ISRC         string     `json:"isrc"`
 	Artist       restArtist `json:"artist"`
 	Album        struct {
-		Title       string `json:"title"`
-		CoverMedium string `json:"cover_medium"`
+		ID          json.Number `json:"id"`
+		Title       string      `json:"title"`
+		CoverMedium string      `json:"cover_medium"`
 	} `json:"album"`
 }
 
 func (r restTrackDTO) toTrack() Track {
 	durSec, _ := r.Duration.Int64()
 	pos, _ := r.TrackPosition.Int64()
+	albumID := r.Album.ID.String()
+	if albumID == "0" {
+		albumID = ""
+	}
 	return Track{
+		AlbumID:     albumID,
 		ID:          r.ID.String(),
 		Name:        r.Title,
 		DurationMS:  durSec * 1000,

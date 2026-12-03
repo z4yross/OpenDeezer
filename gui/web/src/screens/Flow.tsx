@@ -10,6 +10,7 @@ import { titleParts, versionLine } from '../data/titleParts';
 import { Cover, coverReady } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import { NotForMeChip } from '../components/NotForMe';
+import { PrivateChip } from '../components/PrivateChip';
 import { AlbumNotes, PosterStage, useSharpCover } from './FlowPoster';
 import { useLocalName } from '../components/OutputSwitch';
 import { lyricsBadge, useCurrentLyric, useLyrics } from '../components/panels';
@@ -110,6 +111,7 @@ function FlowDesktop() {
       {poster && <Bleed cover={bleed} className="flow-poster-bleed" />}
       <div className="flow-top">
         <MoodChips />
+        <PrivateChip />
         <NotForMeChip />
         {narrowTall && <SheetButtons />}
       </div>
@@ -120,7 +122,7 @@ function FlowDesktop() {
           </span>
         </AlbumLink>
         <div className="flow-info">
-          {poster && track.reasonShort && <p className="flow-eyebrow">{track.reasonShort}</p>}
+          {poster && (track.reasonShort || track.lane) && <p className="flow-eyebrow">{track.reasonShort || `from ${track.lane}`}</p>}
           <FitTitle text={parts.main} full={track.title} />
           {versionLine(parts) && <p className="title-version">{versionLine(parts)}</p>}
           <div className={`flow-by${parts.feat ? ' title-by' : ''}`}>
@@ -333,6 +335,7 @@ function FlowMobile() {
         {source || 'Flow'}
       </span>
       <span className="spacer" />
+      <PrivateChip look="compact" />
       <NotForMeChip look="compact" />
       {format && <span className="chip">{format.split(' ')[0]}</span>}
       <Link to="/search" className="icon-btn" aria-label="Search">
@@ -374,8 +377,8 @@ function FlowMobile() {
           )}
         </div>
       </div>
-      {(track.reasonShort || idle) && (
-        <p className="flow-mobile-eyebrow">{idle ? 'Start Flow and it sends music you like.' : track.reasonShort}</p>
+      {(track.reasonShort || track.lane || idle) && (
+        <p className="flow-mobile-eyebrow">{idle ? 'Start Flow and it sends music you like.' : track.reasonShort || `from ${track.lane}`}</p>
       )}
       <FitTitle text={parts.main} full={track.title} />
       <div className="flow-mobile-meta">
