@@ -202,7 +202,9 @@ request, on both listeners:
   native GUIs receive:
 
 ```jsonc
-Track    {"id","name","durationMs","artists":[{"id","name"}],"artistLine","artistId","albumName","artworkUrl","explicit"}
+Track    {"id","name","durationMs","artists":[{"id","name"}],"artistLine","artistId","albumName","artworkUrl","explicit",
+          "lane","noLearn"} // the varied-Flow lane a queued row came from, and whether it stays
+                            // off the record; both omitted otherwise
 Album    {"id","name","artists":[{"id","name"}],"artworkUrl"}
 Artist   {"id","name","artworkUrl","nbFans"}
 Playlist {"id","name","owner","trackCount","artworkUrl"}
@@ -531,6 +533,7 @@ non-empty array and `index` must be inside it (`400` otherwise).
 PlayRequest {                  // exactly one source
   "trackId": "…", "albumId": "…", "playlistId": "…",
   "mixTrackId": "…", "mixArtistId": "…", "flow": true,
+  "mixId": "…",                // a saved varied Flow (see Varied Flow)
   "tracks": [Track, …],        // only "id" is required; send durationMs when known
   "episodeId": "…", "durationMs": 0,   // podcast episode; does not touch the queue
   "index": 0                   // start position for tracks / album / playlist
@@ -547,6 +550,8 @@ PlayerState {
   "queueSource": QueueSource,  // see Queue: where the queue came from
   "blocklistVersion": 0,       // changes when the Not for me list changes; 0 while logged out
   "sleep": {"active": false, "endOfTrack": false, "remainingMs": 0},
+  "private": PrivateState,     // see Private mode
+  "mixesVersion": 0,           // changes when the saved mixes change (see Varied Flow); absent while logged out
   "error": ""                  // last playback error when state == "error"
 }
 ```
@@ -554,7 +559,8 @@ PlayerState {
 The engine owns the queue and auto-advance: when a track ends it plays the
 next one itself. With `gapless` on or `crossfadeMs > 0` it also preloads the
 next track so the transition is gapless or crossfaded (see Playback
-behaviour). Each track it starts is reported to Deezer as a listen.
+behaviour). Each track it starts is reported to Deezer as a listen, except
+in private mode and for a mix that does not learn (see Private mode).
 
 ### Queue
 
@@ -565,14 +571,14 @@ moves. `index` is `-1` when the queue is empty.
 
 ```jsonc
 QueueSource {
-  "kind": "flow|mix_track|mix_artist|",  // "" for a finite queue
-  "id": "…",                             // seed of a mix; omitted otherwise
+  "kind": "flow|mix_track|mix_artist|flow_lanes|",  // "" for a finite queue
+  "id": "…",                             // seed of a mix, or the saved mix of flow_lanes; omitted otherwise
   "endless": true                        // false exactly when kind is ""
 }
 ```
 
-**Endless sources.** A queue started with `play` from `flow`, `mixTrackId` or
-`mixArtistId` remembers that source, and the engine keeps it going: whenever
+**Endless sources.** A queue started with `play` from `flow`, `mixTrackId`,
+`mixArtistId` or `mixId` remembers that source, and the engine keeps it going: whenever
 fewer than 10 tracks are left to play it fetches another batch and appends it.
 This happens in the engine, so it works with no UI open and for every
 controller. A client that shows the queue can ask for the next batch earlier
@@ -655,6 +661,166 @@ automatic refill: one fetch at a time, the same skipping of known tracks, the
 same 2 s gap and back-off (a request that fails or brings nothing new counts
 towards it), the same trim above 600 rows. It never changes what is playing.
 A `control` token and a joined device may call it.
+
+### Varied Flow (mixes)
+
+A mix is a saved, named Flow made of **lanes** that play interleaved as one
+endless queue. Mixes are OpenDeezer's own: they are stored on this computer,
+per Deezer user (`<config dir>/flowmixes-<user id>.json`, written
+atomically), and nothing is written to the Deezer account. The routes are for
+the desktop UI only: a joined device and an integration token get `403`, and
+an engine without the feature answers `501`. Every route needs a session.
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/api/mixes` | | `Mixes` |
+| POST | `/api/mixes` | `Mix` (no `id`) | the saved `Mix` |
+| PUT | `/api/mixes/{id}` | `Mix` | the saved `Mix` |
+| DELETE | `/api/mixes/{id}` | | `{"ok":true}` |
+| PATCH | `/api/mixes/profiles/{id}` | `{"label":"…","hidden":bool}` (at least one) | `Mixes` |
+
+Play one with `POST /api/player/play {"mixId":"…"}`: the queue's source is
+then `{"kind":"flow_lanes","id":"<mix id>"}`.
+
+```jsonc
+Mix {
+  "id": "m3f2a…",                 // assigned by the engine
+  "name": "Metal + Techno + Chill", // 1..80 characters
+  "lanes": [MixLane, …],          // 1..8
+  "learn": true,                  // false: plays are not reported nor recorded (see Private mode)
+  "createdAt": "…", "updatedAt": "…"  // RFC 3339, UTC
+}
+
+MixLane {
+  "id": "l1",                     // assigned when missing
+  "kind": "flow|profile|seeds",
+  "label": "Techno",              // shown as "from Techno" on the queue rows (1..40)
+  "profileId": "…",               // kind profile: the Family profile's user id
+  "artists": [{"id","name"}],     // kind seeds: seed artists (smart radio)
+  "tracks": [{"id","name"}],      // kind seeds: seed tracks (track mix); 1..50 seeds in all
+  "weight": 2                     // 1..10, the lane's share; absent = 1
+}
+
+Mixes {
+  "version": 1764669600000,       // changes with every change of the mixes or profile labels
+  "mixes": [Mix, …],              // oldest first
+  "profiles": [MixProfile, …],    // the Family profiles that can be a lane
+  "suggestion": Mix | null,       // a first mix to offer while none is saved
+  "import": MixImport | null      // what the last Spotify import suggested
+}
+
+MixProfile {"id","name","picture","label","hidden"}
+MixImport  {"source":"spotify","at","lanes":[MixLane],"artists","tracks","unmatched"}
+```
+
+- **Lanes.** `flow` is the listener's own Flow (at most one per mix).
+  `profile` is the Flow of a Deezer Family profile of the same plan, fetched
+  by a second session signed in as that profile with the same ARL (the
+  engine's own session is never switched); it must be one of `profiles` and
+  not hidden, else `400`. `seeds` plays radios from its seeds, one seed per
+  fetch, artists and tracks in turn.
+- **Interleaving.** Lanes take turns by weight (smooth weighted round-robin).
+  At most 3 tracks in a row come from one lane, and one artist plays at most
+  once in any 10 tracks. A lane that has nothing the rules allow waits for
+  its next batch. Tracks already in the queue, the Not for me list and the
+  versions preference apply as for Flow. Every queued track carries
+  `"lane":"<label>"`.
+- **Fetching.** `play` fetches the first lane only and starts with a few of
+  its tracks; the other lanes are fetched in the background, 2 s apart. Every
+  refill after that fetches only the lane with the least waiting for its
+  weight, under the same 2 s gap and back-off as any endless source. A lane
+  that fails is left out for a minute; a lane whose fetches add nothing (all
+  on the Not for me list, or only repeats) rests for a few refills. The
+  others keep playing: the 3-in-a-row rule gives way when no other lane has
+  a track to offer.
+- **Not learning.** Tracks of a mix saved with `"learn": false` keep that
+  (`"noLearn": true` on the queue row) even if the mix is edited or deleted
+  before they play. Whether a track is reported and recorded is decided when
+  it starts.
+- **Edits** apply to a mix that is playing from its next refill. Deleting it
+  makes the queue finite (its tracks stay).
+- **Profiles.** `profiles` lists the plan's profiles other than the session's
+  own user. A profile's label starts from a built-in default chosen by its
+  name, is then stored by profile id (a rename does not move it), and is set
+  with `PATCH /api/mixes/profiles/{id}`. `hidden` profiles stay listed so they
+  can be shown again, but cannot be a lane. Unknown ids are `404`.
+
+#### Private mode
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/api/private` | | `PrivateState` |
+| PUT | `/api/private` | `{"on":bool}` (required) | `PrivateState` |
+
+```jsonc
+PrivateState {
+  "on": false,        // private mode is on
+  "endsAt": 0,        // Unix ms when it switches itself off; 0 while off
+  "noLearn": false    // the queue plays a mix saved with "learn": false
+}
+```
+
+While `on` (or `noLearn`), the tracks that play are not reported to Deezer
+(`log.listen`, which is what Flow learns from) and not written to the local
+history. Likes still go to Deezer. The switch is held in memory only: it ends
+6 hours after it was turned on and with the engine; turning it on again
+restarts the 6 hours. It is independent of `adsDisabled`. The same object is
+`PlayerState.private`, so the event stream announces changes. Desktop UI
+only, like the mixes.
+
+#### Import from Spotify
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/api/spotify/import` | | `SpotifyStatus` |
+| POST | `/api/spotify/import` | | `{"authorizeUrl"}`: open it in the browser |
+| DELETE | `/api/spotify/import` | | `SpotifyStatus` (cancels) |
+| GET | `/api/spotify/callback` | | Spotify's redirect; answers a small HTML page |
+
+```jsonc
+SpotifyStatus {
+  "configured": true,     // a Spotify client id is known
+  "state": "idle|waiting|running|done|error",
+  "done": 12, "total": 160,   // items matched so far (running)
+  "error": "…",           // short reason when state is "error"
+  "redirectUri": "http://127.0.0.1:7655/api/spotify/callback"
+}
+```
+
+A one-shot read of the listener's Spotify taste, to suggest seeds lanes:
+
+1. `POST` opens a sign-in (OAuth Authorization Code with PKCE; no client
+   secret) and returns Spotify's page. Scopes: `user-top-read`,
+   `user-library-read`. The sign-in is valid for 10 minutes.
+2. Spotify sends the browser back to `redirectUri`. The callback checks the
+   single-use `state`, trades the code for an access token and starts the
+   import; the page says so and can be closed.
+3. The engine reads the top artists and top tracks (short, medium and long
+   term, up to 50 each) and the 50 most recently saved tracks, matches them on
+   Deezer (an artist by its normalised name among the first results of an
+   artist search; a track by ISRC when Spotify sends one, else by artist and
+   title like the playlist importer), groups them by the genre of an album
+   and stores the groups as `Mixes.import`. Then the token is dropped; the
+   refresh token is never read or stored. A callback that arrives after the
+   Deezer session changed (logout, another account or profile) ends the
+   import with `409` instead.
+
+- The redirect URI registered with the Spotify app is fixed, so the import
+  needs the engine on port 7655. On another port `POST` answers `409` with a
+  message that says so.
+- The client id comes from `OPENDEEZER_SPOTIFY_CLIENT_ID`,
+  `spotify-client-id.txt` in the config dir, or the id built into the
+  engine. Without one `POST` answers `501`.
+- Spotify's development mode applies to the app behind the client id: its
+  owner needs Premium and at most 5 Spotify users may sign in. A user who is
+  not one of them ends in `error`. Track ISRCs may be missing; matching then
+  uses artist and title.
+- No answer, page or log line carries a code, the verifier, the state or a
+  token. All four routes are for the desktop UI only. The callback is a
+  top-level navigation of the owner's browser, so it is the one route a
+  loopback caller reaches without the `X-OpenDeezer-Client` header; it does
+  nothing without the state of a sign-in the desktop UI started, and refuses
+  LAN callers (`401`) and cross-site subresource requests (`403`).
 
 ### Not for me list (blocklist)
 

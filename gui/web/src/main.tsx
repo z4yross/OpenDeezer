@@ -16,6 +16,7 @@ import './styles/states.css';
 import './styles/skeleton.css';
 import './styles/remote.css';
 import './styles/output.css';
+import './styles/mixes.css';
 import './styles/desktop.css';
 
 /** How long the dev server waits for the engine before showing the demo data. */

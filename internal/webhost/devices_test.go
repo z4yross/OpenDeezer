@@ -103,6 +103,9 @@ var deviceNever = []string{
 	"GET /api/auth/profiles", "POST /api/auth/profile",
 	"PATCH /api/settings", "GET /api/eq", "PATCH /api/eq", "GET /api/audio/devices",
 	"GET /api/discord", "PATCH /api/discord", "GET /api/ambient", "PATCH /api/ambient",
+	"GET /api/mixes", "POST /api/mixes", "PUT /api/mixes/m1", "DELETE /api/mixes/m1", "PATCH /api/mixes/profiles/5",
+	"GET /api/private", "PUT /api/private",
+	"GET /api/spotify/import", "POST /api/spotify/import", "DELETE /api/spotify/import", "GET /api/spotify/callback",
 	"POST /api/downloads/track/1", "POST /api/downloads/album/1", "POST /api/downloads/playlist/1", "POST /api/downloads/offline/1",
 	"GET /api/history", "GET /api/history/stats", "GET /api/update",
 	"POST /api/playlists", "PATCH /api/playlists/1", "DELETE /api/playlists/1", "DELETE /api/playlists/1/tracks/2",
@@ -135,7 +138,7 @@ func registeredRoutes(t *testing.T) []string {
 	t.Helper()
 	seen := map[string]bool{}
 	var out []string
-	for _, file := range []string{"server.go", "../webapi/handler.go"} {
+	for _, file := range []string{"server.go", "../webapi/handler.go", "../webapi/flowmix.go"} {
 		src, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatalf("reading %s: %v", file, err)

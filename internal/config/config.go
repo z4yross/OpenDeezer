@@ -342,6 +342,29 @@ func LoadDiscordAppID() string {
 	return strings.TrimSpace(defaultDiscordAppID)
 }
 
+// defaultSpotifyClientID is the Spotify application used by "Import from
+// Spotify" when neither $OPENDEEZER_SPOTIFY_CLIENT_ID nor
+// spotify-client-id.txt names one. A client id is a public value (the app
+// uses PKCE, there is no secret). A build can replace it with
+//
+//	-ldflags "-X github.com/Cycl0o0/OpenDeezer/v3/internal/config.defaultSpotifyClientID=<id>"
+//
+// (an empty value turns the import off).
+var defaultSpotifyClientID = "5399d68bb07b45689f68cb566696d3da"
+
+// LoadSpotifyClientID returns the Spotify client id for the taste import, from
+// $OPENDEEZER_SPOTIFY_CLIENT_ID, else ~/.config/opendeezer/spotify-client-id.txt,
+// else the build-time default. Empty disables the import.
+func LoadSpotifyClientID() string {
+	if v := strings.TrimSpace(os.Getenv("OPENDEEZER_SPOTIFY_CLIENT_ID")); v != "" {
+		return v
+	}
+	if v := readFile("spotify-client-id.txt"); v != "" {
+		return v
+	}
+	return strings.TrimSpace(defaultSpotifyClientID)
+}
+
 // DiscordSettings is the persisted Discord Rich Presence switch (discord.json
 // in the config dir), shared by every client like EQ.
 type DiscordSettings struct {

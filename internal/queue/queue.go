@@ -175,6 +175,7 @@ const (
 	SourceFlow      = "flow"       // the user's Flow
 	SourceMixTrack  = "mix_track"  // a mix seeded from the track ID
 	SourceMixArtist = "mix_artist" // a mix seeded from the artist ID
+	SourceFlowLanes = "flow_lanes" // a varied Flow: the saved mix with that ID
 )
 
 // Source names an endless origin of the queue's tracks. The zero value means

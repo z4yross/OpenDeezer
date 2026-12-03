@@ -53,7 +53,7 @@ type Handler struct {
 	maxSubs       int
 	connectEvents func(r *http.Request) bool
 	subMu         sync.Mutex
-	subs    map[chan struct{}]struct{}
+	subs          map[chan struct{}]struct{}
 }
 
 // New builds the API handler around eng, wrapped in the Host/Origin guard
@@ -323,7 +323,7 @@ func (h *Handler) routes() {
 			return err
 		}
 		if n := req.sources(); n != 1 {
-			return BadRequestf("exactly one of trackId, albumId, playlistId, episodeId, mixTrackId, mixArtistId, flow, tracks is required (got %d)", n)
+			return BadRequestf("exactly one of trackId, albumId, playlistId, episodeId, mixTrackId, mixArtistId, mixId, flow, tracks is required (got %d)", n)
 		}
 		if req.Index < 0 {
 			return BadRequestf("index must be >= 0")
@@ -734,6 +734,10 @@ func (h *Handler) routes() {
 	h.handle("PATCH /api/discord", h.discordPatch)
 	h.handle("GET /api/ambient", h.ambientGet)
 	h.handle("PATCH /api/ambient", h.ambientPatch)
+
+	// ---- varied Flow, private mode, Spotify import (flowmix.go; the web
+	// host serves these to the desktop UI only) ----
+	h.mixRoutes()
 
 	// ---- Connect: the owner's other devices (connect.go; the web host
 	// serves these to the desktop UI only) ----
