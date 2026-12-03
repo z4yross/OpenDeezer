@@ -1,0 +1,7 @@
+{
+  "services": {
+    "play_on": {
+      "service": "mdi:speaker-play"
+    }
+  }
+}

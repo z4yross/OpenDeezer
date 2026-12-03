@@ -1,0 +1,57 @@
+play_on:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: media_player
+          multiple: true
+    media_content_id:
+      required: true
+      example: "playlist/1234567890"
+      selector:
+        text:
+    media_content_type:
+      required: false
+      example: "playlist"
+      selector:
+        select:
+          options:
+            - track
+            - album
+            - playlist
+            - artist
+    enqueue:
+      required: false
+      default: replace
+      selector:
+        select:
+          translation_key: enqueue
+          options:
+            - replace
+            - play
+            - next
+            - add
+    limit:
+      required: false
+      default: 50
+      selector:
+        number:
+          min: 1
+          max: 500
+          mode: box
+    shuffle:
+      required: false
+      default: false
+      selector:
+        boolean:
+    send_url:
+      required: false
+      default: false
+      selector:
+        boolean:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: opendeezer

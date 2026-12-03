@@ -1,0 +1,13 @@
+{
+  "domain": "opendeezer",
+  "name": "OpenDeezer",
+  "codeowners": ["@z4yross"],
+  "config_flow": true,
+  "dependencies": ["media_source"],
+  "documentation": "https://github.com/Cycl0o0/OpenDeezer/tree/main/integrations/homeassistant",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/Cycl0o0/OpenDeezer/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
