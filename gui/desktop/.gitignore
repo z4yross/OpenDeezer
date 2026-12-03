@@ -1,0 +1,4 @@
+# build output
+/build/
+# copy of gui/web/dist made by build.ps1 for go:embed
+/webui/dist/
