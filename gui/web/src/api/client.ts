@@ -6,6 +6,7 @@ import { ApiError, createHttp } from './http';
 import { getToken } from './token';
 import type {
   ApiCharts,
+  ApiAlbumFacts,
   ApiArtistPage,
   ApiDevices,
   ApiDownloadSummary,
@@ -217,6 +218,9 @@ export const api = {
   /** What the engine makes of a track; with `candidates`, its other recordings found by search. */
   trackVersions: (trackId: string, candidates: boolean, signal?: AbortSignal) =>
     get<TrackVersions>(`/tracks/${id(trackId)}/versions${candidates ? '' : '?candidates=0'}`, signal),
+
+  /** Release date, record label, genres and a Wikipedia line about the track's album; empty when unknown. */
+  albumFacts: (trackId: string, signal?: AbortSignal) => get<ApiAlbumFacts>(`/tracks/${id(trackId)}/album-facts`, signal),
 
   /* audio and settings */
   devices: (signal?: AbortSignal) => get<ApiDevices>('/audio/devices', signal),

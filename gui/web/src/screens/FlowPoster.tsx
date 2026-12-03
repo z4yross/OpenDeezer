@@ -9,13 +9,14 @@ import type { CSSProperties, ReactNode, RefObject } from 'react';
 import type { CoverRef, Track } from '../data/types';
 import { albumFacts } from '../data/albumFacts';
 import { albumOf } from '../data/catalog';
-import { formatClock, formatMinutes, plural } from '../data/format';
+import { formatClock, formatDay, formatMinutes, plural } from '../data/format';
 import { source, useResource } from '../data/useResource';
 import { Link } from '../router';
 import { Cover, coverReady } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import { artworkAt } from '../cover/size';
 import { player, useCurrentTrack, usePlayer } from '../state/player';
+import { useLyricsOnScreen } from '../state/lyricsOnScreen';
 import { stagePlan } from './stagePlan';
 
 /** Artwork sizes asked for, so a window being resized does not fetch a new picture on every step. */
@@ -81,8 +82,11 @@ function useRecordLabel(height: number) {
   const single = !album.title || same(album.title, track.title);
   const year = facts?.year ?? album.year;
   const rows: string[] = [];
-  const when = [year !== undefined ? String(year) : '', ...(facts?.genres.slice(0, 2) ?? [])].filter(Boolean).join(' · ');
-  if (when) rows.push(when);
+  // The genres sit beside the cover (AlbumNotes); the label keeps to the record itself.
+  const day = facts?.released ? formatDay(facts.released) : '';
+  if (day) rows.push(`Released ${day}`);
+  else if (year !== undefined) rows.push(String(year));
+  if (facts?.label) rows.push(facts.label);
   if (!single && facts?.place && facts.tracks && facts.tracks > 1) rows.push(`Track ${facts.place} of ${facts.tracks}`);
   if (!single && facts?.tracks && facts.length) rows.push(`${plural(facts.tracks, 'track')} · ${formatMinutes(facts.length)}`);
   const here = [track.duration > 0 ? formatClock(track.duration) : '', format].filter(Boolean).join(' · ');
@@ -125,6 +129,47 @@ function RecordLabel({ height }: { height: number }) {
     </Link>
   ) : (
     <div className="flow-spread-label">{body}</div>
+  );
+}
+
+/* ---------- the album notes, beside the cover ---------- */
+
+/**
+ * The space the title and the actions leave beside the cover (under the buttons on a wide card, right of the
+ * cover on a tall one): the album's genres and a line from Wikipedia worth telling. Its blocks are listed most
+ * telling first and each shows whole or not at all (poster.css: a block that does not fit wraps out of sight), so
+ * the line from Wikipedia goes first when the space is short. Its contents take no height of their own: the
+ * notes never push the card into scrolling.
+ */
+export function AlbumNotes() {
+  const track = useCurrentTrack();
+  const facts = useResource(track.id && track.kind !== 'episode' ? `albumfacts:${track.id}` : null, (signal) =>
+    albumFacts(track, signal),
+  ).data;
+  const genres = facts?.genres.slice(0, 4) ?? [];
+  const fact = facts?.funFact;
+  return (
+    <div className="flow-notes" aria-label="About the album">
+      <div className="flow-notes-in">
+        {genres.length > 0 && (
+          <div className="flow-notes-block">
+            <span className="flow-kicker">{genres.length === 1 ? 'Genre' : 'Genres'}</span>
+            <ul className="flow-notes-genres">
+              {genres.map((g) => (
+                <li key={g}>{g}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {fact && (
+          <figure className="flow-notes-block flow-notes-fact">
+            <span className="flow-kicker">Did you know</span>
+            <blockquote>{fact}</blockquote>
+            <figcaption>From Wikipedia</figcaption>
+          </figure>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -265,7 +310,9 @@ export function PosterStage({ strip }: { strip: ReactNode }) {
   }, []);
   useCardShape(ref);
   const playing = track.id !== '' && track.kind !== 'episode';
-  const plan = stagePlan(height, playing);
+  // The lyrics already on screen in their own sheet or panel: the strip would only repeat them.
+  const lyricsElsewhere = useLyricsOnScreen();
+  const plan = stagePlan(height, playing, !lyricsElsewhere);
   return (
     <div className="flow-stage" ref={ref}>
       {plan.spread > 0 && <Spread height={plan.spread} />}

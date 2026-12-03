@@ -31,3 +31,11 @@ test('the parts never add up to more than the room', () => {
 test('nothing playing: the strip only', () => {
   assert.deepEqual(stagePlan(400, false), { spread: 0, strip: STRIP_FULL });
 });
+
+test('lyrics on screen elsewhere: never the strip, the spread alone when it fits', () => {
+  assert.deepEqual(stagePlan(STRIP_MIN, true, false), { spread: 0, strip: 0 });
+  assert.deepEqual(stagePlan(SPREAD_MIN, true, false), { spread: SPREAD_MIN, strip: 0 });
+  assert.deepEqual(stagePlan(SPREAD_MIN + STAGE_GAP + STRIP_FULL, true, false), { spread: SPREAD_MAX, strip: 0 });
+  assert.deepEqual(stagePlan(400, false, false), { spread: 0, strip: 0 });
+  for (let h = 0; h < 900; h += 7) assert.equal(stagePlan(h, true, false).strip, 0);
+});

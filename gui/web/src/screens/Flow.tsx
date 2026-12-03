@@ -8,7 +8,7 @@ import { AlbumLink, ArtistLink } from '../components/bits';
 import { Cover, coverReady } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import { NotForMeChip } from '../components/NotForMe';
-import { PosterStage, useSharpCover } from './FlowPoster';
+import { AlbumNotes, PosterStage, useSharpCover } from './FlowPoster';
 import { useLocalName } from '../components/OutputSwitch';
 import { lyricsBadge, useCurrentLyric, useLyrics } from '../components/panels';
 import { MoodChips, useShell } from '../components/shell';
@@ -153,6 +153,7 @@ function FlowDesktop() {
             </div>
           )}
         </div>
+        {poster && <AlbumNotes />}
       </div>
       <div className="flow-controls">
         <Transport size={60} />

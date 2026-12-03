@@ -24,6 +24,25 @@ export interface ApiAlbum {
   artworkUrl: string;
 }
 
+/** GET /api/tracks/{id}/album-facts: every field but `genres` is left out when unknown. */
+export interface ApiAlbumFacts {
+  albumId?: string;
+  title?: string;
+  artist?: string;
+  /** Deezer's record_type: "album", "ep", "single", "compile". */
+  recordType?: string;
+  /** YYYY-MM-DD. */
+  releaseDate?: string;
+  label?: string;
+  tracks?: number;
+  durationSec?: number;
+  fans?: number;
+  genres: string[];
+  /** One remarkable sentence of the album's Wikipedia article, and that article. */
+  funFact?: string;
+  funFactUrl?: string;
+}
+
 export interface ApiArtist {
   id: string;
   name: string;

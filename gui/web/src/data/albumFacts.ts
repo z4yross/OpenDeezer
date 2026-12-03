@@ -1,16 +1,18 @@
 /**
- * What the poster's album label can say about the playing track's album (FlowPoster.tsx): which album it is (so the
- * label can open it), how many tracks and how long, where this track sits, the year and the genres.
+ * What the poster can say about the playing track's album (FlowPoster.tsx): which album it is (so the label can
+ * open it), when it came out and on which label, how many tracks and how long, where this track sits, the genres,
+ * and a line from Wikipedia worth telling.
  *
- * The engine's tracks carry the album's name but not its id, and its album route sends the track list only (no
- * release date, record label or genre). So, live: the album is found by searching its name and artist, its tracks
- * give the count, the length and the place, and the genres come from the blocklist's options for the track (the
- * genres of its album). The year, a full release date and the record label are not known to the engine.
+ * Live, the engine's album facts route (GET /api/tracks/{id}/album-facts) gives the album id, the release date,
+ * the record label, the count, the length, the genres and the fun fact; the album's track list then gives the
+ * track's place. When the route knows nothing (an older engine, Deezer not answering), the album is found by
+ * searching its name and artist, and the genres come from the blocklist's options for the track.
  */
 import { api } from '../api/client';
 import { isMock } from '../api/config';
+import type { ApiAlbumFacts } from '../api/types';
 import { findAlbum, getTrack } from './catalog';
-import { mockGenresOf } from './mock';
+import { mockAlbumNotes, mockGenresOf } from './mock';
 import type { Load } from './source';
 import type { Track } from './types';
 import { blocklist } from '../state/blocklist';
@@ -19,12 +21,19 @@ export interface AlbumFacts {
   /** Album id, when found: the label opens the album. */
   id?: string;
   year?: number;
+  /** Release date, YYYY-MM-DD. */
+  released?: string;
+  /** Record label. */
+  label?: string;
   tracks?: number;
   /** Seconds. */
   length?: number;
   /** 1-based place of the playing track. */
   place?: number;
   genres: string[];
+  /** One sentence from the album's Wikipedia article, and that article. */
+  funFact?: string;
+  funFactUrl?: string;
 }
 
 const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -35,6 +44,7 @@ function demoFacts(track: Track): AlbumFacts {
   if (!album) return { genres };
   const at = album.trackIds.indexOf(track.id);
   return {
+    ...mockAlbumNotes(album.id),
     id: album.id,
     year: album.year,
     tracks: album.trackIds.length,
@@ -44,34 +54,79 @@ function demoFacts(track: Track): AlbumFacts {
   };
 }
 
+/** The year of a YYYY-MM-DD date. */
+export function yearOf(date: string | undefined): number | undefined {
+  const m = date ? /^(\d{4})-\d{2}-\d{2}$/.exec(date) : null;
+  return m ? Number(m[1]) : undefined;
+}
+
+/** The facts the route sent, in the poster's shape. */
+export function fromApi(f: ApiAlbumFacts | null): AlbumFacts {
+  if (!f) return { genres: [] };
+  return {
+    id: f.albumId || undefined,
+    year: yearOf(f.releaseDate),
+    released: f.releaseDate || undefined,
+    label: f.label || undefined,
+    tracks: f.tracks || undefined,
+    length: f.durationSec || undefined,
+    genres: f.genres ?? [],
+    funFact: f.funFact || undefined,
+    funFactUrl: f.funFactUrl || undefined,
+  };
+}
+
 async function liveFacts(track: Track, signal: AbortSignal): Promise<AlbumFacts> {
-  const genresP = blocklist
-    .options(track.id, signal)
-    .then((o) => (o.genresKnown ? o.genres.map((g) => g.name) : []))
-    .catch(() => [] as string[]);
-  let id = track.albumId;
+  const facts = fromApi(await api.albumFacts(track.id, signal).catch(() => null));
+  if (!facts.genres.length) {
+    facts.genres = await blocklist
+      .options(track.id, signal)
+      .then((o) => (o.genresKnown ? o.genres.map((g) => g.name) : []))
+      .catch(() => [] as string[]);
+  }
+  let id = facts.id ?? track.albumId;
   if (!id && track.albumTitle) {
     const found = await api.search(`${track.albumTitle} ${track.artistName}`, signal).catch(() => null);
     const named = (found?.albums ?? []).filter((a) => same(a.name, track.albumTitle));
     const byArtist = named.find((a) => (a.artists ?? []).some((r) => r.id === track.artistId || same(r.name, track.artistName)));
     id = (byArtist ?? named[0])?.id;
   }
-  const genres = await genresP;
-  if (!id) return { genres };
+  if (!id) return facts;
   const tracks = await api.albumTracks(id, signal).catch(() => null);
-  if (!tracks) return { id, genres };
+  if (!tracks) return { ...facts, id };
   let at = tracks.findIndex((t) => t.id === track.id);
   if (at < 0) at = tracks.findIndex((t) => same(t.name, track.title));
   return {
+    ...facts,
     id,
-    tracks: tracks.length,
-    length: tracks.reduce((sum, t) => sum + Math.max(0, t.durationMs) / 1000, 0),
+    tracks: facts.tracks ?? tracks.length,
+    length: facts.length ?? tracks.reduce((sum, t) => sum + Math.max(0, t.durationMs) / 1000, 0),
     place: at >= 0 ? at + 1 : undefined,
-    genres,
   };
 }
 
+/**
+ * Lookups by track id, shared: the poster's label and the album notes beside the cover ask at the same time. A
+ * lookup runs to its end even when one of them goes away (the engine keeps the answer anyway).
+ */
+const shared = new Map<string, Promise<AlbumFacts>>();
+const SHARED_LIMIT = 16;
+const unaborted = new AbortController().signal;
+
 /** The facts for the playing track's album. Demo data answers at once. */
 export function albumFacts(track: Track, signal: AbortSignal): Load<AlbumFacts> {
-  return isMock ? demoFacts(track) : liveFacts(track, signal);
+  if (isMock) return demoFacts(track);
+  let p = shared.get(track.id);
+  if (!p) {
+    p = liveFacts(track, unaborted);
+    shared.set(track.id, p);
+    if (shared.size > SHARED_LIMIT) shared.delete(shared.keys().next().value as string);
+    p.catch(() => shared.delete(track.id));
+  }
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<AlbumFacts>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
 }

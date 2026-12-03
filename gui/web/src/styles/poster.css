@@ -108,15 +108,139 @@
   }
 }
 
+/* The cover spans two rows: the title and the actions, then the album notes in what the cover's height leaves
+   under them. The notes add no height of their own, so the row is never taller than the cover or the text. */
+.app[data-bp] .flow.is-poster .flow-now {
+  grid-template-rows: auto minmax(0, 1fr);
+  row-gap: 0;
+}
+
+.flow.is-poster .flow-cover {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  align-self: start;
+}
+
+.flow.is-poster .flow-info {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.flow.is-poster .flow-notes {
+  grid-column: 2;
+  grid-row: 2;
+}
+
 /* ---------- a tall card: the cover above the title, as large as the height allows ---------- */
 
+/* The album notes take the room right of the cover; the title and the actions go under both. The cover leaves
+   the notes about 300px when the card is wide enough for both, and never shrinks under 420px for them. */
 .app[data-bp] .flow.is-poster[data-shape='tall'] .flow-now {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: min(100%, calc(var(--sheet-h) * 0.4), max(100% - 320px, 420px)) minmax(0, 1fr);
+  grid-template-rows: auto auto;
   gap: 28px;
 }
 
 .app .flow.is-poster[data-shape='tall'] .flow-cover {
-  width: min(100%, calc(var(--sheet-h) * 0.4));
+  grid-row: 1;
+  width: 100%;
+}
+
+.app .flow.is-poster[data-shape='tall'] .flow-info {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.app .flow.is-poster[data-shape='tall'] .flow-notes {
+  grid-row: 1;
+  --notes-top: -18px;
+}
+
+/* ---------- the album notes: genres and a line from Wikipedia (FlowPoster.tsx, AlbumNotes) ---------- */
+
+/* Its contents are out of the flow, so the notes are as tall as the grid makes them and never taller. */
+.flow-notes {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  container: flow-notes / size;
+}
+
+/* A column of whole blocks: one that does not fit the height wraps to a second column, out of sight, and every
+   block after it goes too. Most telling first, so the line from Wikipedia is the first to go. The empty first
+   item makes sure even the first block wraps away rather than show cut. */
+.flow-notes-in {
+  position: absolute;
+  inset: var(--notes-top, 6px) 0 0 0;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  column-gap: 100vw;
+  overflow: hidden;
+}
+
+.flow-notes-in::before {
+  content: '';
+  width: 100%;
+  height: 0;
+}
+
+.flow-notes-block {
+  flex: none;
+  width: 100%;
+  max-width: 100%;
+  margin: 18px 0 0;
+  min-width: 0;
+}
+
+.flow-notes-genres {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flow-notes-genres li {
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.flow-notes-fact blockquote {
+  max-width: 34em;
+  margin: 8px 0 0;
+  padding-left: 14px;
+  border-left: 2px solid rgba(255, 255, 255, 0.3);
+  font-size: 16px;
+  line-height: 1.42;
+  color: var(--text);
+  text-wrap: pretty;
+}
+
+.flow-notes-fact figcaption {
+  margin-top: 6px;
+  padding-left: 16px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.app[data-bp='large'] .flow-notes-fact blockquote {
+  font-size: 18px;
+}
+
+/* Too narrow to read: nothing rather than a word per line. */
+@container flow-notes (max-width: 199px) {
+  .flow-notes-in {
+    display: none;
+  }
 }
 
 /* ---------- the stage: the space under the controls ---------- */
@@ -190,18 +314,35 @@
   gap: clamp(18px, 3cqw, 40px);
 }
 
+/* The circle fits the spread's height whole: its padding (16px) and hairline (1px) and a pixel to spare. No
+   drop shadow: the stage clips everything outside the spread (overflow: hidden), so a shadow showed as a dark
+   crescent at the left edge and a flat cut along the bottom. A faint ring sets the photo off instead. */
 .flow-portrait {
   display: block;
   align-self: end;
-  width: min(calc(var(--spread-h) - 16px), 260px);
+  width: min(calc(var(--spread-h) - 18px), 260px);
 }
 
 .flow-portrait > span {
   display: block;
+  border-radius: 50%;
+  overflow: hidden;
+  position: relative;
+}
+
+.flow-portrait > span::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  pointer-events: none;
 }
 
 .flow-portrait .cover {
-  box-shadow: 0 18px 50px -16px rgba(0, 0, 0, 0.6);
+  width: 100% !important;
+  height: auto !important;
+  aspect-ratio: 1;
 }
 
 .flow-spread-artist {
@@ -312,7 +453,7 @@
   align-self: stretch;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: flex-start;
   min-width: 0;
   margin: -6px 0 -6px;
   padding: 6px 10px 6px clamp(16px, 2.4cqw, 28px);
@@ -323,9 +464,9 @@
   transition: background 160ms ease;
 }
 
+/* The title and the facts follow the kicker at once, from the top: no hole between the label and its rows. */
 .flow-spread-label .flow-kicker {
   align-self: flex-start;
-  margin-bottom: auto;
 }
 
 .flow-spread-label.is-link:hover {

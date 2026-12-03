@@ -538,6 +538,21 @@ const genresByArtist: Record<string, { id: string; name: string }[]> = {
 
 export const mockGenresOf = (artistId: string): { id: string; name: string }[] => genresByArtist[artistId] ?? [];
 
+/** What the engine's album facts route would add for a few demo albums (release date, label, a Wikipedia line). */
+const albumNotes: Record<string, { released: string; label: string; funFact?: string }> = {
+  'low-tide-sessions': {
+    released: '2019-09-27',
+    label: 'Harbour Wall Records',
+    funFact: 'It was recorded live to tape over one weekend in a disused ferry terminal, with the tide audible on three of its tracks.',
+  },
+  'salt-and-static': { released: '2022-03-11', label: 'Glasshouse Music', funFact: 'It was the first record of the label to reach the national folk chart.' },
+  'marble-hour': { released: '2021-10-01', label: 'Northline' },
+  'night-bus-north': { released: '2017-02-17', label: 'Northline' },
+  ceniza: { released: '2023-05-05', label: 'Ferran Discos', funFact: 'Every song was written in a single night after a power cut in Valencia.' },
+};
+
+export const mockAlbumNotes = (albumId: string) => albumNotes[albumId];
+
 /**
  * The list the demo opens with. Nothing in it matches the demo's Flow as it
  * stands, except "Electronic", which is switched off: a genre set aside for

@@ -10,6 +10,7 @@ import type { Resource } from '../data/useResource';
 import { Link } from '../router';
 import { player, useCurrentTrack, useEqPreset, useOutput, useOutputMode, usePlayer } from '../state/player';
 import { useControlled } from '../state/connect';
+import { useShowsLyrics } from '../state/lyricsOnScreen';
 import { shiftFor } from '../state/reorder';
 import { useIsDevice } from '../state/session';
 import { AlbumLink, ArtistLink, KeepToggle, MoreButton, NewBadge, Tabs, TrackRow } from './bits';
@@ -279,6 +280,7 @@ export function LyricsView({ className }: { className?: string }) {
 
 /** The always-visible lyrics sheet on large desktop. */
 export function LyricsSheet() {
+  useShowsLyrics();
   const lyrics = useLyrics();
   return (
     <section className="sheet lyrics-sheet" aria-label="Lyrics">
@@ -485,6 +487,7 @@ interface SidePanelProps {
 export function SidePanel({ tab, onTab, tabs, showNowPlaying, onClose }: SidePanelProps) {
   const track = useCurrentTrack();
   const shown = tabs.includes(tab) ? tab : tabs[0];
+  useShowsLyrics(shown === 'lyrics');
   return (
     <aside className="sheet side-panel" aria-label="Now playing and queue">
       {showNowPlaying && (

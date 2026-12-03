@@ -4,6 +4,7 @@
  *
  * - The spread (artist and the record's label) comes first when it fits.
  * - Without room for it, the lyric strip takes the space, if one line of it fits.
+ * - When the lyrics have their own sheet or panel on screen, the strip never shows: the spread has it all.
  * - With room for both, the spread sits under the transport and the strip under the spread.
  */
 
@@ -25,9 +26,14 @@ export interface StagePlan {
   strip: number;
 }
 
-/** The plan for a stage `height` layout px tall. `spread` is false when there is no spread to show (nothing playing). */
-export function stagePlan(height: number, spread = true): StagePlan {
+/**
+ * The plan for a stage `height` layout px tall. `spread` is false when there is no spread to show (nothing
+ * playing); `lyrics` is false when the lyrics already have their own sheet or panel on screen, and the strip
+ * never shows.
+ */
+export function stagePlan(height: number, spread = true, lyrics = true): StagePlan {
   const h = Math.max(0, Math.floor(height));
+  if (!lyrics) return { spread: spread && h >= SPREAD_MIN ? Math.min(SPREAD_MAX, h) : 0, strip: 0 };
   if (!spread || h < SPREAD_MIN) return { spread: 0, strip: h >= STRIP_MIN ? Math.min(h, STRIP_FULL) : 0 };
   // Room for the spread and a strip under it: the strip keeps its full height, the spread takes the rest.
   if (h >= SPREAD_MIN + STAGE_GAP + STRIP_FULL) {
