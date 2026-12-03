@@ -54,6 +54,12 @@
   --line-strong: rgba(255, 255, 255, 0.5);
   --track: rgba(255, 255, 255, 0.28); /* empty part of sliders and bars */
 
+  /* Loading skeletons (styles/skeleton.css) */
+  --skeleton-fill: var(--fill-1);
+  --skeleton-shine: rgba(255, 255, 255, 0.08);
+  --skeleton-period: 1.6s; /* one sweep of the shine */
+  --skeleton-delay: 120ms; /* data that comes sooner never shows a skeleton */
+
   /* Radii */
   --radius-sheet: 30px;
   --radius-sheet-mobile: 26px;

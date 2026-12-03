@@ -3,23 +3,11 @@ import type { ReactNode } from 'react';
 import type { Resource } from '../data/useResource';
 import { dismissNotice, useNotice, useNoticeAction } from '../state/notice';
 import { Icon } from './Icon';
+import { RowsSkeleton } from './Skeleton';
 
 /** Placeholder rows while a list loads. Announced once, politely. */
 export function Loading({ label = 'Loading', rows = 6 }: { label?: string; rows?: number }) {
-  return (
-    <div className="state state-loading" role="status" aria-live="polite">
-      <span className="state-sr">{label}…</span>
-      {Array.from({ length: rows }, (_, i) => (
-        <div className="state-row" key={i} aria-hidden="true">
-          <i />
-          <span>
-            <b />
-            <u />
-          </span>
-        </div>
-      ))}
-    </div>
-  );
+  return <RowsSkeleton label={label} rows={rows} />;
 }
 
 export function Empty({ title, children }: { title?: string; children: ReactNode }) {
@@ -50,13 +38,15 @@ interface LoadedProps<T> {
   /** Screen-reader label of the loading state. */
   label?: string;
   rows?: number;
+  /** Drawn while loading instead of plain rows: the screen's own skeleton (components/Skeleton.tsx). */
+  skeleton?: ReactNode;
   children: (data: T) => ReactNode;
 }
 
 /** Render `children` once the resource is there; the loading or error state until then. */
-export function Loaded<T>({ resource, label, rows, children }: LoadedProps<T>) {
+export function Loaded<T>({ resource, label, rows, skeleton, children }: LoadedProps<T>) {
   if (resource.status === 'error') return <ErrorState message={resource.error ?? ''} onRetry={resource.reload} />;
-  if (resource.status === 'loading') return <Loading label={label} rows={rows} />;
+  if (resource.status === 'loading') return skeleton ?? <Loading label={label} rows={rows} />;
   return <>{children(resource.data as T)}</>;
 }
 
