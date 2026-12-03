@@ -39,8 +39,8 @@ const (
 // bounded whatever a client sends.
 const (
 	MaxMixes      = 50
-	MaxLanes      = 8
-	MaxSeeds      = 50 // per lane, artists and tracks together
+	MaxLanes      = 100 // a technical ceiling only, not a design limit
+	MaxSeeds      = 50  // per lane, artists and tracks together
 	MaxNameLen    = 80
 	MaxLabelLen   = 40
 	MaxWeight     = 10
