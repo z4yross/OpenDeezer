@@ -64,7 +64,17 @@ type Track struct {
 	Explicit   bool   `json:"explicit"`
 	DurationMS int64  `json:"durationMs"`
 	ArtworkURL string `json:"artworkUrl,omitempty"`
+	// Kind is the media kind of the now-playing track: "track" (a song) or
+	// "episode" (a podcast episode). Empty means unknown: queue entries, and
+	// every track from a peer built before the field existed.
+	Kind string `json:"kind,omitempty"`
 }
+
+// Media kinds of Track.Kind.
+const (
+	KindTrack   = "track"
+	KindEpisode = "episode"
+)
 
 // State is the playback snapshot returned by GET /status.
 type State struct {

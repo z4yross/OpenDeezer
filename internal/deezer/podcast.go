@@ -42,8 +42,14 @@ func (c *Client) SearchPodcasts(query string) ([]Podcast, error) {
 // index/limit (mirrors AlbumTracks) until a short page or absent "next",
 // bounded by maxTracks. Without pagination only the first 100 episodes would
 // be returned and the rest silently lost.
+//
+// When the public list is empty although it reports a non-zero total, the
+// account's own view (Pipe) is asked instead, for the newest pipeEpisodesMax
+// episodes. That is also empty for a show Deezer has disabled, the one case
+// seen so far: such a show has no episodes in any API.
 func (c *Client) PodcastEpisodes(podcastID string) ([]Episode, error) {
 	var out []Episode
+	total := 0
 	for index := 0; index < maxTracks; index += albumPageSize {
 		b, err := c.restGet(fmt.Sprintf("/podcast/%s/episodes?limit=%d&index=%d", podcastID, albumPageSize, index))
 		if err != nil {
@@ -58,10 +64,14 @@ func (c *Client) PodcastEpisodes(podcastID string) ([]Episode, error) {
 				Duration      json.Number `json:"duration"`
 				PictureMedium string      `json:"picture_medium"`
 			} `json:"data"`
-			Next string `json:"next"`
+			Total int    `json:"total"`
+			Next  string `json:"next"`
 		}
 		if err := json.Unmarshal(b, &r); err != nil {
 			return nil, err
+		}
+		if index == 0 {
+			total = r.Total
 		}
 		for _, e := range r.Data {
 			dur, _ := e.Duration.Int64()
@@ -73,6 +83,15 @@ func (c *Client) PodcastEpisodes(podcastID string) ([]Episode, error) {
 		if len(r.Data) < albumPageSize || r.Next == "" {
 			break
 		}
+	}
+	if len(out) == 0 && total > 0 && c.LoggedIn() {
+		eps, err := c.podcastEpisodesPipe(podcastID)
+		if err != nil {
+			// "Podcast does not exist" is Pipe's answer for a disabled show.
+			odlog.Debug("podcast %s: no episodes from the public API or from pipe", podcastID)
+			return []Episode{}, nil
+		}
+		return eps, nil
 	}
 	return out, nil
 }
@@ -93,7 +112,8 @@ func (c *Client) EpisodeMeta(id string) (Episode, error) {
 		ReleaseDate   string      `json:"release_date"`
 		PictureMedium string      `json:"picture_medium"`
 		Podcast       struct {
-			Title string `json:"title"`
+			ID    json.Number `json:"id"`
+			Title string      `json:"title"`
 		} `json:"podcast"`
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
@@ -104,6 +124,7 @@ func (c *Client) EpisodeMeta(id string) (Episode, error) {
 		ID: r.ID.String(), Title: r.Title, Description: r.Description,
 		ReleaseDate: r.ReleaseDate, DurationMS: dur * 1000,
 		ArtworkURL: r.PictureMedium, PodcastName: r.Podcast.Title,
+		PodcastID: r.Podcast.ID.String(),
 	}, nil
 }
 

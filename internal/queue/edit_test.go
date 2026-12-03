@@ -260,3 +260,71 @@ func TestInsertAfterCurrentUnderShufflePlaysNext(t *testing.T) {
 		}
 	}
 }
+
+func TestReplaceKeepsTheCursor(t *testing.T) {
+	q := New()
+	q.Set(tracks(3), 1)
+	v := q.Version()
+	if !q.Replace(2, deezer.Track{ID: "z"}) || q.Tracks()[2].ID != "z" || q.Index() != 1 || q.Version() == v {
+		t.Fatalf("replace: %v index %d", q.Tracks(), q.Index())
+	}
+	if q.Replace(3, deezer.Track{ID: "y"}) || q.Replace(-1, deezer.Track{ID: "y"}) {
+		t.Fatal("out of range")
+	}
+}
+
+func TestReplaceCurrentSwapsOnlyThePlayingRow(t *testing.T) {
+	q := New()
+	q.Set(tracks(4), 0)
+	q.SetSource(Source{Kind: SourceFlow})
+	q.Next()
+	q.Next() // c, with a and b in the history
+	gen, v := q.Generation(), q.Version()
+	if !q.ReplaceCurrent("c", deezer.Track{ID: "z"}) {
+		t.Fatal("replace current")
+	}
+	if ids(q) != "abzd" || q.Index() != 2 || curID(q) != "z" {
+		t.Fatalf("queue %s at %d", ids(q), q.Index())
+	}
+	if q.Generation() != gen || q.Version() == v || q.Source().Kind != SourceFlow {
+		t.Fatal("an edit: same generation and source, new version")
+	}
+	if !q.Next() || curID(q) != "d" {
+		t.Fatal("what comes next is unchanged")
+	}
+	q.Prev()
+	if !q.Prev() || curID(q) != "b" {
+		t.Fatalf("history retraces through the swapped row: at %s", curID(q))
+	}
+}
+
+func TestReplaceCurrentRefusesAStaleOrEmptySwap(t *testing.T) {
+	q := New()
+	if q.ReplaceCurrent("a", deezer.Track{ID: "z"}) {
+		t.Fatal("empty queue")
+	}
+	q.Set(tracks(3), 1)
+	v := q.Version()
+	if q.ReplaceCurrent("a", deezer.Track{ID: "z"}) || q.ReplaceCurrent("", deezer.Track{ID: "z"}) || q.ReplaceCurrent("b", deezer.Track{}) {
+		t.Fatal("the playing row moved on, or nothing to put in")
+	}
+	if ids(q) != "abc" || q.Version() != v {
+		t.Fatalf("untouched: %s", ids(q))
+	}
+}
+
+func TestReplaceCurrentUnderShuffleKeepsTheCycle(t *testing.T) {
+	q := New()
+	q.intn = func(n int) int { return n - 1 }
+	q.Set(tracks(5), 2)
+	q.SetShuffle(true)
+	order := append([]int(nil), q.order...)
+	if !q.ReplaceCurrent("c", deezer.Track{ID: "z"}) || curID(q) != "z" {
+		t.Fatal("replace current under shuffle")
+	}
+	for i := range order {
+		if q.order[i] != order[i] {
+			t.Fatalf("cycle changed: %v, was %v", q.order, order)
+		}
+	}
+}

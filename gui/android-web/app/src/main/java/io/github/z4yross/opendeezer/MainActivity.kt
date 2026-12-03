@@ -1,0 +1,254 @@
+package io.github.z4yross.opendeezer
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import java.lang.ref.WeakReference
+import java.util.Locale
+
+/**
+ * The whole app window: a web view on the UI the in-process engine serves on
+ * 127.0.0.1. The view never leaves that origin; any other link opens in the
+ * browser.
+ *
+ * The window is edge to edge: the page's backdrop is drawn behind the
+ * transparent status and navigation bars, and the page keeps its controls
+ * clear of them with the insets this activity hands it (see [insetScript]).
+ */
+class MainActivity : Activity() {
+
+    private var webView: WebView? = null
+
+    /**
+     * Sets the --shell-inset-* custom properties of the page to the current
+     * system bars and display cutout, in CSS pixels. WebView's own
+     * env(safe-area-inset-*) covers a cutout at best, never the bars, so the
+     * page's --safe-* variables (gui/web/src/styles/tokens.css) take the
+     * larger of the two. Run on every inset change and on every page load.
+     */
+    private var insetScript = ""
+    private val app: ShellApplication get() = application as ShellApplication
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        edgeToEdge()
+        val info = Engine.ensureStarted(applicationContext)
+        if (info == null) {
+            showStartError()
+            return
+        }
+        app.onEngineStarted()
+        Engine.installCookie()
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        val view = createWebView(info)
+        webView = view
+        setContentView(
+            view,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        view.loadUrl(info.url)
+        askForNotifications()
+    }
+
+    /** Transparent system bars with light icons, and the window under the cutout too. */
+    private fun edgeToEdge() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION") // still what makes the bars transparent before Android 15
+        run {
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            // No translucent scrim behind the three-button bar or the gesture handle.
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+        }
+        // The UI is dark: light icons on both bars.
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+    }
+
+    /**
+     * Takes the window insets for the page. The bars and the cutout go to the
+     * page as CSS variables. The keyboard instead shrinks the web view, as
+     * adjustResize did before the window was edge to edge: the page is laid
+     * out in what is left and the focused field stays in sight.
+     */
+    private fun applyInsets(view: WebView, insets: WindowInsetsCompat) {
+        val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+        val keyboard = insets.isVisible(WindowInsetsCompat.Type.ime()) && ime.bottom > bars.bottom
+        val params = view.layoutParams as? ViewGroup.MarginLayoutParams
+        val margin = if (keyboard) ime.bottom else 0
+        if (params != null && params.bottomMargin != margin) {
+            params.bottomMargin = margin
+            view.layoutParams = params
+        }
+        val density = resources.displayMetrics.density
+        fun css(px: Int) = String.format(Locale.US, "%.2fpx", px / density)
+        // The keyboard covers the navigation bar (or sits on it, inside the margin).
+        val bottom = if (keyboard) 0 else bars.bottom
+        insetScript = "(function(){var s=document.documentElement&&document.documentElement.style;if(!s)return;" +
+            "s.setProperty('--shell-inset-top','${css(bars.top)}');" +
+            "s.setProperty('--shell-inset-right','${css(bars.right)}');" +
+            "s.setProperty('--shell-inset-bottom','${css(bottom)}');" +
+            "s.setProperty('--shell-inset-left','${css(bars.left)}');})()"
+        view.evaluateJavascript(insetScript, null)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createWebView(info: Engine.Info): WebView = WebView(this).apply {
+        setBackgroundColor(getColor(R.color.app_background))
+        overScrollMode = View.OVER_SCROLL_NEVER
+        isVerticalScrollBarEnabled = false
+        isHorizontalScrollBarEnabled = false
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true // the UI keeps its settings in localStorage
+            allowFileAccess = false
+            allowContentAccess = false
+            setSupportMultipleWindows(false)
+            setSupportZoom(false)
+            setGeolocationEnabled(false)
+        }
+        // Replaces the web view's own handling: the page gets one answer, ours.
+        ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
+            applyInsets(v as WebView, insets)
+            WindowInsetsCompat.CONSUMED
+        }
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (info.owns(request.url)) return false
+                // Anything else never loads here. A link the user followed
+                // goes to the browser; a frame is just refused.
+                val scheme = request.url.scheme
+                if (request.isForMainFrame && (scheme == "https" || scheme == "http")) {
+                    runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW, request.url).addCategory(Intent.CATEGORY_BROWSABLE))
+                    }
+                }
+                return true
+            }
+
+            // A new document starts without the variables: set them as early
+            // as it exists, so that the first frame is already clear of the bars.
+            override fun onPageCommitVisible(view: WebView, url: String?) {
+                if (insetScript.isNotEmpty()) view.evaluateJavascript(insetScript, null)
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                if (insetScript.isNotEmpty()) view.evaluateJavascript(insetScript, null)
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                // The renderer was killed (memory pressure, a crash). The
+                // engine is in this process and still runs: start the page
+                // again on a fresh web view.
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.destroy()
+                webView = null
+                recreate()
+                return true
+            }
+        }
+    }
+
+    private fun showStartError() {
+        val message = getString(R.string.start_failed) + "\n\n" + (Engine.startError ?: "")
+        setContentView(
+            TextView(this).apply {
+                text = message
+                setTextColor(0xFFFFFFFF.toInt())
+                setTextIsSelectable(true)
+                fitsSystemWindows = true // the window is edge to edge
+                val pad = (24 * resources.displayMetrics.density).toInt()
+                setPadding(pad, pad, pad, pad)
+            },
+        )
+    }
+
+    /** Android 13+: the media notification needs the user's consent. */
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        val prefs = getPreferences(MODE_PRIVATE)
+        if (prefs.getBoolean(PREF_ASKED_NOTIFICATIONS, false)) return // once; a refusal is an answer
+        prefs.edit().putBoolean(PREF_ASKED_NOTIFICATIONS, true).apply()
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        app.mainActivity = WeakReference(this)
+        app.multicast("screen", true)
+        if (Engine.info != null) PlayerMonitor.add(app.playbackStarter)
+        webView?.onResume()
+    }
+
+    override fun onStop() {
+        // In the background the process can be killed without notice: have the
+        // engine write the queue and position now (session resume).
+        Engine.command("flush")
+        webView?.onPause()
+        PlayerMonitor.remove(app.playbackStarter)
+        if (app.mainActivity?.get() === this) app.mainActivity = null
+        app.multicast("screen", false)
+        super.onStop()
+    }
+
+    /**
+     * Back is the page's own back: the UI keeps its screens and panels in the
+     * history. At the first entry the app goes to the background instead of
+     * closing, so that music keeps playing.
+     */
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        val view = webView
+        if (view != null && view.canGoBack()) {
+            view.goBack()
+        } else {
+            moveTaskToBack(true)
+        }
+    }
+
+    override fun onDestroy() {
+        webView?.let {
+            (it.parent as? ViewGroup)?.removeView(it)
+            it.destroy()
+        }
+        webView = null
+        super.onDestroy()
+    }
+
+    private companion object {
+        const val PREF_ASKED_NOTIFICATIONS = "asked_notifications"
+    }
+}

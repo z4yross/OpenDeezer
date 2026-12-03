@@ -1,0 +1,21 @@
+# Android / Gradle build output
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+captures/
+
+# The engine library (corelib built for Android) is produced by build.ps1 /
+# build.sh / CI, not committed.
+app/src/main/jniLibs/
+
+# Copy of gui/web/dist made by the build scripts for go:embed.
+/webui/dist/
+
+# Never commit a keystore.
+*.jks
+*.keystore
+*.p12

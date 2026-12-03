@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Deezer brand purple -->
+    <color name="deezer_purple">#A238FF</color>
+    <!-- The web UI's theme-color: the window before the page has painted. -->
+    <color name="app_background">#0B0A24</color>
+    <!-- The tile of the logo (gui/web/public/logo.svg). -->
+    <color name="ic_launcher_background">#0B0A16</color>
+</resources>

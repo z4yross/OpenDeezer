@@ -1,0 +1,154 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to OpenDeezer",
+        "description": "In the OpenDeezer desktop app, turn on LAN access and create a token for Home Assistant. Enter the IP address of the PC (not its name) and paste the token.",
+        "data": {
+          "host": "IP address",
+          "port": "Port",
+          "token": "Token"
+        },
+        "data_description": {
+          "host": "The LAN address shown in OpenDeezer, for example 192.168.1.20. Host names are refused by OpenDeezer.",
+          "port": "7655 unless you changed it.",
+          "token": "Starts with odt_. It is shown only once, when you create it."
+        }
+      },
+      "reauth_confirm": {
+        "title": "OpenDeezer token no longer valid",
+        "description": "OpenDeezer at {host} refused the token. Create a new one in the desktop app and paste it here.",
+        "data": {
+          "token": "Token"
+        }
+      },
+      "reconfigure": {
+        "title": "Change the OpenDeezer connection",
+        "data": {
+          "host": "IP address",
+          "port": "Port",
+          "token": "Token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach OpenDeezer. Check that the app is running, that LAN access is on, and the address and port.",
+      "invalid_auth": "OpenDeezer refused the token.",
+      "insufficient_scope": "The token lacks the \"control\" permission. Create one with both \"control\" and \"stream\".",
+      "forbidden_host": "OpenDeezer only accepts an IP address, not a host name.",
+      "rate_limited": "Too many failed attempts. Wait a minute and try again.",
+      "unknown": "Unexpected answer from OpenDeezer."
+    },
+    "abort": {
+      "already_configured": "This OpenDeezer is already set up.",
+      "reauth_successful": "The token was updated.",
+      "reconfigure_successful": "The connection was updated.",
+      "wrong_instance": "That token belongs to a different OpenDeezer installation."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Playing on other speakers",
+        "data": {
+          "stream_quality": "Stream quality",
+          "stream_base_url": "Stream address override"
+        },
+        "data_description": {
+          "stream_quality": "Quality of the audio sent to other media players. It is capped by what the Deezer account allows.",
+          "stream_base_url": "Only when speakers cannot reach the address OpenDeezer puts in its stream links, for example http://192.168.1.20:7655. Leave empty otherwise."
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Enter an address like http://192.168.1.20:7655, without a path."
+    }
+  },
+  "selector": {
+    "stream_quality": {
+      "options": {
+        "default": "Same as the OpenDeezer player",
+        "mp3_128": "MP3 128 kbps",
+        "mp3_320": "MP3 320 kbps",
+        "flac": "FLAC (lossless)"
+      }
+    },
+    "enqueue": {
+      "options": {
+        "replace": "Replace the queue and play",
+        "play": "Play now, keep the queue",
+        "next": "Play next",
+        "add": "Add to the end of the queue"
+      }
+    }
+  },
+  "services": {
+    "play_on": {
+      "name": "Play on a speaker",
+      "description": "Plays OpenDeezer music on media players of other integrations (Cast, Sonos, DLNA and so on). A list is sent track by track; players that cannot queue get the first track only.",
+      "fields": {
+        "entity_id": {
+          "name": "Speakers",
+          "description": "The media players to play on."
+        },
+        "media_content_id": {
+          "name": "What to play",
+          "description": "track/ID, album/ID, playlist/ID, artist/ID, mix/TRACK_ID, flow, liked, charts, a deezer.com link, or an item copied from the media browser."
+        },
+        "media_content_type": {
+          "name": "Type",
+          "description": "Only needed when \"What to play\" is a bare Deezer ID."
+        },
+        "enqueue": {
+          "name": "Queue behaviour",
+          "description": "How the target should treat what it is already playing."
+        },
+        "limit": {
+          "name": "Maximum tracks",
+          "description": "Tracks sent at most. Stream links expire after a few hours, so very long lists may stop."
+        },
+        "shuffle": {
+          "name": "Shuffle",
+          "description": "Shuffle the list before sending it."
+        },
+        "send_url": {
+          "name": "Send plain links",
+          "description": "Send the stream link itself instead of a media source item. Turn on for players that cannot play Home Assistant media sources. The link then shows up in the logbook."
+        },
+        "config_entry_id": {
+          "name": "OpenDeezer instance",
+          "description": "Only needed when more than one OpenDeezer is set up."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_logged_in": {
+      "message": "OpenDeezer is not signed in to Deezer. Sign in on the PC."
+    },
+    "invalid_token": {
+      "message": "OpenDeezer refused the token. Reauthenticate the integration."
+    },
+    "command_failed": {
+      "message": "OpenDeezer request failed: {error}"
+    },
+    "unsupported_media": {
+      "message": "OpenDeezer can only play Deezer tracks, albums, playlists, artists, Flow and the liked tracks."
+    },
+    "nothing_to_play": {
+      "message": "There are no tracks to play."
+    },
+    "entry_not_found": {
+      "message": "No OpenDeezer instance is set up and reachable."
+    },
+    "entry_required": {
+      "message": "More than one OpenDeezer is set up: choose the instance."
+    },
+    "target_is_self": {
+      "message": "This action is for other speakers. Use media_player.play_media to play on the OpenDeezer player itself."
+    },
+    "target_not_found": {
+      "message": "{entity_id} is not an available media player."
+    }
+  }
+}

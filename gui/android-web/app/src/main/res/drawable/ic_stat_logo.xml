@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status bar and notification icon: the mark's outline, alpha only. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group
+        android:scaleX="0.0833333"
+        android:scaleY="0.0833333"
+        android:translateX="2"
+        android:translateY="2">
+        <clip-path android:pathData="M54,0h132a54,54 0 0 1 54,54v132a54,54 0 0 1 -54,54h-132a54,54 0 0 1 -54,-54v-132a54,54 0 0 1 54,-54z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M-20,-14h124a134,134 0 0 1 0,268H-20zM112,54a42,42 0 0 0 -42,42v48a42,42 0 0 0 84,0V96a42,42 0 0 0 -42,-42z" />
+    </group>
+</vector>

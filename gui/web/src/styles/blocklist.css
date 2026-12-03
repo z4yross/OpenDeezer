@@ -1,0 +1,388 @@
+/*
+ * "Not for me": the chip on Flow and its dropdown (a bottom sheet on a
+ * phone), the short menu on the playing track and the list screen. Tokens
+ * only. Surfaces are frosted glass (`.sheet`) told apart by fill, never by
+ * strokes (PRODUCT.md).
+ */
+
+/* ---------- the control and its menu ---------- */
+
+/* Quiet: it is there for the rare track that is wrong, not an invitation. */
+.nfm-quiet {
+  color: var(--text-dim);
+}
+
+.nfm-quiet.is-open {
+  background: var(--fill-2);
+  color: var(--text);
+}
+
+/* On Flow (desktop) the chip closes the row of moods, on its right. */
+.flow > .flow-top {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.flow-top > .moods {
+  flex: 1;
+}
+
+.nfm-chip > .chip {
+  cursor: pointer;
+}
+
+.nfm-chip > .chip:hover,
+.nfm-chip > .is-open {
+  background: var(--fill-2);
+}
+
+/* A phone's header has room for the icon and the count only. */
+.nfm-compact {
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+/* The count on the Flow chip: how many entries are in force. */
+
+.nfm-count {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: var(--primary);
+  color: var(--on-light);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+/*
+ * The dropdown is drawn on the page, not in the sheet its button is in (a
+ * sheet clips what leaves it), and placed by the component: under the button
+ * when there is room, else above, always inside the window.
+ */
+.nfm-panel {
+  position: fixed;
+  z-index: 60;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-card);
+  font-size: var(--fs-body);
+  font-weight: 400;
+  text-align: left;
+  color: var(--text);
+}
+
+/* On a phone: a sheet from the bottom edge, over a dimmed page. */
+.nfm-panel.is-sheet {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: calc(82 * var(--dvh));
+  padding: 14px 14px calc(16px + env(safe-area-inset-bottom));
+  border-radius: var(--radius-sheet-mobile) var(--radius-sheet-mobile) 0 0;
+  animation: nfm-rise 0.2s ease-out;
+}
+
+.nfm-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+@keyframes nfm-rise {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+
+.nfm-panel-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 4px 6px 6px;
+}
+
+.nfm-panel-head > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.nfm-panel-head b {
+  display: block;
+  font-size: var(--fs-lead);
+}
+
+.nfm-panel-head small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-dim);
+  font-size: var(--fs-small);
+}
+
+.nfm-panel-head .icon-btn {
+  flex: none;
+  margin: 0 -2px 0 0;
+}
+
+.nfm-section {
+  display: grid;
+  gap: 2px;
+  padding-top: 8px;
+}
+
+.nfm-section h3 {
+  padding: 0 6px 4px;
+  color: var(--text-dim);
+  font-size: var(--fs-small);
+  font-weight: 700;
+}
+
+.nfm-note {
+  padding: 4px 6px;
+  color: var(--text-dim);
+  font-size: var(--fs-small);
+}
+
+.nfm-head {
+  font-weight: 700;
+}
+
+/* A row that is one switch: artwork, two lines, the switch. */
+.nfm-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px;
+  border-radius: var(--radius-row);
+  text-align: left;
+}
+
+.nfm-row:hover {
+  background: var(--fill-hover);
+}
+
+.nfm-row-text {
+  display: grid;
+  min-width: 0;
+}
+
+.nfm-row-text b,
+.nfm-row-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nfm-row-text small {
+  color: var(--text-dim);
+  font-size: var(--fs-small);
+}
+
+.nfm-row:not(.is-on) .nfm-art {
+  opacity: 0.7;
+}
+
+/* Artwork not known yet: the first letter on a fill. */
+.nfm-art-letter {
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--fill-2);
+  color: var(--text-dim);
+  font-weight: 700;
+}
+
+/* Genres: chips with their picture. Lit = kept out. */
+.nfm-genres {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 4px 2px;
+}
+
+.nfm-genre {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 11px 3px 3px;
+  border-radius: var(--radius-chip);
+  background: var(--fill-1);
+  font-size: var(--fs-note);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.nfm-genre:hover {
+  background: var(--fill-2);
+}
+
+.nfm-genre.is-on {
+  background: var(--primary);
+  color: var(--on-light);
+  font-weight: 700;
+}
+
+.nfm-genre .nfm-genre-art {
+  flex: none;
+}
+
+/* "See all": the way to the whole list, in the head of the dropdown. */
+.nfm-all {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding: 6px 8px 6px 12px;
+  border-radius: var(--radius-chip);
+  background: var(--fill-1);
+  font-size: var(--fs-small);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.nfm-all:hover {
+  background: var(--fill-2);
+}
+
+.nfm-wait {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+}
+
+/* A dot that breathes while the genre is looked up. */
+.nfm-wait i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: nfm-wait 1.1s ease-in-out infinite alternate;
+}
+
+@keyframes nfm-wait {
+  from {
+    opacity: 0.25;
+  }
+  to {
+    opacity: 0.9;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nfm-wait i,
+  .nfm-panel.is-sheet {
+    animation: none;
+    opacity: 0.6;
+  }
+
+  .nfm-panel.is-sheet {
+    opacity: 1;
+  }
+}
+
+/* ---------- the list screen ---------- */
+
+.tuned-screen {
+  max-width: 720px;
+}
+
+.tuned-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.tuned-top h1 {
+  font-size: 30px;
+}
+
+.tuned-lead {
+  max-width: 62ch;
+  margin: 10px 0 6px;
+  color: var(--text-dim);
+}
+
+.tuned-group {
+  margin-top: 24px;
+}
+
+.tuned-group h2 {
+  margin-bottom: 8px;
+  font-size: var(--fs-h2);
+}
+
+.tuned-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+/* Rows are cards of fill; no rules between them. */
+.tuned-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px 8px 8px;
+  border-radius: var(--radius-row);
+  background: var(--fill-1);
+}
+
+.tuned-row-text {
+  min-width: 0;
+}
+
+.tuned-row b,
+.tuned-row small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tuned-row small {
+  color: var(--text-dim);
+}
+
+.tuned-row.is-off {
+  background: var(--fill-hover);
+}
+
+.tuned-row.is-off b {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.tuned-row.is-off .nfm-art {
+  opacity: 0.55;
+}
+
+.tuned-remove {
+  color: var(--text-dim);
+}
+
+/* The mini now-playing row of the side panel gains a fourth cell while the control is there. */
+.mini:has(.nfm) {
+  grid-template-columns: 72px minmax(0, 1fr) auto auto;
+  gap: 12px;
+}

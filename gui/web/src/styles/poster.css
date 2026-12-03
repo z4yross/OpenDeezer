@@ -1,0 +1,777 @@
+/* Flow on a desktop window or a TV, as a poster (FlowPoster.tsx). The cover's blurred self washes the sheet
+   from the top, the cover is the hero, why it came sits over the title in small capitals, and the space under
+   the controls holds the artist with the record's museum label beside them. The lyrics keep their own sheet. Compact windows and phones are not touched: every rule here hangs off
+   .flow.is-poster or the classes only the poster renders. */
+
+/* Holds the bleed: it paints over the glass and under everything else in the sheet. */
+.app:is([data-bp='desktop'], [data-bp='large']) .main-sheet.screen-flow,
+.app[data-bp='compact'] .main-sheet.screen-flow:has(> .flow.is-poster) {
+  position: relative;
+  isolation: isolate;
+}
+
+/* ---------- a compact window much taller than wide (Flow.tsx, narrowTall) ---------- */
+
+/* The card has its own transport: the mini bar under it would repeat it, as the side sheet's now playing would on
+   a desktop window. Lyrics and Up next, which the mini bar opened, sit in the card's top row instead. The mini bar
+   comes back with the panel, which replaces the card, to close it again. */
+.app[data-bp='compact']:has(> .main-sheet .flow.is-poster) {
+  grid-template-rows: var(--topbar-h) minmax(0, 1fr);
+  grid-auto-rows: auto;
+}
+
+.app[data-bp='compact']:has(> .main-sheet .flow.is-poster) > .mini-player {
+  display: none;
+}
+
+.flow-sheet-btns {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+/* The wrapper the cover is measured on, so the artwork can be asked for at the size it is drawn. */
+.flow-cover-box {
+  display: block;
+}
+
+.flow-poster-bleed {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(#000 30%, rgba(0, 0, 0, 0.35) 75%, transparent);
+  mask-image: linear-gradient(#000 30%, rgba(0, 0, 0, 0.35) 75%, transparent);
+}
+
+.flow-poster-bleed .flow-mobile-bleed-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.flow-poster-bleed .cover {
+  position: absolute;
+  left: 22%;
+  top: 30%;
+  width: 130% !important;
+  translate: -50% -50%;
+  filter: blur(70px) saturate(1.5) brightness(0.8);
+  opacity: 0.6;
+}
+
+/* ---------- the top half: cover and title ---------- */
+
+.flow.is-poster .flow-now {
+  grid-template-columns: min(340px, 33 * var(--vh)) minmax(0, 1fr);
+  gap: 36px;
+}
+
+.app[data-bp='large'] .flow.is-poster .flow-now {
+  grid-template-columns: min(440px, 36 * var(--vh)) minmax(0, 1fr);
+  gap: 44px;
+}
+
+.flow.is-poster .flow-cover .cover {
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.25),
+    0 30px 70px -20px rgba(0, 0, 0, 0.6);
+}
+
+.flow-eyebrow {
+  margin: 4px 0 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.flow.is-poster .flow-info h1 {
+  font-weight: 800;
+  line-height: 0.94;
+  letter-spacing: -0.04em;
+  /* Shorter windows get a smaller title, so the card fits without scrolling. */
+  font-size: min(var(--fs-flow), 7 * var(--vh));
+}
+
+.app[data-bp='large'] .flow.is-poster .flow-info h1 {
+  font-size: min(var(--fs-flow-large), 7.8 * var(--vh));
+}
+
+/* The eyebrow already says why it came; a short window lets the long sentence go. */
+@media (max-height: 1000px) {
+  .flow.is-poster .flow-why.is-reason {
+    display: none;
+  }
+}
+
+/* A wide card: the eyebrow says why, and the height beside the cover goes to the album notes (its fun fact)
+   rather than to the same reason at length. A tall card has the room for both. */
+.flow.is-poster:not([data-shape='tall']) .flow-eyebrow ~ .flow-why.is-reason {
+  display: none;
+}
+
+/* A very short window: the eyebrow goes too, and the title steps down again. */
+@media (max-height: 760px) {
+  .flow.is-poster .flow-eyebrow {
+    display: none;
+  }
+
+  .app[data-bp] .flow.is-poster .flow-info h1 {
+    font-size: min(var(--fs-flow), 6.4 * var(--vh));
+  }
+
+  .app[data-bp] .flow.is-poster .flow-now {
+    grid-template-columns: min(340px, 30 * var(--vh)) minmax(0, 1fr);
+  }
+
+  .app .flow.is-poster .flow-controls {
+    margin-top: 20px;
+  }
+}
+
+/* The cover spans two rows: the title and the actions, then the album notes in what the cover's height leaves
+   under them. The notes add no height of their own, so the row is never taller than the cover or the text. */
+.app[data-bp] .flow.is-poster .flow-now {
+  grid-template-rows: auto minmax(0, 1fr);
+  row-gap: 0;
+}
+
+.flow.is-poster .flow-cover {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  align-self: start;
+}
+
+.flow.is-poster .flow-info {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.flow.is-poster .flow-notes {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+/* ---------- a tall card: the cover above the title, as large as the height allows ---------- */
+
+/* The album notes take the room right of the cover; the title and the actions go under both. The cover leaves
+   the notes about 300px when the card is wide enough for both, and never shrinks under 420px for them. */
+.app[data-bp] .flow.is-poster[data-shape='tall'] .flow-now {
+  grid-template-columns: min(100%, calc(var(--sheet-h) * 0.4), max(100% - 320px, 420px)) minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  gap: 28px;
+}
+
+/* A compact window has no side sheet to show the notes in: under 740px or so the cover gives up some width so the
+   notes keep the 200px they need to show at all (poster.css, @container flow-notes), rather than leave a blank
+   strip right of it. */
+.app[data-bp] .flow.is-poster.is-narrow[data-shape='tall'] .flow-now {
+  grid-template-columns: min(100%, calc(var(--sheet-h) * 0.4), max(100% - 320px, min(420px, 100% - 232px))) minmax(0, 1fr);
+}
+
+.app .flow.is-poster[data-shape='tall'] .flow-cover {
+  grid-row: 1;
+  width: 100%;
+}
+
+.app .flow.is-poster[data-shape='tall'] .flow-info {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.app .flow.is-poster[data-shape='tall'] .flow-notes {
+  grid-row: 1;
+  --notes-top: -18px;
+}
+
+/* ---------- the album notes: genres, lines from Wikipedia, the album's tracks (FlowPoster.tsx, AlbumNotes) ---------- */
+
+/* Its contents are out of the flow, so the notes are as tall as the grid makes them and never taller. */
+.flow-notes {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  container: flow-notes / size;
+}
+
+/* A column of whole blocks: one that does not fit the height wraps to a second column, out of sight, and every
+   block after it goes too. Most telling first. The empty first item makes sure even the first block wraps away
+   rather than show cut. The first fun fact is clamped to the lines left for it (--fact-lines, FlowPoster.tsx),
+   so it is cut at an ellipsis before it is dropped; the track list, last, takes whatever height is left. */
+.flow-notes-in {
+  position: absolute;
+  inset: var(--notes-top, 6px) 0 0 0;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  column-gap: 100vw;
+  overflow: hidden;
+  --notes-gap: 18px;
+  --fact-size: 16px;
+  --more-size: 15px;
+  --row-size: 14px;
+}
+
+.flow-notes-in::before {
+  content: '';
+  width: 100%;
+  height: 0;
+}
+
+.flow-notes-block {
+  flex: none;
+  width: 100%;
+  max-width: 100%;
+  margin: var(--notes-gap) 0 0;
+  min-width: 0;
+}
+
+.flow-notes-genres {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flow-notes-genres li {
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* The kicker and the source on one line, so the source costs no line of its own. */
+.flow-notes-fact figcaption {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.flow-notes-fact figcaption small {
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.flow-notes-fact figcaption small::before {
+  content: '· ';
+}
+
+.flow-notes-fact blockquote,
+.flow-notes-more {
+  max-width: 34em;
+  padding-left: 14px;
+  border-left: 2px solid rgba(255, 255, 255, 0.3);
+  color: var(--text);
+  text-wrap: pretty;
+}
+
+.flow-notes-fact blockquote {
+  margin: 8px 0 0;
+  font-size: var(--fact-size);
+  line-height: 1.42;
+  display: -webkit-box;
+  -webkit-line-clamp: var(--fact-lines, 6);
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* More of the article, under the first line: the same rule, a step quieter. */
+.flow-notes-in .flow-notes-more {
+  margin-top: 12px;
+  font-size: var(--more-size);
+  line-height: 1.42;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+/* The album's tracks: at least three rows' room or not at all, then as tall as the notes leave. */
+.flow-notes-in .flow-notes-tracks {
+  flex: 1 0 calc(22px + 8px + 3 * (var(--row-size) * 1.3 + 12px));
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.flow-notes-tracks ol {
+  flex: 1 1 0;
+  min-height: 0;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  overflow: hidden;
+  max-width: 34em;
+}
+
+.flow-notes-tracks button {
+  display: grid;
+  grid-template-columns: 2.2em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px 6px 4px;
+  border-radius: 8px;
+  text-align: left;
+  font-size: var(--row-size);
+  line-height: 1.3;
+  color: var(--text-dim);
+  background: none;
+  transition: background 160ms ease;
+}
+
+.flow-notes-tracks button:not(:disabled):hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.flow-notes-tracks button:disabled {
+  cursor: default;
+}
+
+.flow-notes-n {
+  display: inline-flex;
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
+.flow-notes-t {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Up next: the artist after the title, a step quieter. */
+.flow-notes-t small {
+  font-size: inherit;
+  opacity: 0.7;
+}
+
+.flow-notes-d {
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-notes-tracks li.is-now button {
+  color: var(--text);
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.flow-notes-tracks li.is-now .flow-notes-n {
+  opacity: 1;
+}
+
+.app[data-bp='large'] .flow-notes-in {
+  --fact-size: 18px;
+  --more-size: 16px;
+  --row-size: 15px;
+}
+
+/* A short space (a wide card, the title and the actions over most of the cover's height): the genres sit on one
+   line with their kicker and the blocks close up, so the fun fact keeps a few lines. */
+@container flow-notes (max-height: 259px) {
+  .flow-notes-in {
+    --notes-gap: 12px;
+  }
+
+  .flow-notes-genre {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+
+  .flow-notes-genre .flow-notes-genres {
+    margin: 0;
+  }
+
+  .flow-notes-genres li {
+    padding: 3px 10px;
+  }
+}
+
+/* A generous space (a tall card on a big screen): larger type, to read from the sofa. */
+@container flow-notes (min-height: 460px) and (min-width: 360px) {
+  .flow-notes-in {
+    --notes-gap: 26px;
+    --fact-size: 21px;
+    --more-size: 18px;
+    --row-size: 16px;
+  }
+
+  .flow-notes-in .flow-notes-more {
+    margin-top: 16px;
+  }
+
+  .flow-notes-genres li {
+    font-size: 15px;
+  }
+}
+
+/* The notes moved under the spread (FlowPoster.tsx, PosterStage): the ones beside the cover keep their place in the
+   layout, so the move cannot flip back, but show nothing. */
+.flow.is-poster[data-notes='stage'] .flow-now .flow-notes-in {
+  visibility: hidden;
+}
+
+/* Under the spread: a hairline over them, as over the spread; the first block starts at the hairline's padding. */
+.flow-stage-notes {
+  display: flex;
+  flex-direction: column;
+}
+
+.flow-notes.is-stage {
+  flex: 1 1 0;
+  --notes-top: -12px;
+}
+
+/* There the genres follow the words on one line with their kicker, leaving the height to the album's tracks. */
+.flow-notes.is-stage .flow-notes-genre {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.flow-notes.is-stage .flow-notes-genre .flow-notes-genres {
+  margin: 0;
+}
+
+/* A wide stage: the words left, the album's tracks right. */
+.flow-notes.is-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  column-gap: clamp(24px, 4cqw, 56px);
+}
+
+.flow-notes-col {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Too narrow to read: nothing rather than a word per line. */
+@container flow-notes (max-width: 199px) {
+  .flow-notes-in {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-notes-tracks button {
+    transition: none;
+  }
+}
+
+/* ---------- the stage: the space under the controls ---------- */
+
+/* Takes exactly what the card has left, never more (no scrolling); FlowPoster.tsx decides what fits in it. */
+.flow-stage {
+  flex: 1 1 0;
+  min-height: 0;
+  container: flow-stage / size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.flow-stage-box {
+  flex: none;
+  min-width: 0;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--text);
+}
+
+/* The compact lyric strip, given a fixed height: it keeps the sung line and lets the lines around it go when short. */
+.flow-stage-strip {
+  flex: none;
+  container: flow-strip / size;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.flow-stage-strip .flow-lyrics {
+  margin-top: 0;
+}
+
+@container flow-strip (max-height: 139px) {
+  .flow-stage-strip .flow-lyrics p:not(.is-now) {
+    display: none;
+  }
+
+  .flow-stage-strip .flow-lyrics p.is-now {
+    padding-right: 120px;
+  }
+}
+
+/* Small capitals that name a block; when it leads somewhere, a chevron nudges on hover. */
+.flow-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.flow-kicker svg {
+  opacity: 0.7;
+  transition: transform 200ms var(--swap-ease);
+}
+
+/* ---------- the spread: portrait | artist and tracks | hairline, the record's label ---------- */
+
+/* Its height comes from FlowPoster.tsx (--spread-h); type and portrait are sized from it. */
+.flow-spread {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(200px, 27%);
+  align-items: end;
+  gap: clamp(18px, 3cqw, 40px);
+}
+
+/* The circle fits the spread's height whole: its padding (16px) and hairline (1px) and a pixel to spare. No
+   drop shadow: the stage clips everything outside the spread (overflow: hidden), so a shadow showed as a dark
+   crescent at the left edge and a flat cut along the bottom. A faint ring sets the photo off instead. */
+.flow-portrait {
+  display: block;
+  align-self: end;
+  /* On a narrow stage (a desktop window just past the compact width) the circle gives way, so the artist keeps a column. */
+  width: min(calc(var(--spread-h) - 18px), 260px, 24cqw);
+}
+
+.flow-portrait > span {
+  display: block;
+  border-radius: 50%;
+  overflow: hidden;
+  position: relative;
+}
+
+.flow-portrait > span::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+}
+
+.flow-portrait .cover {
+  width: 100% !important;
+  height: auto !important;
+  aspect-ratio: 1;
+}
+
+.flow-spread-artist {
+  min-width: 0;
+}
+
+/* The kicker and the name are one link to the artist. */
+.flow-spread-who {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.flow-spread-who:hover .flow-kicker {
+  color: var(--text);
+}
+
+.flow-spread-who:hover .flow-kicker svg,
+.flow-spread-label.is-link:hover .flow-kicker svg {
+  transform: translateX(3px);
+}
+
+.flow-spread-who:hover .flow-spread-name {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.12em;
+}
+
+.flow-spread-name {
+  display: block;
+  max-width: 100%;
+  margin-top: 2px;
+  font-size: clamp(26px, min(calc(var(--spread-h) * 0.21), 4.4cqw), 68px);
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.flow-spread-line {
+  margin: 6px 0 0;
+  font-size: clamp(13px, calc(var(--spread-h) * 0.055), 17px);
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* As many cards as fit whole (FlowPoster.tsx counts them); each title gets two full lines. */
+.flow-spread-cards {
+  display: grid;
+  gap: 8px;
+  margin: clamp(10px, calc(var(--spread-h) * 0.06), 22px) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flow-spread-cards button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 100%;
+  padding: 6px 10px 6px 6px;
+  border-radius: 11px;
+  text-align: left;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.07);
+  transition: background 160ms ease;
+}
+
+.flow-spread-cards button:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.flow-spread-cards .cover {
+  flex: none;
+}
+
+.flow-spread-cards span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.flow-spread-cards b {
+  font-size: 13.5px;
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.flow-spread-cards small {
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+/* The museum label: its own column behind a hairline, the title in bold, then one fact per row. The whole of it
+   opens the album. */
+.flow-spread-label {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  min-width: 0;
+  margin: -6px 0 -6px;
+  padding: 6px 10px 6px clamp(16px, 2.4cqw, 28px);
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 0 12px 12px 0;
+  color: var(--text);
+  text-decoration: none;
+  transition: background 160ms ease;
+}
+
+/* The title and the facts follow the kicker at once, from the top: no hole between the label and its rows. */
+.flow-spread-label .flow-kicker {
+  align-self: flex-start;
+}
+
+.flow-spread-label.is-link:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.flow-spread-label.is-link:hover .flow-kicker {
+  color: var(--text);
+}
+
+.flow-spread-label.is-link:hover .flow-spread-label-title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.flow-spread-label-title {
+  margin: 6px 0 4px;
+  font-size: clamp(16px, calc(var(--spread-h) * 0.09), 24px);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.flow-spread-label-row {
+  font-size: clamp(13px, calc(var(--spread-h) * 0.06), 17px);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.flow-spread-label-row:last-child:not(:nth-child(3)) {
+  color: var(--text-dim);
+}
+
+/* The fun fact as a column of the spread, behind a hairline like the label's (FlowPoster.tsx, SpreadFact): only on
+   a wide card with no height for the album notes. */
+.flow-spread.has-fact {
+  grid-template-columns: auto minmax(0, 1fr) minmax(220px, 28%) minmax(180px, 21%);
+}
+
+/* The artist's column is narrower: the name steps down and may take two lines, so it keeps its letters. */
+.flow-spread.has-fact .flow-spread-name {
+  font-size: clamp(24px, min(calc(var(--spread-h) * 0.17), 3.3cqw), 56px);
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  text-wrap: balance;
+}
+
+.flow-spread-fact {
+  align-self: stretch;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding-left: clamp(16px, 2.4cqw, 28px);
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  --fact-size: clamp(14px, calc(var(--spread-h) * 0.085), 17px);
+}
+
+.flow-spread-fact .flow-notes-fact blockquote {
+  margin-top: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-kicker svg,
+  .flow-spread-cards button,
+  .flow-spread-label {
+    transition: none;
+  }
+}

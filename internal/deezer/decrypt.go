@@ -96,6 +96,14 @@ func (d *StripeDecryptor) Consumed() int64 {
 	return int64(d.chunkIndex)*chunkSize + int64(len(d.buf))
 }
 
+// startAt positions a fresh decryptor at a chunk boundary of the stream: the
+// next byte fed is ciphertext byte chunk*chunkSize. Chunks are independent
+// (the IV restarts with each one), so decryption can start at any of them.
+func (d *StripeDecryptor) startAt(chunk int) {
+	d.chunkIndex = chunk
+	d.buf = d.buf[:0]
+}
+
 // Finish flushes the trailing partial chunk (always plaintext).
 func (d *StripeDecryptor) Finish(out []byte) []byte {
 	if len(d.buf) > 0 {

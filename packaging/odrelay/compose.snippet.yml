@@ -1,0 +1,48 @@
+# Add this service to the Pi's compose file (next to cloudflared).
+#
+# Host networking: cloudflared reaches its origins on 127.0.0.1 (its ingress
+# already points home.z4yross.com at http://127.0.0.1:8123), so the relay
+# listens on loopback only and is never exposed on the LAN or the internet
+# except through the tunnel. If cloudflared runs on a bridge network instead,
+# drop network_mode, put both on one network, listen on 0.0.0.0:8790 without
+# publishing the port, and point the ingress at http://odrelay:8790.
+services:
+  odrelay:
+    image: odrelay:latest
+    pull_policy: never # built on the Pi by deploy.sh, never pulled
+    container_name: odrelay
+    restart: unless-stopped
+    network_mode: host
+    command: ["-listen", "127.0.0.1:8790"]
+    environment:
+      # The name the devices dial: their answers are bound to it.
+      ODRELAY_HOST: "connect.z4yross.com"
+      # The groups admitted: each app shows its key in GET /api/connect as
+      # "relayRoomKey" (comma-separated; empty admits anybody). A group's key
+      # changes when it is reset or re-paired into a new group.
+      ODRELAY_ROOMS: ""
+      # Cloudflare's CF-Connecting-IP is trusted only on loopback connections.
+      ODRELAY_TRUST_PROXY: "true"
+      ODRELAY_MAX_PER_ROOM: "8"
+      ODRELAY_MAX_PER_IP: "16"
+      ODRELAY_MAX_CONNS: "256"
+      # Memory: frames being read (8 MiB) + frames queued (16 MiB) + ~12 MiB
+      # of runtime = ~36 MiB at worst; frames are at most 128 KiB each.
+      ODRELAY_READ_MB: "8"
+      ODRELAY_QUEUE_MB: "16"
+      GOMEMLIMIT: "40MiB"
+      GOGC: "50"
+    mem_limit: 64m
+    cpus: "0.5"
+    pids_limit: 64
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "/odrelay", "-healthcheck", "http://127.0.0.1:8790/healthz"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options: { max-size: "1m", max-file: "2" }

@@ -67,6 +67,7 @@ type Episode struct {
 	DurationMS  int64  `json:"durationMs"`
 	ReleaseDate string `json:"releaseDate"`
 	PodcastName string `json:"podcastName"`
+	PodcastID   string `json:"podcastId,omitempty"`
 }
 
 // FromArtist converts a Deezer artist to its native wire representation.
@@ -204,6 +205,7 @@ func FromEpisode(episode deezer.Episode) Episode {
 		DurationMS:  episode.DurationMS,
 		ReleaseDate: episode.ReleaseDate,
 		PodcastName: episode.PodcastName,
+		PodcastID:   episode.PodcastID,
 	}
 }
 

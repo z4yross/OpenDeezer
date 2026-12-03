@@ -5,6 +5,8 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -316,14 +318,82 @@ func SaveMedia(m Media) error {
 	return writeFile("media.json", string(b))
 }
 
+// defaultDiscordAppID is the Discord application id used for Rich Presence when
+// neither $OPENDEEZER_DISCORD_APP_ID nor discord-app-id.txt names one: the
+// OpenDeezer Discord application, whose "opendeezer" art asset is the fallback
+// presence image. A build can replace it with
+//
+//	-ldflags "-X github.com/Cycl0o0/OpenDeezer/v3/internal/config.defaultDiscordAppID=<id>"
+//
+// (an empty value turns the built-in default off). It is a var, not a const,
+// because -X can only set package-level string vars.
+var defaultDiscordAppID = "1578073374792486912"
+
 // LoadDiscordAppID returns the Discord application id for Rich Presence, from
-// $OPENDEEZER_DISCORD_APP_ID or ~/.config/opendeezer/discord-app-id.txt. Empty
-// disables the feature.
+// $OPENDEEZER_DISCORD_APP_ID, else ~/.config/opendeezer/discord-app-id.txt,
+// else the build-time defaultDiscordAppID. Empty disables the feature.
 func LoadDiscordAppID() string {
 	if v := strings.TrimSpace(os.Getenv("OPENDEEZER_DISCORD_APP_ID")); v != "" {
 		return v
 	}
-	return readFile("discord-app-id.txt")
+	if v := readFile("discord-app-id.txt"); v != "" {
+		return v
+	}
+	return strings.TrimSpace(defaultDiscordAppID)
+}
+
+// DiscordSettings is the persisted Discord Rich Presence switch (discord.json
+// in the config dir), shared by every client like EQ.
+type DiscordSettings struct {
+	// Enabled publishes the now-playing track to Discord. A missing file
+	// means enabled, so presence works out of the box; see LoadDiscordSettings.
+	Enabled bool `json:"enabled"`
+}
+
+// LoadDiscordSettings reads discord.json (config dir, then ~/.config/opendeezer
+// like readFile). No file anywhere: enabled. A file that exists but cannot be
+// read or parsed, or has no boolean "enabled" (a truncated write, a hand edit):
+// disabled, so a damaged switch never publishes what the owner turned off.
+func LoadDiscordSettings() DiscordSettings {
+	for _, dir := range configDirs() {
+		b, err := os.ReadFile(filepath.Join(dir, "discord.json"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return DiscordSettings{Enabled: false}
+		}
+		var v struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if err := json.Unmarshal(b, &v); err != nil || v.Enabled == nil {
+			return DiscordSettings{Enabled: false}
+		}
+		return DiscordSettings{Enabled: *v.Enabled}
+	}
+	return DiscordSettings{Enabled: true}
+}
+
+// configDirs are the directories readFile looks in, in order.
+func configDirs() []string {
+	var dirs []string
+	if dir, err := Dir(); err == nil {
+		dirs = append(dirs, dir)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(home, ".config", "opendeezer"))
+	}
+	return dirs
+}
+
+// SaveDiscordSettings writes discord.json to the config dir, atomically
+// (writeFile: temp file + rename), so a reader never sees a torn file.
+func SaveDiscordSettings(d DiscordSettings) error {
+	b, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	return writeFile("discord.json", string(b))
 }
 
 // LoadLanguage returns the persisted UI language code (e.g. "fr", "zh"), from
@@ -400,6 +470,28 @@ func LoadAdsDisabled() bool {
 	return v == "1" || strings.EqualFold(v, "on") || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes")
 }
 
+// LoadProfile returns the Deezer Family profile to enter after login, from
+// <config dir>/profile.txt: the user id the ARL signs in as (owner) and the
+// profile's user id. Both are empty when no profile is selected. The owner is
+// stored so that a selection made under one account is never applied to
+// another. The file holds two user ids and no credential.
+func LoadProfile() (owner, id string) {
+	f := strings.Fields(readFile("profile.txt"))
+	if len(f) != 2 {
+		return "", ""
+	}
+	return f[0], f[1]
+}
+
+// SaveProfile persists the selected Family profile; empty values clear it.
+func SaveProfile(owner, id string) error {
+	owner, id = strings.TrimSpace(owner), strings.TrimSpace(id)
+	if owner == "" || id == "" {
+		return writeFile("profile.txt", "")
+	}
+	return writeFile("profile.txt", owner+" "+id)
+}
+
 // SaveAdsDisabled persists the free-tier ads opt-out.
 func SaveAdsDisabled(disabled bool) error {
 	v := "0"
@@ -407,4 +499,30 @@ func SaveAdsDisabled(disabled bool) error {
 		v = "1"
 	}
 	return writeFile("ads-disabled.txt", v)
+}
+
+// LoadQuality returns the saved stream quality preference (0 = MP3 128,
+// 1 = MP3 320, 2 = FLAC) from ~/.config/opendeezer/quality.txt. ok is false
+// when nothing valid was saved, so the caller can pick a default that fits
+// the account.
+func LoadQuality() (q int, ok bool) {
+	switch strings.TrimSpace(readFile("quality.txt")) {
+	case "0":
+		return 0, true
+	case "1":
+		return 1, true
+	case "2":
+		return 2, true
+	}
+	return 0, false
+}
+
+// SaveQuality persists the stream quality preference (clamped to 0..2).
+func SaveQuality(q int) error {
+	if q < 0 {
+		q = 0
+	} else if q > 2 {
+		q = 2
+	}
+	return writeFile("quality.txt", string(rune('0'+q)))
 }

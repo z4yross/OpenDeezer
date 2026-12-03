@@ -3,3 +3,8 @@
 /opendeezer.exe
 *.test
 hs_err_pid*.log
+
+# o19 web UI / desktop build scratch
+/corelib.exe
+corelib/*.syso
+.playwright-mcp/

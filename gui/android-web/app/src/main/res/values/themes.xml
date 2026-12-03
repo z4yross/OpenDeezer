@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- A platform parent: the UI is a web page, no widget library is needed.
+         The system bars take the page's background colour and the page is
+         laid out between them. -->
+    <style name="Theme.OpenDeezerWeb" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/app_background</item>
+        <item name="android:statusBarColor">@color/app_background</item>
+        <item name="android:navigationBarColor">@color/app_background</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:colorAccent">@color/deezer_purple</item>
+    </style>
+
+    <!-- The main window: edge to edge, the page's backdrop behind transparent
+         bars (MainActivity sets the rest in code). The sign-in screen keeps
+         the solid bars of the base theme: it shows Deezer's page, which
+         cannot be told about the insets. -->
+    <style name="Theme.OpenDeezerWeb.EdgeToEdge">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

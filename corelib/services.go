@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/audio"
@@ -125,6 +126,7 @@ func notifyControlState() {
 	if srv != nil {
 		srv.NotifyStateChanged()
 	}
+	notifyWebState() // no-op unless built with the `webapp` tag
 }
 
 // withPlayerNotify runs a state-mutating player action, then pokes the SSE
@@ -371,6 +373,7 @@ func engineEQ() *control.EQ {
 func startServices(c *deezer.Client) {
 	servicesOnce.Do(func() {
 		appID := config.LoadDiscordAppID()
+		initDiscordSwitch()
 		dp = discord.New(appID)
 		if appID == "" {
 			odlog.Info("discord: rich presence disabled (no app id; set discord-app-id.txt)")
@@ -522,11 +525,17 @@ func refreshControlServer(c *deezer.Client) {
 	}
 }
 
-// serviceTicker pushes Discord presence once a second.
+// serviceTicker pushes Discord presence once a second, and at once when
+// discordKick fires (the switch changed). It is the only goroutine that
+// publishes, so dp needs no lock.
 func serviceTicker() {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
-	for range t.C {
+	for {
+		select {
+		case <-t.C:
+		case <-discordKick:
+		}
 		if p := curPlayer(); p != nil {
 			publishDiscord(p)
 		}
@@ -537,36 +546,65 @@ func publishDiscord(p *audio.Player) {
 	if dp == nil {
 		return
 	}
+	dp.Update(discordState(p))
+}
+
+// discordState is the presence to publish now: the remote snapshot when routed
+// to another device, else the local player, and always "stopped" (which clears
+// the presence) while Rich Presence is switched off.
+func discordState(p *audio.Player) discord.State {
+	if !discordOn.Load() {
+		return discord.State{Status: "stopped"}
+	}
 	// When routed to a remote device local playback is stopped, so the local
 	// player would report "stopped" and Update() would clear the presence. Derive
 	// it from the remote snapshot instead (matches the now-playing / lyrics sync
 	// remotePoller already keeps) so RP reflects the remote track.
 	if routedRemote() != nil {
-		st := remoteSnapshot()
-		ds := discord.State{PositionMS: st.PositionMS, DurationMS: st.DurationMS}
-		if st.Track != nil {
-			ds.Title, ds.Artist, ds.Album = st.Track.Title, st.Track.Artist, st.Track.Album
-			if st.Track.DurationMS > 0 {
-				ds.DurationMS = st.Track.DurationMS
-			}
-		}
-		switch st.State {
-		case "playing":
-			ds.Status = "playing"
-		case "paused":
-			ds.Status = "paused"
-		default:
-			ds.Status = "stopped"
-		}
-		dp.Update(ds)
-		return
+		return remoteDiscordState(remoteSnapshot())
 	}
-	cur := currentTrack()
+	cur, kind := currentTrackSnapshot()
+	return localDiscordState(cur, kind, p.State(), p.PositionMS())
+}
+
+// remoteDiscordState maps a remote device's control snapshot to a presence.
+func remoteDiscordState(st control.State) discord.State {
+	ds := discord.State{PositionMS: st.PositionMS, DurationMS: st.DurationMS}
+	if st.Track != nil {
+		ds.Title, ds.Artist, ds.Album = st.Track.Title, st.Track.Artist, st.Track.Album
+		if st.Track.DurationMS > 0 {
+			ds.DurationMS = st.Track.DurationMS
+		}
+		ds.CoverURL = deezer.LargeArtworkURL(st.Track.ArtworkURL)
+		// Only a known song gets the track link: an episode id is not a
+		// track page, and a peer that does not report the kind may be
+		// playing either.
+		if st.Track.Kind == control.KindTrack {
+			ds.TrackID = st.Track.ID
+		}
+	}
+	switch st.State {
+	case "playing":
+		ds.Status = "playing"
+	case "paused":
+		ds.Status = "paused"
+	default:
+		ds.Status = "stopped"
+	}
+	return ds
+}
+
+// localDiscordState maps the engine's now-playing track to a presence.
+func localDiscordState(cur deezer.Track, kind string, state audio.State, posMS int64) discord.State {
 	ds := discord.State{
 		Title: cur.Name, Artist: cur.ArtistLine(), Album: cur.AlbumName,
-		DurationMS: cur.DurationMS, PositionMS: p.PositionMS(),
+		DurationMS: cur.DurationMS, PositionMS: posMS,
+		CoverURL: deezer.LargeArtworkURL(cur.ArtworkURL),
 	}
-	switch p.State() {
+	if kind != history.KindEpisode {
+		ds.TrackID = cur.ID // an episode id is not a track page
+	}
+	switch state {
 	case audio.Playing:
 		ds.Status = "playing"
 	case audio.Paused:
@@ -574,7 +612,56 @@ func publishDiscord(p *audio.Player) {
 	default:
 		ds.Status = "stopped"
 	}
-	dp.Update(ds)
+	return ds
+}
+
+// discordOn is the Rich Presence switch (discord.json), loaded once by
+// initDiscordSwitch and changed by setDiscordEnabled. Readers load it without
+// a lock; writers hold discordMu.
+var discordOn atomic.Bool
+
+var (
+	// discordMu orders the first load against PATCH /api/discord, and
+	// concurrent PATCHes against each other (file and flag change together).
+	discordMu sync.Mutex
+	// discordSet: discordOn holds the owner's choice (loaded or just set).
+	discordSet bool
+)
+
+// discordKick wakes serviceTicker right away after the switch changed.
+var discordKick = make(chan struct{}, 1)
+
+// initDiscordSwitch loads the persisted switch unless it is already set, so
+// a PATCH that landed before the first login is never overwritten by the
+// file value read at startServices.
+func initDiscordSwitch() {
+	discordMu.Lock()
+	defer discordMu.Unlock()
+	if !discordSet {
+		discordOn.Store(config.LoadDiscordSettings().Enabled)
+		discordSet = true
+	}
+}
+
+// setDiscordEnabled persists the switch and applies it at once: off clears the
+// presence, on publishes the current track again. The 1 s ticker would do the
+// same within a second; the kick only saves the wait.
+func setDiscordEnabled(on bool) error {
+	discordMu.Lock()
+	err := config.SaveDiscordSettings(config.DiscordSettings{Enabled: on})
+	if err == nil {
+		discordOn.Store(on)
+		discordSet = true
+	}
+	discordMu.Unlock()
+	if err != nil {
+		return err
+	}
+	select {
+	case discordKick <- struct{}{}:
+	default:
+	}
+	return nil
 }
 
 func engineState() control.State {
@@ -614,8 +701,12 @@ func engineState() control.State {
 	default:
 		st.State = "stopped"
 	}
-	if cur := currentTrack(); cur.ID != "" {
+	if cur, kind := currentTrackSnapshot(); cur.ID != "" {
 		ct := toControlTrack(cur)
+		ct.Kind = control.KindTrack
+		if kind == history.KindEpisode {
+			ct.Kind = control.KindEpisode
+		}
 		st.Track = &ct
 	}
 	return st
@@ -802,14 +893,27 @@ func engineAccount() control.Account {
 // remote's queue.
 func engineCommands() control.Commands {
 	return control.Commands{
-		PlayPause: func() { withPlayerNotify(func(p *audio.Player) { p.TogglePause() }) },
-		Next:      engineNext,
-		Prev:      enginePrev,
+		PlayPause: func() {
+			if engineResumePending() { // a queue restored after a restart: start it
+				return
+			}
+			withPlayerNotify(func(p *audio.Player) { p.TogglePause() })
+		},
+		Next: engineNext,
+		Prev: enginePrev,
 		// Record the in-progress listen before halting: the next Play sees the
 		// player Stopped and skips recording, so this is the only chance.
-		Stop:         func() { withPlayerNotify(func(p *audio.Player) { noteTrackTransition(p); p.Stop() }) },
-		Restart:      func() { withPlayerNotify(func(p *audio.Player) { p.SeekMS(0) }) },
-		Seek:         func(ms int64) { withPlayerNotify(func(p *audio.Player) { p.SeekMS(ms) }) },
+		Stop: func() { withPlayerNotify(func(p *audio.Player) { noteTrackTransition(p); p.Stop() }) },
+		Restart: func() {
+			if !engineSeekPending(0) {
+				withPlayerNotify(func(p *audio.Player) { p.SeekMS(0) })
+			}
+		},
+		Seek: func(ms int64) {
+			if !engineSeekPending(ms) {
+				withPlayerNotify(func(p *audio.Player) { p.SeekMS(ms) })
+			}
+		},
 		SetVolume:    func(v float64) { withPlayerNotify(func(p *audio.Player) { p.SetVolume(v) }) },
 		PlayTrack:    enginePlayTrack,
 		PlayPlaylist: enginePlayPlaylist,
@@ -913,14 +1017,17 @@ func playSuperseded(seq uint64) bool { return playSeq.Load() != seq }
 func enginePlayResolved(c *deezer.Client, p *audio.Player, t deezer.Track) bool {
 	plan, err := preparePlan(c, t.ID)
 	if err != nil {
+		engineTrackFailed(t) // no-op unless built with the `webapp` tag
 		return false
 	}
 	noteTrackTransition(p) // record the outgoing listen before the swap
 	if p.Play(plan, t.DurationMS) != nil {
+		engineTrackFailed(t) // no-op unless built with the `webapp` tag
 		return false
 	}
 	clearPreloadedTrack() // p.Play discarded any pending preload; drop its stash too
 	setCurrentTrack(t)
+	engineTrackStarted(t) // no-op unless built with the `webapp` tag
 	return true
 }
 
@@ -933,6 +1040,9 @@ func enginePlayResolved(c *deezer.Client, p *audio.Player, t deezer.Track) bool 
 func enginePlayResolvedGuarded(c *deezer.Client, p *audio.Player, t deezer.Track, seq uint64) bool {
 	plan, err := preparePlan(c, t.ID)
 	if err != nil {
+		if !playSuperseded(seq) {
+			engineTrackFailed(t) // no-op unless built with the `webapp` tag
+		}
 		return false
 	}
 	if playSuperseded(seq) {
@@ -940,18 +1050,30 @@ func enginePlayResolvedGuarded(c *deezer.Client, p *audio.Player, t deezer.Track
 	}
 	noteTrackTransition(p) // record the outgoing listen before the swap
 	if p.Play(plan, t.DurationMS) != nil {
+		engineTrackFailed(t) // no-op unless built with the `webapp` tag
 		return false
 	}
 	clearPreloadedTrack() // p.Play discarded any pending preload; drop its stash too
 	setCurrentTrack(t)
+	engineTrackStarted(t) // no-op unless built with the `webapp` tag
 	return true
 }
 
 // engineLoadAndPlay replaces the engine queue with ts (cursor at start) and
 // plays the current track, so a natural finish auto-advances through the rest.
 func engineLoadAndPlay(c *deezer.Client, p *audio.Player, ts []deezer.Track, start int) bool {
+	return engineLoadAndPlayFrom(c, p, ts, start, queue.Source{})
+}
+
+// engineLoadAndPlayFrom is engineLoadAndPlay for a list that came from src.
+// An endless src (Flow, a mix) is remembered on the queue, in the same
+// critical section as the replace, so the web build can append more tracks
+// before the list runs out (webapp_endless.go). The library build only stores
+// it: its frontends own their queues.
+func engineLoadAndPlayFrom(c *deezer.Client, p *audio.Player, ts []deezer.Track, start int, src queue.Source) bool {
 	queueMu.Lock()
 	engineQ.Set(ts, start)
+	engineQ.SetSource(src)
 	t, ok := engineQ.Current()
 	queueMu.Unlock()
 	notifyControlState() // queue replaced even if the play below fails
@@ -1078,6 +1200,7 @@ func engineSyncOnGaplessPromote() bool {
 		return false // still not the engine queue's finish; the GUI's own queue advances
 	}
 	setCurrentTrack(next)
+	engineTrackStarted(next) // no-op unless built with the `webapp` tag
 	return true
 }
 
@@ -1263,7 +1386,7 @@ func engineQueueMove(from, to int) error {
 
 // enginePlayFetched loads a fetched track list into the engine queue and plays
 // the first track (shared tail of PlayAlbum / PlayMixTrack / PlayMixArtist).
-func enginePlayFetched(what string, ts []deezer.Track, err error) error {
+func enginePlayFetched(what string, src queue.Source, ts []deezer.Track, err error) error {
 	if err != nil {
 		return err
 	}
@@ -1274,7 +1397,7 @@ func enginePlayFetched(what string, ts []deezer.Track, err error) error {
 	if c == nil || p == nil {
 		return errNotReady
 	}
-	if !engineLoadAndPlay(c, p, ts, 0) {
+	if !engineLoadAndPlayFrom(c, p, ts, 0, src) {
 		return fmt.Errorf("could not start %s playback", what)
 	}
 	return nil
@@ -1295,7 +1418,7 @@ func enginePlayAlbum(id string) error {
 		return errNotReady
 	}
 	ts, err := c.AlbumTracks(id)
-	return enginePlayFetched("album", ts, err)
+	return enginePlayFetched("album", queue.Source{}, ts, err)
 }
 
 // enginePlayMixTrack backs POST /play/mix/track ("song radio", seed kept as
@@ -1313,7 +1436,7 @@ func enginePlayMixTrack(id string) error {
 		return errNotReady
 	}
 	ts, err := c.TrackMix(id)
-	return enginePlayFetched("mix", ts, err)
+	return enginePlayFetched("mix", queue.Source{Kind: queue.SourceMixTrack, ID: id}, ts, err)
 }
 
 // enginePlayMixArtist backs POST /play/mix/artist ("artist radio").
@@ -1330,7 +1453,7 @@ func enginePlayMixArtist(id string) error {
 		return errNotReady
 	}
 	ts, err := c.ArtistMix(id)
-	return enginePlayFetched("mix", ts, err)
+	return enginePlayFetched("mix", queue.Source{Kind: queue.SourceMixArtist, ID: id}, ts, err)
 }
 
 // engineHistoryRecent backs GET /history/recent with the machine-local

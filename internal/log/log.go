@@ -10,7 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
+
+// maxFileSize is where OpenFile starts a new log: the old one is kept as
+// opendeezer.log.1 (one generation), so the log never grows without bound.
+const maxFileSize = 4 << 20
 
 // Level is a severity threshold.
 type Level int
@@ -76,7 +81,8 @@ func SetLevel(l Level) {
 	mu.Unlock()
 }
 
-// OpenFile points logging at <dir>/opendeezer.log (appended, 0600), honoring the
+// OpenFile points logging at <dir>/opendeezer.log (appended, 0600; one over
+// maxFileSize is moved to opendeezer.log.1 first), honoring the
 // OPENDEEZER_LOG env var ("debug"/"info"/...) for the level. Returns the file so
 // the caller can Close it; logging is a no-op (discard) on failure.
 func OpenFile(dir string) (*os.File, error) {
@@ -86,7 +92,12 @@ func OpenFile(dir string) (*os.File, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "opendeezer.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	path := filepath.Join(dir, "opendeezer.log")
+	if st, err := os.Stat(path); err == nil && st.Size() > maxFileSize {
+		_ = os.Remove(path + ".1")
+		_ = os.Rename(path, path+".1")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +111,8 @@ func logf(l Level, format string, args ...any) {
 	if l < level || level == LevelOff {
 		return
 	}
-	fmt.Fprintf(out, "[%s] %s\n", l, fmt.Sprintf(format, args...))
+	// Milliseconds: the timings of a session can be read off the log.
+	fmt.Fprintf(out, "%s [%s] %s\n", time.Now().Format("2006-01-02 15:04:05.000"), l, fmt.Sprintf(format, args...))
 }
 
 // Debug / Info / Warn / Error emit at their level.

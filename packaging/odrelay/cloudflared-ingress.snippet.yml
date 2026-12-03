@@ -1,0 +1,9 @@
+# Add to config/cloudflared/config.yml, ABOVE the catch-all "- service: http_status:404".
+ingress:
+  - hostname: connect.z4yross.com
+    service: http://127.0.0.1:8790
+    originRequest:
+      # WebSockets are proxied as-is; keep idle sockets open between the
+      # relay's 25 s pings.
+      noHappyEyeballs: true
+      keepAliveTimeout: 90s

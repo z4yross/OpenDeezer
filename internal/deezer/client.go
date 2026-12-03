@@ -152,6 +152,19 @@ type Client struct {
 	http            *http.Client
 	restURLOverride string // override for testing REST API base URL
 
+	// Pipe (GraphQL) session, see pipe.go. pipeMu guards the cached JWT; the
+	// two overrides are for tests.
+	pipeMu          sync.Mutex
+	pipeJWT         string
+	pipeExp         time.Time
+	pipeAuthURLTest string
+	pipeURLTest     string
+	gwURLTest       string // gw-light override for tests
+
+	// loginMu serializes whole Login calls: entering a Family profile takes
+	// several requests on one session (see family.go).
+	loginMu sync.Mutex
+
 	// mu guards every session/identity field below: they are (re)written by
 	// Login, which can now run concurrently with reads from the control-API HTTP
 	// goroutine (browse) and Bubble Tea command goroutines. All writes happen in
@@ -165,6 +178,14 @@ type Client struct {
 	offerName    string // e.g. "Deezer Premium", "Deezer Free"
 	canHiFi      bool   // account entitled to lossless
 	canHQ        bool   // account entitled to MP3_320
+
+	// Deezer Family (family.go). baseUserID is the user the ARL itself signs in
+	// as; profileOwner/profileID select the profile Login enters afterwards.
+	baseUserID   string
+	family       bool      // the ARL's account has profiles to switch between
+	profiles     []Profile // loggable profiles, listed from the ARL's own session
+	profileOwner string
+	profileID    string
 
 	// Free-tier ads / listen logging (see ads.go). adMu guards the cadence state.
 	adMu        sync.Mutex
@@ -183,6 +204,9 @@ type Account struct {
 	CanHiFi  bool   `json:"canHifi"` // entitled to lossless FLAC
 	Premium  bool   `json:"premium"` // a paid plan that can stream on-demand
 	LoggedIn bool   `json:"loggedIn"`
+	// Family reports that the session can switch between Deezer Family profiles
+	// (see Client.Profiles). UserID/Name are then the active profile's.
+	Family bool `json:"family"`
 }
 
 // Quality levels.
@@ -266,6 +290,11 @@ func (c *Client) cookie() string {
 	c.mu.RLock()
 	sid := c.sid
 	c.mu.RUnlock()
+	return c.sessionCookie(sid)
+}
+
+// sessionCookie is the Cookie header for the ARL session bound to sid.
+func (c *Client) sessionCookie(sid string) string {
 	ck := "arl=" + c.arl // arl is immutable after New
 	if sid != "" {
 		ck += "; sid=" + sid
@@ -273,25 +302,42 @@ func (c *Client) cookie() string {
 	return ck
 }
 
-// Login authenticates and fetches api_token + license_token + sid + user id.
-func (c *Client) Login() error {
-	u := gwURL + "?method=deezer.getUserData&input=3&api_version=1.0&api_token="
+func (c *Client) gwEndpoint() string {
+	if c.gwURLTest != "" {
+		return c.gwURLTest
+	}
+	return gwURL
+}
+
+// session is one deezer.getUserData result, staged before it is published so
+// a multi-step login never exposes an intermediate identity.
+type session struct {
+	sid, apiToken, userID, licenseToken, userName, offerName string
+	canHQ, canHiFi                                           bool
+	family                                                   bool // MULTI_ACCOUNT: enabled, with children
+}
+
+// fetchSession runs deezer.getUserData with the given Cookie header and returns
+// the session it describes, without publishing it. prevSid is kept when Deezer
+// does not send a sid again (the request already carried one).
+func (c *Client) fetchSession(cookie, prevSid string) (session, error) {
+	u := c.gwEndpoint() + "?method=deezer.getUserData&input=3&api_version=1.0&api_token="
 	req, err := http.NewRequest(http.MethodPost, u, strings.NewReader("{}"))
 	if err != nil {
-		return err
+		return session{}, err
 	}
-	req.Header.Set("Cookie", "arl="+c.arl)
+	req.Header.Set("Cookie", cookie)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", userAgent)
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return classifyNet(err)
+		return session{}, classifyNet(err)
 	}
 	defer resp.Body.Close()
 
 	// Pull sid from Set-Cookie.
-	var sid string
+	sid := prevSid
 	for _, ck := range resp.Cookies() {
 		if strings.EqualFold(ck.Name, "sid") {
 			sid = ck.Value
@@ -300,7 +346,7 @@ func (c *Client) Login() error {
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return err
+		return session{}, err
 	}
 	var parsed struct {
 		Results struct {
@@ -316,6 +362,10 @@ func (c *Client) Login() error {
 					MobileHQ       bool   `json:"mobile_hq"`
 					MobileLossless bool   `json:"mobile_lossless"`
 				} `json:"OPTIONS"`
+				MultiAccount struct {
+					Enabled    looseBool   `json:"ENABLED"`
+					ChildCount json.Number `json:"CHILD_COUNT"`
+				} `json:"MULTI_ACCOUNT"`
 			} `json:"USER"`
 			Offers []struct {
 				Title string `json:"title"`
@@ -323,13 +373,13 @@ func (c *Client) Login() error {
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return fmt.Errorf("parse getUserData: %w", err)
+		return session{}, fmt.Errorf("parse getUserData: %w", err)
 	}
 	// A populated error envelope with empty results is a gateway/quota failure,
 	// not an auth one — don't misreport it as an expired ARL (unless it actually
 	// asks for auth).
 	if gwErr := gwError(body); gwErr != "" && !strings.Contains(gwErr, "AUTH") {
-		return fmt.Errorf("deezer gw deezer.getUserData: %s", gwErr)
+		return session{}, fmt.Errorf("deezer gw deezer.getUserData: %s", gwErr)
 	}
 	apiToken := parsed.Results.CheckForm
 	userID := parsed.Results.User.UserID.String()
@@ -337,7 +387,7 @@ func (c *Client) Login() error {
 	if apiToken == "" || userID == "" || userID == "0" {
 		// A blank checkForm / user 0 is exactly what Deezer returns for an
 		// anonymous (= expired/invalid ARL) session.
-		return ErrARLExpired
+		return session{}, ErrARLExpired
 	}
 	userName := parsed.Results.User.BlogName
 	if userName == "" {
@@ -361,19 +411,19 @@ func (c *Client) Login() error {
 		}
 	}
 
-	// Commit all session fields atomically so concurrent readers never observe a
-	// half-updated session (and concurrent re-logins don't tear each other's writes).
-	c.mu.Lock()
-	c.sid = sid
-	c.apiToken = apiToken
-	c.userID = userID
-	c.licenseToken = licenseToken
-	c.userName = userName
-	c.canHQ = canHQ
-	c.canHiFi = canHiFi
-	c.offerName = offerName
-	c.mu.Unlock()
-	return nil
+	ma := parsed.Results.User.MultiAccount
+	children, _ := ma.ChildCount.Int64()
+	return session{
+		sid:          sid,
+		apiToken:     apiToken,
+		userID:       userID,
+		licenseToken: licenseToken,
+		userName:     userName,
+		offerName:    offerName,
+		canHQ:        canHQ,
+		canHiFi:      canHiFi,
+		family:       bool(ma.Enabled) && children > 0,
+	}, nil
 }
 
 // Account returns the logged-in user's plan + entitlement summary.
@@ -390,29 +440,48 @@ func (c *Client) Account() Account {
 		// neither, so it can't actually stream tracks in this client.
 		Premium:  c.canHQ || c.canHiFi,
 		LoggedIn: c.apiToken != "",
+		Family:   c.family && len(c.profiles) > 1,
 	}
 }
 
 // gwRaw performs one gw-light call and returns the raw response body.
 func (c *Client) gwRaw(method, jsonBody string) ([]byte, error) {
-	apiToken := c.apiTok()
+	return c.gwRawWith(c.apiTok(), c.cookie(), method, jsonBody)
+}
+
+// gwRawWith is gwRaw on an explicit session.
+func (c *Client) gwRawWith(apiToken, cookie, method, jsonBody string) ([]byte, error) {
+	body, _, err := c.gwDo(apiToken, cookie, method, jsonBody)
+	return body, err
+}
+
+// gwDo performs one gw-light call on an explicit session (Login uses it on a
+// staged session that is not published yet). sid is the session cookie the
+// response set, "" when it set none.
+func (c *Client) gwDo(apiToken, cookie, method, jsonBody string) (body []byte, sid string, err error) {
 	if apiToken == "" {
-		return nil, fmt.Errorf("not logged in")
+		return nil, "", fmt.Errorf("not logged in")
 	}
-	u := gwURL + "?method=" + method + "&input=3&api_version=1.0&api_token=" + url.QueryEscape(apiToken)
+	u := c.gwEndpoint() + "?method=" + method + "&input=3&api_version=1.0&api_token=" + url.QueryEscape(apiToken)
 	req, err := http.NewRequest(http.MethodPost, u, strings.NewReader(jsonBody))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	req.Header.Set("Cookie", c.cookie())
+	req.Header.Set("Cookie", cookie)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", userAgent)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, classifyNet(err)
+		return nil, "", classifyNet(err)
 	}
 	defer resp.Body.Close()
-	return io.ReadAll(resp.Body)
+	for _, ck := range resp.Cookies() {
+		if strings.EqualFold(ck.Name, "sid") {
+			sid = ck.Value
+		}
+	}
+	body, err = io.ReadAll(resp.Body)
+	return body, sid, err
 }
 
 // gwError extracts a gw error message from the response envelope. gw returns
@@ -532,9 +601,12 @@ type restTrackDTO struct {
 	// TrackPosition is the album track number, present on album-tracks listings.
 	TrackPosition json.Number `json:"track_position"`
 	// ReleaseDate is an ISO date ("2021-06-15"); present on track/album objects.
-	ReleaseDate string     `json:"release_date"`
-	Artist      restArtist `json:"artist"`
-	Album       struct {
+	ReleaseDate string `json:"release_date"`
+	// TitleVersion is the version label Title already ends with ("(Live)").
+	TitleVersion string     `json:"title_version"`
+	ISRC         string     `json:"isrc"`
+	Artist       restArtist `json:"artist"`
+	Album        struct {
 		Title       string `json:"title"`
 		CoverMedium string `json:"cover_medium"`
 	} `json:"album"`
@@ -553,6 +625,8 @@ func (r restTrackDTO) toTrack() Track {
 		Explicit:    r.ExplicitLyric,
 		TrackNumber: int(pos),
 		Year:        yearFromDate(r.ReleaseDate),
+		Version:     strings.TrimSpace(r.TitleVersion),
+		ISRC:        strings.TrimSpace(r.ISRC),
 	}
 }
 
@@ -583,12 +657,25 @@ type gwTrackDTO struct {
 	AlbTitle   string      `json:"ALB_TITLE"`
 	AlbPicture string      `json:"ALB_PICTURE"`
 	Explicit   json.Number `json:"EXPLICIT_LYRICS"` // "0"/"1" (or absent)
+	// AlbID and Artists are optional: full song objects (Flow, the mixes,
+	// song.getData) carry them, some list methods do not.
+	AlbID   json.Number `json:"ALB_ID"`
+	Artists []struct {
+		ArtID   json.Number `json:"ART_ID"`
+		ArtName string      `json:"ART_NAME"`
+	} `json:"ARTISTS"`
+	// Optional song facts (see songfacts.go), decoded loosely: a missing key,
+	// null, a number for a string or an empty array for an object must not
+	// fail the whole batch.
+	Version      json.RawMessage `json:"VERSION"`
+	ISRC         json.RawMessage `json:"ISRC"`
+	Contributors json.RawMessage `json:"SNG_CONTRIBUTORS"`
 }
 
 func (g gwTrackDTO) toTrack() Track {
 	durSec, _ := g.Duration.Int64()
 	exp, _ := g.Explicit.Int64()
-	return Track{
+	t := Track{
 		ID:         g.SngID.String(),
 		Name:       g.SngTitle,
 		DurationMS: durSec * 1000,
@@ -597,6 +684,20 @@ func (g gwTrackDTO) toTrack() Track {
 		ArtworkURL: gwCover(g.AlbPicture),
 		Explicit:   exp != 0,
 	}
+	if id := g.AlbID.String(); id != "" && id != "0" {
+		t.AlbumID = id
+	}
+	for _, a := range g.Artists {
+		if id := a.ArtID.String(); id != "" && id != "0" {
+			t.Credits = append(t.Credits, Artist{ID: id, Name: a.ArtName})
+		}
+	}
+	t.Version = looseString(g.Version)
+	t.ISRC = looseString(g.ISRC)
+	if roles, ok := parseContributors(g.Contributors); ok {
+		t.Composers, t.ComposersKnown = Songwriters(roles), true
+	}
+	return t
 }
 
 // Search queries tracks, albums, artists, and playlists concurrently. A failing
@@ -1005,7 +1106,10 @@ type StreamPlan struct {
 // case) are surfaced as ErrNoFullMedia so PrepareStream can choose the 30 s
 // preview fallback only for those. Re-login is attempted only for non-transient
 // rejections (license token rotation etc).
-func (c *Client) resolveMediaURL(trackToken string) (urlStr, format string, err error) {
+//
+// quality is the preference (0..2) the format order is built from; the
+// account's entitlement caps it.
+func (c *Client) resolveMediaURL(trackToken string, quality int) (urlStr, format string, err error) {
 	licenseToken := c.licTok()
 	if licenseToken == "" || trackToken == "" {
 		return "", "", fmt.Errorf("missing license or track token")
@@ -1027,10 +1131,10 @@ func (c *Client) resolveMediaURL(trackToken string) (urlStr, format string, err 
 	canHQ, canHiFi := c.canHQ, c.canHiFi
 	c.mu.RUnlock()
 	var order []string
-	if atomic.LoadInt32(&c.quality) == QualityLossless && canHiFi {
+	if quality >= QualityLossless && canHiFi {
 		order = append(order, fflac)
 	}
-	if atomic.LoadInt32(&c.quality) >= QualityHigh && canHQ {
+	if quality >= QualityHigh && canHQ {
 		order = append(order, f320)
 	}
 	// Always-entitled full-track fallbacks (what a free account is served).
@@ -1166,12 +1270,35 @@ func (c *Client) trackPreview(trackID string) (string, error) {
 // resolveMediaURL are retried inside the resolver and, if still failing,
 // returned as-is — a premium user never gets a 30 s clip during a CDN hiccup.
 func (c *Client) PrepareStream(trackID string) (*StreamPlan, error) {
+	return c.prepareStream(trackID, -1)
+}
+
+// PrepareStreamAt is [Client.PrepareStream] at an explicit quality (0..2, see
+// the Quality constants) instead of the client's current preference, which it
+// leaves untouched. The account's entitlement caps it exactly as it caps the
+// preference: an unentitled FLAC or 320 request resolves to a lower MP3.
+func (c *Client) PrepareStreamAt(trackID string, quality int) (*StreamPlan, error) {
+	if quality < QualityNormal {
+		quality = QualityNormal
+	} else if quality > QualityLossless {
+		quality = QualityLossless
+	}
+	return c.prepareStream(trackID, quality)
+}
+
+// prepareStream resolves trackID; quality < 0 means the client's preference,
+// read when the media URL is resolved (and again on every Refresh).
+func (c *Client) prepareStream(trackID string, quality int) (*StreamPlan, error) {
 	if !c.LoggedIn() {
 		return nil, fmt.Errorf("not logged in")
 	}
 	tok, gain, err := c.trackToken(trackID)
 	if err == nil && tok != "" {
-		u, format, mErr := c.resolveMediaURL(tok)
+		q := quality
+		if q < 0 {
+			q = c.Quality()
+		}
+		u, format, mErr := c.resolveMediaURL(tok, q)
 		if mErr == nil {
 			// Refresh re-resolves a fresh signed URL for the same track when the
 			// CDN token expires mid-download; PrepareStream already retries the
@@ -1179,7 +1306,7 @@ func (c *Client) PrepareStream(trackID string) (*StreamPlan, error) {
 			// natural re-resolution path.
 			return &StreamPlan{
 				CDNURL: u, TrackID: trackID, Format: format, GainDB: gain, Encrypted: true,
-				Refresh: func() (*StreamPlan, error) { return c.PrepareStream(trackID) },
+				Refresh: func() (*StreamPlan, error) { return c.prepareStream(trackID, quality) },
 			}, nil
 		}
 		if !errors.Is(mErr, ErrNoFullMedia) {

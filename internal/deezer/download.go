@@ -144,10 +144,80 @@ func DownloadTrackContext(ctx context.Context, plan *StreamPlan, w io.Writer) er
 // Save* paths (via saveTrack). It returns bytes written to w, the last-seen
 // content length (for the short-file check), and error.
 func downloadToWriter(ctx context.Context, plan *StreamPlan, w io.Writer) (written, contentLen int64, err error) {
+	return downloadFrom(ctx, plan, w, 0, nil)
+}
+
+// DownloadTrackFrom is [DownloadTrackContext] starting at byte offset of the
+// decrypted stream instead of at its beginning: w receives bytes [offset, end).
+// The stripe cipher is 1:1 and its 2048-byte chunks are independent, so the
+// CDN is asked for the stream from the chunk holding offset (an HTTP Range
+// request) and nothing before it is downloaded. onTotal, when not nil, is
+// called once, before the first byte is written, with the total size of the
+// stream in bytes (0 when the CDN did not say).
+//
+// A failing w does not end the transfer by itself (the fetcher treats any
+// mid-body error as a drop and resumes): cancel ctx to stop it.
+func DownloadTrackFrom(ctx context.Context, plan *StreamPlan, w io.Writer, offset int64, onTotal func(total int64)) error {
+	if offset < 0 {
+		return fmt.Errorf("download: negative offset")
+	}
+	_, _, err := downloadFrom(ctx, plan, w, offset, onTotal)
+	return err
+}
+
+// StreamSize reports the total size in bytes of the stream plan resolves to
+// (identical encrypted and decrypted), 0 when the CDN does not declare one.
+// It opens the stream and drops it as soon as the response headers are in.
+func StreamSize(ctx context.Context, plan *StreamPlan) (int64, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	total, got := int64(0), false
+	err := DownloadTrackFrom(ctx, plan, io.Discard, 0, func(n int64) {
+		total, got = n, true
+		cancel()
+	})
+	if got {
+		return total, nil
+	}
+	if err == nil { // an empty stream that never reported
+		return 0, nil
+	}
+	return 0, err
+}
+
+// skipWriter drops the first skip bytes written to it.
+type skipWriter struct {
+	w    io.Writer
+	skip int64
+}
+
+func (s *skipWriter) Write(p []byte) (int, error) {
+	n := len(p)
+	if s.skip > 0 {
+		d := s.skip
+		if d > int64(len(p)) {
+			d = int64(len(p))
+		}
+		p = p[d:]
+		s.skip -= d
+		if len(p) == 0 {
+			return n, nil
+		}
+	}
+	if _, err := s.w.Write(p); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// downloadFrom is downloadToWriter from a byte offset (see DownloadTrackFrom).
+// The first value returned is the absolute position reached in the stream.
+func downloadFrom(ctx context.Context, plan *StreamPlan, w io.Writer, offset int64, onTotal func(int64)) (written, contentLen int64, err error) {
 	if plan == nil || plan.CDNURL == "" {
 		return 0, 0, fmt.Errorf("download: empty stream plan")
 	}
 
+	start := offset
 	var dec *StripeDecryptor
 	if plan.Encrypted {
 		var derr error
@@ -155,12 +225,18 @@ func downloadToWriter(ctx context.Context, plan *StreamPlan, w io.Writer) (writt
 		if derr != nil {
 			return 0, 0, derr
 		}
+		// Start on the chunk holding offset and drop what precedes it there.
+		start = offset - offset%chunkSize
+		dec.startAt(int(start / chunkSize))
+		if offset > start {
+			w = &skipWriter{w: w, skip: offset - start}
+		}
 	}
 
 	url := plan.CDNURL
 	buf := make([]byte, 64*1024)
 	var plain []byte
-	consumed := int64(0) // raw ciphertext/plain bytes read from CDN
+	consumed := start // raw ciphertext/plain bytes read from CDN (absolute position)
 	attempts := 0
 	refreshes := 0
 	validator := ""
@@ -218,6 +294,13 @@ func downloadToWriter(ctx context.Context, plan *StreamPlan, w io.Writer) (writt
 		if !validatorSet {
 			validator = responseValidator(resp)
 			validatorSet = true
+			if onTotal != nil {
+				onTotal(lastCL)
+				if cerr := ctx.Err(); cerr != nil { // the caller only wanted the size
+					resp.Body.Close()
+					return consumed, lastCL, cerr
+				}
+			}
 		}
 
 		// Server ignored our Range (200 instead of 206): skip prefix bytes

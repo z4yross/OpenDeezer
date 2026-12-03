@@ -27,6 +27,53 @@ type Track struct {
 	// track/album release_date when present. Empty means unknown and the
 	// tagger skips the ID3 TYER / FLAC DATE field.
 	Year string
+
+	// AlbumID is the id of the track's album, when the source names it (full
+	// gw song objects do). Empty means unknown.
+	AlbumID string
+	// Credits lists every credited artist of the track, the main one and the
+	// featured ones, when the source names them (gw ARTISTS). Artists stays
+	// the display credit; Credits is for matching. Nil means unknown.
+	Credits []Artist
+
+	// Version is the recording's version label when the source names it apart
+	// from the title (gw VERSION, REST title_version): "(Live)", "Remastered
+	// 2011". Empty means none or unknown.
+	Version string
+	// ISRC identifies the recording (not the song: every cover and every
+	// version has its own). Empty means unknown.
+	ISRC string
+	// Composers lists the songwriters (composers, authors, lyricists) when
+	// the source names them (gw SNG_CONTRIBUTORS). Nil means unknown, which
+	// is not the same as "none": see ComposersKnown.
+	Composers []string
+	// ComposersKnown: the source carried a contributor list for this track,
+	// so an empty Composers means Deezer files no songwriter for it.
+	ComposersKnown bool
+}
+
+// CreditedArtists returns every artist known for the track: Artists followed
+// by the entries of Credits that are not in it. Entries without an id are
+// left out.
+func (t Track) CreditedArtists() []Artist {
+	out := make([]Artist, 0, len(t.Artists)+len(t.Credits))
+	seen := map[string]bool{}
+	for _, list := range [][]Artist{t.Artists, t.Credits} {
+		for _, a := range list {
+			if a.ID == "" || a.ID == "0" || seen[a.ID] {
+				continue
+			}
+			seen[a.ID] = true
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// Genre is a Deezer genre (an album carries one or more).
+type Genre struct {
+	ID   string
+	Name string
 }
 
 // ArtistLine joins artist names: "Artist A, Artist B".
@@ -93,6 +140,9 @@ type Podcast struct {
 	Description  string
 	ArtworkURL   string
 	EpisodeCount int
+	// Unavailable is set when Deezer says the show is disabled (public REST
+	// "available": false). Such a show keeps its page but has no episodes.
+	Unavailable bool
 }
 
 // Episode is one podcast episode. Episodes stream as plain (unencrypted) MP3.
@@ -104,6 +154,14 @@ type Episode struct {
 	DurationMS  int64
 	ReleaseDate string
 	PodcastName string
+	PodcastID   string // the show, when the source names it
+}
+
+// EpisodeProgress is the account's listening position in an episode.
+type EpisodeProgress struct {
+	Episode    Episode
+	PositionMS int64
+	Played     bool // marked as played to the end
 }
 
 // AsTrack adapts an episode to a Track so the existing queue/player/now-playing
