@@ -14,8 +14,82 @@
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/svg+xml" href="./logo.svg" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <!--
+      The start-up splash: the logo on the tile colour, centred, from the first
+      frame until the app has something to show (src/splash.ts takes it away).
+      Inline so it needs nothing else to load. The desktop window's start page
+      (corelib/desktop_main.go) and the Android app's first screen
+      (gui/android-web) draw the same logo at the same size and place, so the
+      hand-over from one to the next does not show.
+    -->
+    <style>
+      html {
+        background: #0b0a16;
+      }
+      #splash {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: grid;
+        place-items: center;
+        background: #0b0a16;
+        transition: opacity 280ms ease-out;
+        /* The desktop window has no title bar: it can be moved by the splash too. */
+        --wails-draggable: drag;
+      }
+      #splash svg {
+        display: block;
+        /* 120 window pixels, also when a big screen zooms the UI (src/scale.ts). */
+        width: calc(120px / var(--ui-zoom, 1));
+        height: calc(120px / var(--ui-zoom, 1));
+        /* A start that takes a while breathes; a quick one never moves. */
+        animation: splash-breathe 2.4s ease-in-out 700ms infinite;
+      }
+      #splash.is-leaving {
+        opacity: 0;
+        pointer-events: none;
+      }
+      @keyframes splash-breathe {
+        50% {
+          opacity: 0.72;
+          transform: scale(0.97);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #splash {
+          transition: none;
+        }
+        #splash svg {
+          animation: none;
+        }
+      }
+    </style>
   </head>
   <body>
+    <div id="splash" role="status" aria-label="OpenDeezer is starting">
+      <svg viewBox="0 0 240 240" aria-hidden="true">
+        <defs>
+          <clipPath id="splash-tile"><rect width="240" height="240" rx="54" /></clipPath>
+          <clipPath id="splash-clip"><path clip-rule="evenodd" d="M-20-14h124a134 134 0 0 1 0 268H-20zM112 54a42 42 0 0 0-42 42v48a42 42 0 0 0 84 0V96a42 42 0 0 0-42-42z" /></clipPath>
+          <filter id="splash-blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="26" /></filter>
+          <filter id="splash-grain" x="0" y="0" width="100%" height="100%">
+            <feTurbulence type="fractalNoise" baseFrequency=".75" numOctaves="3" seed="11" />
+            <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  2.4 0 0 0 -.9" />
+          </filter>
+        </defs>
+        <g clip-path="url(#splash-tile)">
+          <g clip-path="url(#splash-clip)">
+            <rect width="240" height="240" fill="#16132a" />
+            <g filter="url(#splash-blur)">
+              <circle cx="230" cy="120" r="110" fill="#ff5a36" />
+              <circle cx="150" cy="250" r="80" fill="#3d39e0" />
+              <circle cx="170" cy="-10" r="70" fill="#ffb347" />
+            </g>
+            <rect width="240" height="240" filter="url(#splash-grain)" opacity=".7" style="mix-blend-mode: overlay" />
+          </g>
+        </g>
+      </svg>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
