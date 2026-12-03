@@ -290,7 +290,8 @@ func deviceRoutePatterns(t *testing.T) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := string(src)
+	// A checkout may carry CRLF line endings; the markers below assume LF.
+	body := strings.ReplaceAll(string(src), "\r\n", "\n")
 	i := strings.Index(body, "deviceRoutes = websession.NewMatcher(")
 	if i < 0 {
 		t.Fatal("server.go: deviceRoutes is not where this test expects it")
