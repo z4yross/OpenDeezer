@@ -299,6 +299,7 @@ function SpotifyImport({ draft, setDraft }: { draft: MixDraft; setDraft: (d: Mix
   const imported = useMixes((s) => s.data.import);
   useEffect(() => {
     mixes.spotifyCheck();
+    return mixes.spotifyStopWatching;
   }, []);
   const busy = spotifyBusy(status);
   const lanes = imported?.lanes ?? [];

@@ -69,6 +69,7 @@ export function setEngineMuted(on: boolean): void {
 export function applyState(state: ApiPlayerState): void {
   noteBlocklistVersion(state.blocklistVersion);
   mixes.notePrivate(state.private);
+  mixes.noteVersion(state.mixesVersion);
   if (state.track) toTrack(state.track, state.kind === 'episode' ? 'episode' : 'track');
   if (muted) {
     heldState = state;

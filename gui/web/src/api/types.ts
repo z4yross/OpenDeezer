@@ -166,6 +166,8 @@ export interface ApiPlayerState {
   blocklistVersion?: number;
   /** Private mode. Absent on an older engine. */
   private?: ApiPrivate;
+  /** Changes when the saved mixes change; absent while signed out. */
+  mixesVersion?: number;
   sleep: ApiSleep;
   error: string;
 }

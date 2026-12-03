@@ -63,6 +63,8 @@ export function useMixes<T>(selector: (s: MixesState) => T): T {
 
 let lastVersion = -1;
 let spotifyTimer = 0;
+/** A screen shows the import: its status is asked for again while it runs. */
+let spotifyWatching = false;
 
 const fail = (what: string) => (error: unknown) => notify(`${what}: ${errorText(error)}`);
 
@@ -133,6 +135,16 @@ export const mixes = {
     }, fail('The profile was not changed'));
   },
 
+  /**
+   * Every player state carries the version of the mixes: one edited in another window (or the Spotify import
+   * finishing) shows here without a reload. Nothing is asked for before the mixes were loaded once.
+   */
+  noteVersion(reported: number | undefined): void {
+    if (reported === undefined || reported === lastVersion || state.status !== 'ready') return;
+    lastVersion = reported;
+    mixes.reload();
+  },
+
   /* ---------- private mode ---------- */
 
   /** Every player state carries it; the store keeps the last one. */
@@ -158,17 +170,27 @@ export const mixes = {
 
   /* ---------- Spotify import ---------- */
 
+  /** Stop following the import (the screen that showed it closed). */
+  spotifyStopWatching(): void {
+    window.clearTimeout(spotifyTimer);
+    spotifyTimer = 0;
+    spotifyWatching = false;
+  },
+
   spotifyCheck(): void {
+    spotifyWatching = true;
+    window.clearTimeout(spotifyTimer);
     if (isMock || isDevice()) {
       set({ spotify: { configured: true, state: 'idle', done: 0, total: 0, redirectUri: '' } });
       return;
     }
     api.spotifyStatus().then(
       (s) => {
+        if (!spotifyWatching) return;
         const was = state.spotify?.state;
         set({ spotify: s });
         window.clearTimeout(spotifyTimer);
-        if (s.state === 'waiting' || s.state === 'running') spotifyTimer = window.setTimeout(mixes.spotifyCheck, 1500);
+        if (spotifyWatching && (s.state === 'waiting' || s.state === 'running')) spotifyTimer = window.setTimeout(mixes.spotifyCheck, 1500);
         // The import just ended: its lanes are in the mixes now.
         if (s.state === 'done' && was !== 'done') mixes.reload();
       },
@@ -191,6 +213,3 @@ export const mixes = {
     api.spotifyCancel().then((s) => set({ spotify: s }), () => undefined);
   },
 };
-
-/** A mix was changed elsewhere (another window): the version in a list answer moved on. */
-export const mixesVersion = (): number => lastVersion;
