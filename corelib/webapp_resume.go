@@ -615,6 +615,12 @@ func loadResume(uid string) (resumeState, bool) {
 		odlog.Warn("session resume: ignoring an unusable saved session")
 		return resumeState{}, false
 	}
+	return cleanResume(st)
+}
+
+// cleanResume checks a session read from a file or received from another
+// device (webapp_connect.go) and drops what cannot be played.
+func cleanResume(st resumeState) (resumeState, bool) {
 	// Rows without an id cannot be played; keep the cursor on its track.
 	kept := st.Tracks[:0]
 	idx := -1

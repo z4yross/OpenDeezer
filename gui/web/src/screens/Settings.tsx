@@ -5,6 +5,7 @@ import { percent } from '../data/format';
 import { source, useResource } from '../data/useResource';
 import { Link } from '../router';
 import { Tabs, Toggle } from '../components/bits';
+import { ConnectSetting } from '../components/Connect';
 import { Icon } from '../components/Icon';
 import { TunedOutSetting } from '../components/NotForMe';
 import { OutputList, PresetChips } from '../components/panels';
@@ -220,6 +221,7 @@ function Account() {
           </Link>
         </div>
         <ProfileSetting />
+        <ConnectSetting />
       </div>
     );
   }
@@ -245,6 +247,7 @@ function Account() {
         </button>
       </div>
       <ProfileSetting />
+      <ConnectSetting />
     </div>
   );
 }

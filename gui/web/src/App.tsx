@@ -5,6 +5,7 @@ import type { BackdropContent } from './components/Backdrop';
 import { isMock } from './api/config';
 import { LyricsSheet, SidePanel, SoundMini } from './components/panels';
 import type { PanelTab } from './components/panels';
+import { ConnectBanner } from './components/Connect';
 import { Dock, MiniPlayer, MobileBar, MobileHeader, SEARCH_INPUT_ID, ShellContext, TopBar, parentOf } from './components/shell';
 import { Notice } from './components/states';
 import { IDLE_INKS } from './cover/inks';
@@ -253,6 +254,7 @@ export function App() {
   const main = (
     <main className={`sheet main-sheet screen-${screen.name}`} key="main">
       {bp === 'mobile' && !onFlow && <MobileHeader route={route} />}
+      <ConnectBanner />
       {screen.node}
     </main>
   );

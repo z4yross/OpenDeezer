@@ -51,6 +51,7 @@ func notifyWebState() {
 	kickPreload()
 	kickEndless() // an endless source tops the queue up when it runs low
 	kickResume()  // the session is saved for the next start (webapp_resume.go)
+	connectKick() // the other devices see the change (webapp_connect.go)
 }
 
 // newWebHandler builds the web server (API, sessions, static bundle)
@@ -82,6 +83,7 @@ func newWebServer(cfg webhost.Config) (*webhost.Server, *webEngine) {
 	startPreloader()
 	startEndless()
 	startResume()
+	startConnect()
 	return h, eng
 }
 

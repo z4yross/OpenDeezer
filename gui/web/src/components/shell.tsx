@@ -2,6 +2,7 @@
 import { createContext, useContext } from 'react';
 import type { CSSProperties } from 'react';
 import { artistOf } from '../data/catalog';
+import { ConnectChip } from './Connect';
 import { ProfileChip } from './ProfileSwitch';
 import { QualityChip } from './QualityChip';
 import { SleepChip } from './SleepChip';
@@ -190,6 +191,7 @@ export function TopBar({ route }: { route: Route }) {
             {output.short}
           </button>
         )}
+        <ConnectChip />
         <SleepChip />
         {!device && (
           <Link className="chip" to="/settings" aria-label={`Equalizer: ${preset.name}`}>

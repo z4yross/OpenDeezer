@@ -109,6 +109,11 @@ var deviceNever = []string{
 	"GET /api/remote", "POST /api/remote/lan", "POST /api/remote/sync", "POST /api/remote/sync/regenerate",
 	"GET /api/remote/sessions", "DELETE /api/remote/sessions", "DELETE /api/remote/sessions/abc",
 	"GET /api/remote/tokens", "POST /api/remote/tokens", "DELETE /api/remote/tokens/abc",
+	// Connect: a joined phone never picks the device or pairs one
+	"GET /api/connect", "PATCH /api/connect", "POST /api/connect/reset", "POST /api/connect/join", "DELETE /api/connect/join",
+	"POST /api/connect/requests/0123456789abcdef", "DELETE /api/connect/requests/0123456789abcdef",
+	"POST /api/connect/devices/0123456789abcdef/command", "GET /api/connect/devices/0123456789abcdef/queue",
+	"POST /api/connect/transfer",
 	"POST /api/sync/join", // a device has no business joining again with its token
 	"GET /api/no-such-route",
 }

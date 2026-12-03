@@ -1211,6 +1211,138 @@ route; it is a client of the ones above, and works like this:
   the LAN" above, with the music itself crossing the Wi-Fi unencrypted. Away
   from that network there is nothing to connect to.
 
+### Connect (your other devices)
+
+"Connect to my other devices": the owner's OpenDeezer devices (the desktop
+app, the Android app) signed in to the same Deezer user find each other on
+the local network, show what each one plays, control each other and move
+playback between them with the queue, the track and the position. The
+protocol is `internal/connect`; the engine side is `corelib/webapp_connect.go`.
+
+Every route below is the desktop UI's (role `host`): a phone that joined
+through the link gets `403 forbidden_for_devices`, an integration token
+`403 forbidden_scope`. An engine without Connect answers `501`. While the
+feature is not running, the routes that need it answer `409 connect_off`.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /api/connect` | | status |
+| `PATCH /api/connect` | `{"enabled"?:bool,"name"?:string}` | status |
+| `POST /api/connect/reset` | | status (this device leaves its group) |
+| `POST /api/connect/join` | | status (start pairing, this device asks) |
+| `DELETE /api/connect/join` | | status (cancel) |
+| `POST /api/connect/requests/{id}` | `{"code":"123456"}` | status (pair the device that shows that code) |
+| `DELETE /api/connect/requests/{id}` | | status (refuse) |
+| `POST /api/connect/devices/{id}/command` | `{"name":..., "args"?:{...}}` | `{"ok":true}` |
+| `GET /api/connect/devices/{id}/queue` | | the `GET /api/queue` shape |
+| `POST /api/connect/transfer` | `{"from":id,"to":id}` | status, once the target plays |
+
+Device ids are 16 lower-case hex characters. The status:
+
+```json
+{
+  "available": true, "enabled": true, "running": true, "error": "",
+  "device": {"id": "0123456789abcdef", "name": "Desk", "kind": "desktop"},
+  "devices": [
+    {"id": "0123456789abcdef", "name": "Desk", "kind": "desktop", "version": "3.x", "self": true, "state": null},
+    {"id": "fedcba9876543210", "name": "Pixel", "kind": "phone", "version": "3.x", "self": false,
+     "state": {"status": "playing", "positionMs": 61000, "atMs": 0, "durationMs": 214000, "volume": 0.8,
+               "repeat": "off", "shuffle": false, "kind": "track", "track": {"id": "1", "name": "..."},
+               "queueIndex": 4, "queueLength": 30, "queueVersion": 12, "sourceKind": "flow",
+               "formatLabel": "FLAC · lossless"}}
+  ],
+  "join": {"state": "idle"},
+  "requests": []
+}
+```
+
+`error` is `signed_out` or `network` when the switch is on but nothing runs.
+A playing device's `positionMs` is moved on by the time since its state
+arrived. `join.state` is `idle | searching | code | joined | failed`
+(`reason`: `denied | timeout | error`); in `code` it carries the 6 digits to
+type on `peerName`. `requests` are devices that wait for their code to be
+typed here.
+
+Commands: `play` (a `PlayRequest`), `pause`, `resume`, `toggle`, `stop`,
+`next`, `prev`, `seek` `{"positionMs"}`, `volume` `{"volume"}`, `shuffle`
+`{"on"}`, `repeat` `{"mode"}`, `queue_set` `{"tracks","index"}`, `queue_add`
+(a `QueueAddRequest`), `queue_remove` `{"index"}`, `queue_move`
+`{"from","to"}`, `queue_jump` `{"index"}`, `queue_clear`, `queue_more`. The
+receiving device checks the arguments as its own route of the same name.
+Errors from another device: `502` with `device_bad_request`,
+`device_unsupported`, `device_busy`, `device_nothing_playing`,
+`device_not_ready` or `device_failed`; `504 device_timeout`; `404
+unknown_device`; `400 wrong_code`.
+
+**A hand-over** (`transfer`): the target asks the source for its session (the
+`resume-<user id>.json` format: queue rows, cursor, endless source such as
+Flow, shuffle, repeat, item, position, and whether it plays), loads it the way
+a restart does and starts it at the position. Only once its stream plays does
+it tell everybody (`transfer_done`), and only then does the source stop,
+keeping its queue paused at the position. If the target fails, the source
+plays on.
+
+**Off means closed.** With the switch off nothing listens. On, the device
+opens a UDP socket on port 7656 (rendezvous, multicast group
+239.255.42.99, broadcast and `peers.txt` hosts) and a TCP listener on a port
+the system picks; both accept only private, link-local, loopback and
+100.64/10 peers.
+
+#### The protocol (for a relay)
+
+Each Deezer user id has its own group secret K (32 random bytes), kept in
+`connect.json` in the config directory (0600; on Android the app's private
+directory). A Family profile is a user id of its own, so a group of its own.
+HKDF-SHA256 (salt `opendeezer-connect-v2`) expands K into the room id
+(info `room`, 16 bytes, public), an authentication key (info `auth`, for
+proving membership to a relay with `HMAC(auth, "room-proof" || challenge)`)
+and the encryption key (info `enc`).
+
+A frame is
+
+```
+magic "ODC2" (4) | version 1 (1) | room (16) | sender (8) | to (8) | session (8) | counter (8) | ciphertext+tag
+```
+
+sealed with XChaCha20-Poly1305 under the encryption key; the 61-byte header
+is the additional data and the nonce is `sender || session || counter`. `to`
+is zero for everybody. `session` is drawn at random each time a device starts
+Connect and `counter` only grows, so a nonce is never used twice. A receiver
+keeps per sender a 64-frame sliding replay window per session and remembers
+the last 16 sessions it saw. Requests that make a device act also carry the
+receiver's session (`for`), so nothing recorded before a restart can be
+played back to it. A relay sees the room, sender, recipient and counters, and
+nothing else: it forwards frames by room and `to`.
+
+On the LAN a frame travels on a TCP connection as a 4-byte big-endian length
+and the frame; the first frame of a connection must authenticate or the
+connection is closed. A device announces itself every 5 s with a 31-byte
+beacon `"ODC2B" | room (16) | sender (8) | tcp port (2)`.
+
+Inside, a frame is one JSON message `{"t": type, "id"?, "re"?, "for"?, ...}`:
+`hello` `{name,kind,version}` (+ `state`), `bye`, `state` (on change and
+every 5 s while playing, 15 s otherwise), `command` `{name,args}` answered
+with `ack` or `error`, `queue_get`/`queue`, `transfer_get`/`transfer`
+`{session,playing}`, `transfer_done` `{from,to,ok,reason}`.
+
+**Pairing** uses datagrams prefixed `"ODC2E"` on the rendezvous port,
+carrying JSON. `u` is `HMAC-SHA256("opendeezer-connect-uid", user id)`
+truncated to 16 bytes, so the account id is not sent in clear:
+
+```
+new device → all     req     {u, j, c = SHA-256(pubJ || rJ), n, d}
+member → new device  offer   {u, j, m, p = pubM, n, d}
+new device → member  reveal  {u, j, m, p = pubJ, r = rJ}
+member → new device  grant   {u, j, m, x = nonce || XChaCha20-Poly1305(K)}   or deny
+```
+
+Keys are X25519, drawn per attempt. Both sides derive with HKDF-SHA256 over
+the shared secret, salted with a hash of the transcript, the 6-digit code
+(info `sas`) and the key that seals the grant (info `grant`). The new device
+commits to its key before it sees the member's, so a device in the middle
+matches the code with probability one in a million, and the member allows one
+try: a wrong code refuses the request.
+
 ## Static files
 
 With `--web-dir`, every `GET`/`HEAD` outside `/api` is served from the bundle:

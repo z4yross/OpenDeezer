@@ -6,6 +6,7 @@ import { isMock } from '../api/config';
 import { switchOutput, useOutputMode, useOutputNote, usePlayer } from '../state/player';
 import type { OutputMode } from '../state/player';
 import { useSession } from '../state/session';
+import { ConnectDevices } from './Connect';
 import { Icon } from './Icon';
 
 /** "This phone" on a joined device (and in the demo, which shows the phone's view); a desktop browser otherwise. */
@@ -42,7 +43,8 @@ export function OutputSwitch({ className }: { className?: string }) {
   const local = useLocalName();
   const line = useOutputLine(local);
   const shown = useCanSwitchOutput();
-  if (!shown) return null;
+  // The owner's other devices (Connect) come under it, or alone where there is no switch.
+  if (!shown) return <ConnectDevices />;
   const options: { id: OutputMode; label: string; icon: 'device' | 'phone' }[] = [
     { id: 'engine', label: 'Computer', icon: 'device' },
     { id: 'local', label: local, icon: 'phone' },
@@ -67,6 +69,7 @@ export function OutputSwitch({ className }: { className?: string }) {
       <p className="out-line" role="status">
         {line}
       </p>
+      <ConnectDevices />
     </div>
   );
 }

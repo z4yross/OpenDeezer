@@ -583,6 +583,18 @@ var apiRoutes = []struct {
 	{"PATCH", "/api/eq", false, false},
 	{"GET", "/api/version", true, false},
 	{"GET", "/api/update", false, false},
+	// engine: Connect (the owner's other devices) is the host's alone: no
+	// token sees the devices, pairs one or moves playback between them.
+	{"GET", "/api/connect", false, false},
+	{"PATCH", "/api/connect", false, false},
+	{"POST", "/api/connect/reset", false, false},
+	{"POST", "/api/connect/join", false, false},
+	{"DELETE", "/api/connect/join", false, false},
+	{"POST", "/api/connect/requests/0123456789abcdef", false, false},
+	{"DELETE", "/api/connect/requests/0123456789abcdef", false, false},
+	{"POST", "/api/connect/devices/0123456789abcdef/command", false, false},
+	{"GET", "/api/connect/devices/0123456789abcdef/queue", false, false},
+	{"POST", "/api/connect/transfer", false, false},
 	{"GET", "/api/no-such-route", false, false},
 	// sessions
 	{"POST", "/api/sync/join", false, false},

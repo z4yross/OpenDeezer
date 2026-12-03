@@ -9,6 +9,10 @@
     <!-- Held only while a track plays or loads, so that streaming does not
          stall when the screen is off. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Connect (your other devices on the same Wi-Fi): Android drops
+         multicast and broadcast datagrams unless a multicast lock is held.
+         Held while the app is on screen or playing (ShellApplication). -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <!-- allowBackup is off: the app's private directory holds the Deezer
          session (arl.txt), which must not leave the device in a backup. -->

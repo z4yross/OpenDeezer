@@ -657,6 +657,19 @@ func (h *Handler) routes() {
 		return e.EQ()
 	})
 
+	// ---- Connect: the owner's other devices (connect.go; the web host
+	// serves these to the desktop UI only) ----
+	h.handle("GET /api/connect", h.connectGet)
+	h.handle("PATCH /api/connect", h.connectPatch)
+	h.handle("POST /api/connect/reset", h.connectAction(func(c Connect, _ *http.Request) error { return c.ConnectReset() }))
+	h.handle("POST /api/connect/join", h.connectAction(func(c Connect, _ *http.Request) error { return c.ConnectJoin() }))
+	h.handle("DELETE /api/connect/join", h.connectAction(func(c Connect, _ *http.Request) error { c.ConnectJoinCancel(); return nil }))
+	h.handle("POST /api/connect/requests/{id}", h.connectApprove)
+	h.handle("DELETE /api/connect/requests/{id}", h.connectReject)
+	h.handle("POST /api/connect/devices/{id}/command", h.connectCommand)
+	h.handle("GET /api/connect/devices/{id}/queue", h.connectQueue)
+	h.handle("POST /api/connect/transfer", h.connectTransfer)
+
 	// ---- misc ----
 	h.handle("GET /api/version", func(*http.Request) (any, error) {
 		return map[string]string{"version": e.Version()}, nil

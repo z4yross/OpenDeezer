@@ -1,0 +1,100 @@
+/**
+ * Connect: the owner's other OpenDeezer devices on the same network (the PC,
+ * the phone app). The engine finds them, shows what each one plays, sends
+ * them commands and moves playback between them (docs/web-api.md, "Connect").
+ * The desktop UI only: a phone that joined through the link gets 403.
+ */
+import { http } from './client';
+import type { ApiTrack } from './types';
+
+export type ConnectKind = 'desktop' | 'phone' | 'web';
+
+/** What a device of the group is playing, as it last said. */
+export interface ConnectState {
+  status: 'stopped' | 'loading' | 'playing' | 'paused' | 'error';
+  positionMs: number;
+  durationMs: number;
+  volume: number;
+  repeat: 'off' | 'all' | 'one';
+  shuffle: boolean;
+  kind?: 'track' | 'episode' | '';
+  track?: ApiTrack | null;
+  queueIndex: number;
+  queueLength: number;
+  sourceKind?: string;
+  formatLabel?: string;
+}
+
+export interface ConnectDevice {
+  id: string;
+  name: string;
+  kind: ConnectKind;
+  version: string;
+  self: boolean;
+  /** Null for this device, and for one that has not said anything yet. */
+  state: ConnectState | null;
+}
+
+export type JoinState = 'idle' | 'searching' | 'code' | 'joined' | 'failed';
+
+export interface ConnectJoin {
+  state: JoinState;
+  reason?: 'denied' | 'timeout' | 'error';
+  /** The 6 digits to type on the device named peerName. */
+  code?: string;
+  peerId?: string;
+  peerName?: string;
+  peerKind?: ConnectKind;
+}
+
+export interface ConnectRequest {
+  id: string;
+  name: string;
+  kind: ConnectKind;
+}
+
+export interface ConnectStatus {
+  available: boolean;
+  enabled: boolean;
+  running: boolean;
+  error?: 'signed_out' | 'network';
+  device: { id: string; name: string; kind: ConnectKind } | null;
+  devices: ConnectDevice[];
+  join: ConnectJoin;
+  requests: ConnectRequest[];
+}
+
+/** Commands a device takes; the arguments are the bodies of the API routes of the same meaning. */
+export type ConnectCommand =
+  | 'play' | 'pause' | 'resume' | 'toggle' | 'stop' | 'next' | 'prev' | 'seek' | 'volume' | 'shuffle' | 'repeat'
+  | 'queue_set' | 'queue_add' | 'queue_remove' | 'queue_move' | 'queue_jump' | 'queue_clear' | 'queue_more';
+
+const { request } = http;
+const id = encodeURIComponent;
+
+export const connectApi = {
+  status: (signal?: AbortSignal) => request<ConnectStatus>('/connect', { signal }),
+  update: (patch: { enabled?: boolean; name?: string }) => request<ConnectStatus>('/connect', { method: 'PATCH', body: patch }),
+  reset: () => request<ConnectStatus>('/connect/reset', { method: 'POST' }),
+  join: () => request<ConnectStatus>('/connect/join', { method: 'POST' }),
+  cancelJoin: () => request<ConnectStatus>('/connect/join', { method: 'DELETE' }),
+  approve: (device: string, code: string) => request<ConnectStatus>(`/connect/requests/${id(device)}`, { method: 'POST', body: { code } }),
+  reject: (device: string) => request<ConnectStatus>(`/connect/requests/${id(device)}`, { method: 'DELETE' }),
+  command: (device: string, name: ConnectCommand, args?: Record<string, unknown>) =>
+    request<{ ok: boolean }>(`/connect/devices/${id(device)}/command`, { method: 'POST', body: { name, args } }),
+  transfer: (from: string, to: string) => request<ConnectStatus>('/connect/transfer', { method: 'POST', body: { from, to } }),
+};
+
+/** Plain words for what went wrong with a Connect call. */
+export function connectError(error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  if (message.includes('connect_off')) return 'Switch on "Connect to my other devices" first.';
+  if (message.includes('wrong_code')) return 'That code does not match. Start the pairing again on the other device.';
+  if (message.includes('unknown_device')) return 'That device is not around any more.';
+  if (message.includes('device_timeout')) return 'The other device did not answer.';
+  if (message.includes('device_nothing_playing')) return 'Nothing is loaded on that device.';
+  if (message.includes('device_busy')) return 'That device is busy with another hand-over.';
+  if (message.includes('device_not_ready')) return 'That device is not signed in yet.';
+  if (message.includes('device_')) return 'The other device could not do that.';
+  return message || 'That did not work.';
+}

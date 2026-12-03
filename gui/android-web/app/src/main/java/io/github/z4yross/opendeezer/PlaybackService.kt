@@ -214,6 +214,7 @@ class PlaybackService : Service() {
             wakeLock?.let { if (on && !it.isHeld) it.acquire() else if (!on && it.isHeld) it.release() }
             wifiLock?.let { if (on && !it.isHeld) it.acquire() else if (!on && it.isHeld) it.release() }
         }
+        (application as? ShellApplication)?.multicast("playback", on)
     }
 
     private fun setNoisyReceiver(on: Boolean) {

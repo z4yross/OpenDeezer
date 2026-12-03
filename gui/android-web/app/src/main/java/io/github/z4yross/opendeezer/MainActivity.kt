@@ -208,6 +208,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         app.mainActivity = WeakReference(this)
+        app.multicast("screen", true)
         if (Engine.info != null) PlayerMonitor.add(app.playbackStarter)
         webView?.onResume()
     }
@@ -219,6 +220,7 @@ class MainActivity : Activity() {
         webView?.onPause()
         PlayerMonitor.remove(app.playbackStarter)
         if (app.mainActivity?.get() === this) app.mainActivity = null
+        app.multicast("screen", false)
         super.onStop()
     }
 
