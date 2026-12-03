@@ -10,7 +10,7 @@ through a local HTTP API. The same UI runs as a Windows desktop app, as an
 Android app, and in a browser on a phone on the same network, which can act
 as a remote or play the music itself.
 
-![Flow screen of the web UI on a desktop window](docs/images/flow.webp)
+![Flow screen of the web UI on a desktop window](docs/images/flow-v2.webp)
 
 ## What this fork adds
 
@@ -83,14 +83,25 @@ as a remote or play the music itself.
 
 ## Screenshots
 
-| Home | Album |
+The backdrop and panels take their colours from the cover that is playing.
+
+**Large screen.** On a big window or a TV the Flow screen becomes a poster
+with the artist, album facts, lyrics and the queue side by side.
+
+![Flow poster on a large screen](docs/images/flow-large-v2.webp)
+
+| Album | Synced lyrics |
 | --- | --- |
-| ![Home screen](docs/images/home.webp) | ![Album screen](docs/images/album.webp) |
-| **Lyrics** | **Settings** |
-| ![Synced lyrics](docs/images/lyrics.webp) | ![Settings with the equalizer](docs/images/settings.webp) |
+| ![Album page](docs/images/album-v2.webp) | ![Synced lyrics](docs/images/lyrics-v2.webp) |
+
+![Search results](docs/images/search-v2.webp)
+
+**Phone.** The same UI on a narrow screen: the Flow screen and an artist page.
 
 <p align="center">
-  <img src="docs/images/phone-flow.webp" alt="Flow screen on a phone" width="320">
+  <img src="docs/images/phone-flow-v2.webp" alt="Flow screen on a phone" width="300">
+  &nbsp;
+  <img src="docs/images/phone-artist-v2.webp" alt="Artist page on a phone" width="300">
 </p>
 
 ## Build and run
