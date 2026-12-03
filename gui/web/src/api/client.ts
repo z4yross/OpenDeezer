@@ -50,7 +50,7 @@ import type {
   WebLoginStatus,
 } from './types';
 
-export { ApiError, isAbort } from './http';
+export { ApiError, errorText, isAbort } from './http';
 
 /** Called with every failed call; the session uses it to notice a lost session or a lost engine. */
 let onError: (error: ApiError) => void = () => {};

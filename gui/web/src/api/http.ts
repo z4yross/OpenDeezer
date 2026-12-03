@@ -50,6 +50,18 @@ export function isAbort(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'AbortError';
 }
 
+/** A failed call, said in one short sentence for a notice or an error state. */
+export function errorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.unreachable) return 'The engine is not answering.';
+    if (error.unauthorized) return 'Sign in to see this.';
+    if (error.status >= 500) return 'The engine could not load this.';
+    const text = error.message.trim();
+    return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}` : 'That did not work.';
+  }
+  return 'That did not work.';
+}
+
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;

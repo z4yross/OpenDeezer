@@ -331,9 +331,9 @@ function FlowMobile() {
         : `Computer output: ${output.name}, equalizer: ${preset.name}. Open Sound`;
   const header = (
     <div className="mobile-header">
-      <span className="chip is-on">
+      <span className="chip is-on mobile-source" title={source || 'Flow'}>
         <Icon name="flow" />
-        {source || 'Flow'}
+        <span className="mobile-source-label">{source || 'Flow'}</span>
       </span>
       <span className="spacer" />
       <PrivateChip look="compact" />

@@ -13,7 +13,7 @@ import { isMock } from '../api/config';
 import type { ApiAmbient } from '../api/types';
 import { integrationConnected } from '../data/ambient';
 import type { AmbientView } from '../data/ambient';
-import { errorText } from '../data/useResource';
+import { errorText } from '../api/client';
 import { notify } from './notice';
 import { isDevice } from './role';
 

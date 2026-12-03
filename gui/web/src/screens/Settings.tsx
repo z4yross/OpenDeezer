@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { api, isAbort } from '../api/client';
+import { api, errorText, isAbort } from '../api/client';
 import { isMock } from '../api/config';
 import { ambientLine } from '../data/ambient';
 import { discordLine, discordSwitchable } from '../data/discord';
 import type { DiscordView } from '../data/discord';
 import { percent } from '../data/format';
-import { errorText, source, useResource } from '../data/useResource';
+import { source, useResource } from '../data/useResource';
 import { setAmbient, useAmbient } from '../state/ambient';
 import { notify } from '../state/notice';
 import { Link } from '../router';

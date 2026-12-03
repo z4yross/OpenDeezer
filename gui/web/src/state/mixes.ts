@@ -5,10 +5,9 @@
  * for on a device. The demo data keeps a small in-memory copy.
  */
 import { useSyncExternalStore } from 'react';
-import { api } from '../api/client';
+import { api, errorText } from '../api/client';
 import { isMock } from '../api/config';
 import type { ApiMix, ApiMixes, ApiPrivate, ApiSpotifyStatus } from '../api/types';
-import { errorText } from '../data/useResource';
 import { openExternal } from '../desktop/shell';
 import { notify } from './notice';
 import { isDevice } from './role';

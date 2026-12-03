@@ -52,12 +52,12 @@ async function start(): Promise<void> {
   startDesktopShell();
   const root = createRoot(document.getElementById('root')!);
 
-  // Loaded only now: these modules pick the demo or the engine implementation as they load.
-  const [{ App }, { session }, { startMockPlayer }] = await Promise.all([
-    import('./App'),
-    import('./state/session'),
-    import('./state/playerMock'),
-  ]);
+  // Loaded only now: these modules pick the demo or the engine implementation as they load. The app first, and
+  // alone, so the modules are always evaluated in the same order: once, an import cycle through state/player let
+  // a parallel load of playerMock run player.ts before mockPlayer existed, and the app never came up. The modules
+  // have no cycle now; the fixed order keeps a new one from turning into a start that fails only sometimes.
+  const { App } = await import('./App');
+  const [{ session }, { startMockPlayer }] = await Promise.all([import('./state/session'), import('./state/playerMock')]);
   if (isMock) startMockPlayer();
   else session.start();
 
