@@ -37,6 +37,15 @@ class MainActivity : Activity() {
     private var webView: WebView? = null
 
     /**
+     * The start-up splash drawn natively (the logo on its tile colour, as the
+     * window background before Android 12 and the system splash from 12 on),
+     * over the web view until the page has drawn its first frame. That frame
+     * is the page's own splash (gui/web/index.html), the same logo at the
+     * same size and place, which stays until the UI has its first data.
+     */
+    private var splash: View? = null
+
+    /**
      * Sets the --shell-inset-* custom properties of the page to the current
      * system bars and display cutout, in CSS pixels. WebView's own
      * env(safe-area-inset-*) covers a cutout at best, never the bars, so the
@@ -59,10 +68,20 @@ class MainActivity : Activity() {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         val view = createWebView(info)
         webView = view
+        val cover = View(this).apply {
+            background = getDrawable(R.drawable.splash_window)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        splash = cover
+        val fill = { FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT) }
         setContentView(
-            view,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+            FrameLayout(this).apply {
+                addView(view, fill())
+                addView(cover, fill())
+            },
         )
+        // Should the page never draw (it always should: it is served from this process), the splash still goes.
+        cover.postDelayed({ hideSplash() }, SPLASH_MAX_MS)
         view.loadUrl(info.url)
         askForNotifications()
     }
@@ -162,6 +181,8 @@ class MainActivity : Activity() {
             // as it exists, so that the first frame is already clear of the bars.
             override fun onPageCommitVisible(view: WebView, url: String?) {
                 if (insetScript.isNotEmpty()) view.evaluateJavascript(insetScript, null)
+                // The page's first frame is its own splash: the native one can go.
+                hideSplash()
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -181,12 +202,23 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Fades the native splash out over the page's identical one, once. */
+    private fun hideSplash() {
+        val cover = splash ?: return
+        splash = null
+        cover.animate().alpha(0f).setDuration(SPLASH_FADE_MS).withEndAction {
+            (cover.parent as? ViewGroup)?.removeView(cover)
+        }
+    }
+
     private fun showStartError() {
         val message = getString(R.string.start_failed) + "\n\n" + (Engine.startError ?: "")
         setContentView(
             TextView(this).apply {
                 text = message
                 setTextColor(0xFFFFFFFF.toInt())
+                // Opaque: the window background behind it is the splash logo.
+                setBackgroundColor(getColor(R.color.app_background))
                 setTextIsSelectable(true)
                 fitsSystemWindows = true // the window is edge to edge
                 val pad = (24 * resources.displayMetrics.density).toInt()
@@ -250,5 +282,7 @@ class MainActivity : Activity() {
 
     private companion object {
         const val PREF_ASKED_NOTIFICATIONS = "asked_notifications"
+        const val SPLASH_FADE_MS = 150L
+        const val SPLASH_MAX_MS = 15_000L
     }
 }

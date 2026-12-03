@@ -3,6 +3,10 @@
     <!-- Android 10+: no translucent scrim behind the transparent bars (the
          three-button navigation bar gets one by default). -->
     <style name="Theme.OpenDeezerWeb.EdgeToEdge">
+        <!-- The start-up splash before Android 12 (from 12 on the system
+             splash shows the same logo); MainActivity keeps it over the web
+             view until the page draws its own. -->
+        <item name="android:windowBackground">@drawable/splash_window</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceStatusBarContrast">false</item>
