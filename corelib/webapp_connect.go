@@ -62,6 +62,19 @@ var (
 	connectOffByDefault atomic.Bool
 )
 
+// connectRelay is the relay connection of the running node, as it last said.
+var connectRelay atomic.Pointer[connect.RelayStatus]
+
+// connectRelayOptions gives the Node the relay the owner set (none by
+// default); the address is read again by the node, so a change applies
+// without a restart.
+func connectRelayOptions(s *connect.Store) *connect.RelayOptions {
+	return &connect.RelayOptions{
+		URL:      s.Relay,
+		OnStatus: func(rs connect.RelayStatus) { connectRelay.Store(&rs) },
+	}
+}
+
 // connectEnabled is the switch: the owner's choice, else the default.
 func connectEnabled(s *connect.Store) bool {
 	if c := s.EnabledChoice(); c != nil {
@@ -93,6 +106,14 @@ func connectKick() {
 	select {
 	case connectKickC <- struct{}{}:
 	default:
+	}
+}
+
+// connectNotify wakes the UI's event streams. Not notifyWebState: nothing of
+// this device's player changed.
+func connectNotify() {
+	if h := webHandler.Load(); h != nil {
+		h.Notify()
 	}
 }
 
@@ -160,6 +181,10 @@ func connectSync() {
 			NewTransport: connectTransport,
 			Account:      connectAccountFor(uid),
 			Logf:         odlog.Info,
+			// The UI's event stream carries the devices (webapi "connect"
+			// event): a peer's state is on screen as soon as it arrives.
+			OnChange: connectNotify,
+			Relay:    connectRelayOptions(store),
 		})
 		if err != nil {
 			odlog.Warn("connect: %v", err)
@@ -173,6 +198,7 @@ func connectSync() {
 			connectErr = "network"
 			odlog.Warn("connect: could not open the network: %v", err)
 		}
+		connectNotify()
 	}
 }
 
@@ -217,6 +243,8 @@ func connectError(err error) error {
 		return &webapi.StatusError{Code: http.StatusBadRequest, Err: errors.New("wrong_code")}
 	case errors.Is(err, connect.ErrSelf):
 		return webapi.BadRequestf("that is this device")
+	case errors.Is(err, connect.ErrUnreachable):
+		return &webapi.StatusError{Code: http.StatusGatewayTimeout, Err: errors.New("device_unreachable")}
 	case errors.Is(err, connect.ErrTimeout), errors.Is(err, context.DeadlineExceeded):
 		return &webapi.StatusError{Code: http.StatusGatewayTimeout, Err: errors.New("device_timeout")}
 	case errors.As(err, &re):
@@ -249,7 +277,7 @@ func (e *webEngine) ConnectStatus() webapi.ConnectStatus {
 	store, _ := connectStoreLocked()
 	n, cerr := connectNode, connectErr
 	connectMu.Unlock()
-	st := webapi.ConnectStatus{Available: true, Error: cerr, Devices: []connect.PeerInfo{}, Requests: []connect.JoinRequest{}, Join: connect.JoinStatus{State: connect.JoinIdle}}
+	st := webapi.ConnectStatus{Available: true, Error: cerr, Devices: []connect.PeerInfo{}, Requests: []connect.JoinRequest{}, Join: connect.JoinStatus{State: connect.JoinIdle}, RelayState: connect.RelayOff}
 	if store != nil {
 		st.Enabled = connectEnabled(store)
 		name := store.Name()
@@ -257,12 +285,19 @@ func (e *webEngine) ConnectStatus() webapi.ConnectStatus {
 			name = connectDefaultName()
 		}
 		st.Device = map[string]string{"id": store.DeviceID().String(), "name": name, "kind": connectKind()}
+		st.Relay = store.Relay()
 	}
 	if n != nil && n.Running() {
 		st.Running = true
 		st.Devices = n.Peers()
 		st.Join = n.JoinStatus()
 		st.AutoPaused = n.AutoPairPaused()
+		if secret, err := store.Secret(n.UserID(), false); err == nil && secret != nil {
+			st.RelayRoomKey, _ = connect.RelayRoomKey(secret)
+		}
+		if rs := connectRelay.Load(); rs != nil {
+			st.RelayState, st.RelayError, st.RelayPeers = rs.State, rs.Error, rs.Peers
+		}
 		if r := n.JoinRequests(); r != nil {
 			st.Requests = r
 		}
@@ -286,6 +321,12 @@ func (e *webEngine) ConnectUpdate(p webapi.ConnectPatch) error {
 		}
 		if err != nil {
 			return err
+		}
+	}
+	if p.Relay != nil {
+		// A running node picks the new address up within seconds.
+		if err := store.SetRelay(*p.Relay); err != nil {
+			return webapi.BadRequestf("invalid relay address")
 		}
 	}
 	if p.Enabled != nil {

@@ -12,6 +12,7 @@ import { livePlayer } from './playerLive';
 import { enterLocal, leaveLocal, localPlayer } from './playerLocal';
 import type { PlaybackActions } from './playerLocal';
 import { mockPlayer } from './playerMock';
+import { followControlled, remoteActive, remotePlayer } from './playerRemote';
 import type { PlayerActions, PlayerState } from './store';
 import { store } from './store';
 
@@ -27,7 +28,13 @@ const engine: PlayerActions = isMock ? mockPlayer : livePlayer;
  * (state/playerLocal.ts). In the demo the one simulated player stands in for
  * both, so only the switch itself changes.
  */
-const playback = (): PlaybackActions => (!isMock && getOutputMode() === 'local' ? localPlayer : engine);
+const playback = (): PlaybackActions => {
+  // Another device of the owner's is controlled from here: the player is that device's.
+  if (remoteActive()) return remotePlayer;
+  return !isMock && getOutputMode() === 'local' ? localPlayer : engine;
+};
+
+followControlled();
 
 /**
  * The one player the screens talk to. Every method is a stable function (they

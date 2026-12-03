@@ -2,6 +2,7 @@
 import { createContext, useContext } from 'react';
 import type { CSSProperties } from 'react';
 import { artistOf } from '../data/catalog';
+import { useControlled } from '../state/connect';
 import { ConnectChip } from './Connect';
 import { ProfileChip } from './ProfileSwitch';
 import { QualityChip } from './QualityChip';
@@ -171,7 +172,9 @@ export function TopBar({ route }: { route: Route }) {
   const output = useOutput();
   const preset = useEqPreset();
   // The output device, the equalizer and Remote are the computer's: a joined device is not offered them.
+  // Nor is this window while it controls another device: they belong to the device that plays.
   const device = useIsDevice();
+  const remote = useControlled() !== null;
   return (
     <header className="topbar">
       <Link to="/" className="wordmark">
@@ -186,7 +189,7 @@ export function TopBar({ route }: { route: Route }) {
           <Icon name="volume" />
           <VolumeSlider />
         </span>
-        {!device && (
+        {!device && !remote && (
           <button type="button" className="chip has-label" onClick={player.cycleOutput} aria-label={`Output: ${output.name}. Switch output`}>
             <Icon name="device" />
             <span className="chip-label">{output.short}</span>
@@ -194,7 +197,7 @@ export function TopBar({ route }: { route: Route }) {
         )}
         <ConnectChip />
         <SleepChip />
-        {!device && (
+        {!device && !remote && (
           <Link className="chip has-label" to="/settings" aria-label={`Equalizer: ${preset.name}`}>
             <Icon name="eq" />
             <span className="chip-label">{preset.name}</span>

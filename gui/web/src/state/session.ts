@@ -12,6 +12,7 @@ import { linkKey, linkWasStale, spendLink } from '../entry';
 import type { Link } from '../api/events';
 import type { AuthStatus, LoginErrorKind, SessionInfo } from '../api/types';
 import { restoreOutput } from './player';
+import { applyConnectStatus } from './connect';
 import { applyQueue, applyState, clearAccountData, loadAccountData } from './playerLive';
 import { setDevice } from './role';
 
@@ -181,6 +182,7 @@ async function connect(quiet = false): Promise<void> {
       onAuth: applyAuth,
       onQueue: applyQueue,
       onState: applyState,
+      onConnect: applyConnectStatus,
       onLink: (link) => (link === 'down' ? lost() : set({ link })),
     });
   } catch (error) {

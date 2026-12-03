@@ -8,6 +8,7 @@
 import { ApiError, api, http, isAbort } from './client';
 import { backoffDelay, createSseParser, queueChanged, retryDelay } from './sse';
 import type { SseEvent } from './sse';
+import type { ConnectStatus } from './connect';
 import type { ApiPlayerState, ApiQueue, ApiSnapshot, AuthStatus } from './types';
 
 /** stream: events are arriving. polling: the fallback is working. down: neither answers. */
@@ -19,6 +20,8 @@ export interface EventHandlers {
   onQueue(queue: ApiQueue, fresh: boolean): void;
   onState(state: ApiPlayerState): void;
   onLink(link: Link): void;
+  /** The owner's devices (Connect), pushed by an engine that has them, to the computer's own window only. */
+  onConnect?(status: ConnectStatus): void;
 }
 
 /** Stream attempts that may fail in a row before polling takes over. */
@@ -160,6 +163,7 @@ export function followEngine(handlers: EventHandlers): () => void {
       if (event === 'auth') handlers.onAuth(body as AuthStatus);
       else if (event === 'queue') queue(body as ApiQueue);
       else if (event === 'state') handlers.onState(body as ApiPlayerState);
+      else if (event === 'connect') handlers.onConnect?.(body as ConnectStatus);
     });
   }
 

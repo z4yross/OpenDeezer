@@ -1375,7 +1375,7 @@ feature is not running, the routes that need it answer `409 connect_off`.
 | Route | Body | Answer |
 | --- | --- | --- |
 | `GET /api/connect` | | status |
-| `PATCH /api/connect` | `{"enabled"?:bool,"name"?:string}` | status |
+| `PATCH /api/connect` | `{"enabled"?:bool,"name"?:string,"relay"?:string}` | status (`relay`: see below; an invalid address is `400`) |
 | `POST /api/connect/reset` | | status (this device leaves its group) |
 | `POST /api/connect/join` | | status (start pairing, this device asks) |
 | `DELETE /api/connect/join` | | status (cancel) |
@@ -1392,8 +1392,8 @@ Device ids are 16 lower-case hex characters. The status:
   "available": true, "enabled": true, "running": true, "error": "",
   "device": {"id": "0123456789abcdef", "name": "Desk", "kind": "desktop"},
   "devices": [
-    {"id": "0123456789abcdef", "name": "Desk", "kind": "desktop", "version": "3.x", "self": true, "state": null},
-    {"id": "fedcba9876543210", "name": "Pixel", "kind": "phone", "version": "3.x", "self": false,
+    {"id": "0123456789abcdef", "name": "Desk", "kind": "desktop", "version": "3.x", "self": true, "online": true, "state": null},
+    {"id": "fedcba9876543210", "name": "Pixel", "kind": "phone", "version": "3.x", "self": false, "online": true,
      "state": {"status": "playing", "positionMs": 61000, "atMs": 0, "durationMs": 214000, "volume": 0.8,
                "repeat": "off", "shuffle": false, "kind": "track", "track": {"id": "1", "name": "..."},
                "queueIndex": 4, "queueLength": 30, "queueVersion": 12, "sourceKind": "flow",
@@ -1407,12 +1407,23 @@ Device ids are 16 lower-case hex characters. The status:
 `error` is `signed_out` or `network` when the switch is on but nothing runs.
 `autoPaused` is set while automatic pairing is paused for a while (too many
 attempts in the last hour); pairing with a code still works.
+A device's `online` is false while it has been quiet for a few seconds and
+its link is being rebuilt; it stays listed until it has been gone for 40 s.
 A playing device's `positionMs` is moved on by the time since its state
 arrived. `join.state` is `idle | searching | code | joined | failed`
 (`reason`: `denied | timeout | error`); in `code` it carries the 6 digits to
 type on `peerName`. `join.auto` is set for an automatic pairing, which never
 carries a code (and ends in `idle`, not `failed`, when it does not succeed). `requests` are devices that wait for their code to be
 typed here.
+`relay` is the relay address the owner set (`""`: the local network only),
+stored normalized (`connect.example.com` becomes `wss://connect.example.com/v1`).
+`relayState` is `off | connecting | connected | error` (`relayError`: `url`,
+`dial`, `auth`, `denied`, `full`, `closed`, `replaced`) and `relayPeers` the
+other devices of the group on the relay now. `relayRoomKey` (while running) is
+the public key of the group's room on a relay (hex), for a relay that admits
+listed rooms only. It is not secret, and it changes with the group. Plain
+`ws://` is accepted only for a local or private address. A new address applies within seconds,
+without a restart.
 
 Commands: `play` (a `PlayRequest`), `pause`, `resume`, `toggle`, `stop`,
 `next`, `prev`, `seek` `{"positionMs"}`, `volume` `{"volume"}`, `shuffle`
@@ -1469,6 +1480,21 @@ On the LAN a frame travels on a TCP connection as a 4-byte big-endian length
 and the frame; the first frame of a connection must authenticate or the
 connection is closed. A device announces itself every 5 s with a 31-byte
 beacon `"ODC2B" | room (16) | sender (8) | tcp port (2)`.
+
+**Over a relay** (`cmd/odrelay`, protocol in `internal/relay/proto.go`) a
+device keeps one WebSocket to `wss://<relay>/v1`. It joins its group's room by
+signing the relay's 32-byte challenge, bound to the relay's host name, with an
+Ed25519 key whose seed is HKDF-SHA256(K, salt `opendeezer-connect-v2`, info
+`relay-auth`). The room is
+`SHA-256("odrelay-room-v1\0" || public key)`, so the relay checks membership
+without holding anything that grants it. Frames then travel as binary
+messages `to (8) | piece` and come back as `from (8) | piece`, where a piece is
+`frame id (4) | frame length (4) | offset (4) | up to 128 KiB of the frame`.
+The receiving device puts the pieces back together, and frames are still
+sealed as above. A directed frame goes over the LAN when the peer was heard there in the
+last 25 s, and over the relay otherwise. A frame for everybody goes over the
+LAN, and over the relay as well while a device on the relay is not heard on
+the LAN. Pairing never uses the relay.
 
 Inside, a frame is one JSON message `{"t": type, "id"?, "re"?, "for"?, ...}`:
 `hello` `{name,kind,version}` (+ `state`), `bye`, `state` (on change and
@@ -1528,6 +1554,7 @@ changed:
 | `auth` | `AuthStatus` | login, logout, login in flight |
 | `queue` | the queue body | its `version` or `index` changed |
 | `state` | `PlayerState` | anything in it changed |
+| `connect` | `ConnectStatus` (`GET /api/connect`) | a device appeared, left, went offline or reported its player; the desktop UI's own streams only (never a joined device's or a token's) |
 
 Engine changes (track change, play/pause, seek, volume, queue edits, end of
 track) are pushed immediately; a 1 s tick also refreshes `positionMs` during

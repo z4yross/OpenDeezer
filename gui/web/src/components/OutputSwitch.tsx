@@ -5,6 +5,7 @@
 import { isMock } from '../api/config';
 import { switchOutput, useOutputMode, useOutputNote, usePlayer } from '../state/player';
 import type { OutputMode } from '../state/player';
+import { useControlled } from '../state/connect';
 import { useSession } from '../state/session';
 import { ConnectDevices } from './Connect';
 import { Icon } from './Icon';
@@ -21,8 +22,9 @@ function useOutputLine(local: string): string {
   const note = useOutputNote();
   const playing = usePlayer((s) => s.playing);
   const idle = usePlayer((s) => s.currentId === '');
-  const where = mode === 'local' ? local.toLowerCase() : 'the computer';
-  if (mode === 'local' && note) return note;
+  const remote = useControlled();
+  const where = remote ? remote.name : mode === 'local' ? local.toLowerCase() : 'the computer';
+  if (mode === 'local' && note && !remote) return note;
   if (idle) return `Music will play on ${where}.`;
   return playing ? `Playing on ${where}.` : `Paused on ${where}.`;
 }

@@ -310,7 +310,15 @@ func New(cfg Config) *Server {
 	s.tokenLimit = websession.NewLimiter(20, 60, sc.Clock)
 	s.resolveLimit = websession.NewLimiter(resolvePerSecond, resolveBurst, sc.Clock)
 	s.sessions = websession.New(sc)
-	s.api = webapi.New(cfg.Engine, webapi.Options{NoGuard: true, Logf: s.logf, MaxEventStreams: maxEventStreams})
+	s.api = webapi.New(cfg.Engine, webapi.Options{
+		NoGuard: true, Logf: s.logf, MaxEventStreams: maxEventStreams,
+		// The devices of the group are the owner's: the host's, like
+		// /api/connect, which devices and integration tokens cannot read.
+		ConnectEvents: func(r *http.Request) bool {
+			id, _ := websession.FromContext(r.Context())
+			return id.Role == websession.RoleHost
+		},
+	})
 	s.static = StaticHandler(cfg.Static)
 	mw := s.sessions.Middleware(websession.Options{
 		Public:       publicRoutes,

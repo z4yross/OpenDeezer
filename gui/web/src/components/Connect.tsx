@@ -6,16 +6,17 @@
  *   top bar chip. A device can be controlled from here, or the music moved
  *   to it or brought here, with its queue and position.
  * - ConnectChip: the top bar chip that opens that list.
- * - ConnectBanner: the strip shown while this window controls another device.
+ * - ConnectStrip: "Playing on <device>" at the bottom while this window controls another device; the player
+ *   on screen is then that device's.
  * - ConnectSetting: the Settings rows (the switch, the name, pairing).
  *
  * The computer's own window only: a phone that joined through the link never
  * sees any of it (the engine refuses those calls to it too).
  */
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { ConnectDevice, ConnectState, ConnectStatus } from '../api/connect';
-import { connect, otherDevices, useConnect } from '../state/connect';
+import { connect, otherDevices, useConnect, useControlled } from '../state/connect';
 import { usePlayer } from '../state/player';
 import { useSession } from '../state/session';
 import { Toggle } from './bits';
@@ -97,15 +98,17 @@ export function ConnectDevices({ onDone }: { onDone?: () => void }) {
               className="connect-dev-main"
               aria-pressed={target === d.id}
               onClick={() => {
+                // As in Spotify: a device with nothing loaded gets what plays here; one that plays is controlled.
+                if (!loaded && hereLoaded && !moving) return void give(d);
                 connect.control(d.id);
                 onDone?.();
               }}
-              title={`Control ${d.name} from here`}
+              title={loaded || !hereLoaded ? `Control ${d.name} from here` : `Play on ${d.name}`}
             >
               <Icon name={kindIcon(d)} />
               <span>
                 <b>{d.name}</b>
-                <small>{playing ? `Playing · ${stateLine(d.state)}` : stateLine(d.state)}</small>
+                <small>{d.online === false ? 'Reconnecting…' : playing ? `Playing · ${stateLine(d.state)}` : stateLine(d.state)}</small>
               </span>
             </button>
             {loaded && (
@@ -137,21 +140,8 @@ export function ConnectChip() {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (root.current && !root.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(open, close, root);
   const others = otherDevices(status);
   if (!status?.enabled || others.length === 0) return null;
   const controlled = others.find((d) => d.id === target);
@@ -181,43 +171,60 @@ export function ConnectChip() {
   );
 }
 
-/** While another device is controlled: what it plays, its transport, and the way back. */
-export function ConnectBanner() {
+/** Close a popover on a press outside it or on Escape. */
+function useDismiss(open: boolean, close: () => void, root: React.RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (root.current && !root.current.contains(e.target as Node)) close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open, close, root]);
+}
+
+/**
+ * While another device is controlled, the player on screen is that device's (state/playerRemote.ts); this
+ * strip at the bottom says so, in the accent colour, and opens the device list.
+ */
+export function ConnectStrip() {
   const status = useShown();
-  const target = useConnect((v) => v.target);
-  const busy = useConnect((v) => v.busy);
-  const d = otherDevices(status).find((x) => x.id === target);
+  const d = useControlled();
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(open, close, root);
   if (!d || !status) return null;
-  const self = status.devices.find((x) => x.self);
-  const st = d.state;
-  const playing = st?.status === 'playing' || st?.status === 'loading';
-  const loaded = !!st?.track && st.status !== 'stopped';
+  const offline = d.online === false;
+  const line = offline ? `Reconnecting to ${d.name}…` : `Playing on ${d.name}`;
   return (
-    <div className="sheet connect-banner" role="region" aria-label={`Controlling ${d.name}`}>
-      <Icon name={kindIcon(d)} />
-      <span className="connect-banner-text">
-        <b>Controlling {d.name}</b>
-        <small>{stateLine(st ?? null)}</small>
-      </span>
-      <span className="connect-banner-actions">
-        <button type="button" className="icon-btn" aria-label="Previous" disabled={!loaded} onClick={() => void connect.command(d.id, 'prev')}>
-          <Icon name="prev" />
-        </button>
-        <button type="button" className="icon-btn" aria-label={playing ? 'Pause' : 'Play'} disabled={!loaded} onClick={() => void connect.command(d.id, 'toggle')}>
-          <Icon name={playing ? 'pause' : 'play'} />
-        </button>
-        <button type="button" className="icon-btn" aria-label="Next" disabled={!loaded} onClick={() => void connect.command(d.id, 'next')}>
-          <Icon name="next" />
-        </button>
-        {loaded && self && (
-          <button type="button" className="chip" disabled={busy === 'transfer'} onClick={() => void connect.transfer(d.id, self.id)}>
-            Play here
-          </button>
-        )}
-        <button type="button" className="chip" onClick={() => connect.control('')}>
-          Done
-        </button>
-      </span>
+    <div className={`connect-strip${offline ? ' is-offline' : ''}`} ref={root}>
+      <button
+        type="button"
+        className="connect-strip-btn"
+        aria-haspopup="true"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label={`${line}. Pick a device`}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Icon name={kindIcon(d)} />
+        <span>{line}</span>
+      </button>
+      {open && (
+        <div className="sheet chip-menu connect-menu connect-strip-menu" id={menuId}>
+          <p className="chip-menu-note">Play on</p>
+          <ConnectDevices onDone={close} />
+        </div>
+      )}
     </div>
   );
 }
@@ -324,10 +331,32 @@ function RequestRow({ id, name }: { id: string; name: string }) {
   );
 }
 
+/** How the relay connection is doing, in plain words. */
+export function relayLine(status: ConnectStatus): string {
+  if (!status.relay || !status.running) return '';
+  switch (status.relayState) {
+    case 'connected': {
+      const n = status.relayPeers ?? 0;
+      return n === 0 ? 'Connected; no other device on it right now.' : `Connected; ${n} other ${n === 1 ? 'device' : 'devices'} on it.`;
+    }
+    case 'connecting':
+      return 'Connecting…';
+    case 'error':
+      if (status.relayError === 'url') return 'That address does not look right.';
+      if (status.relayError === 'auth') return 'The relay refused this device.';
+      if (status.relayError === 'denied') return 'The relay does not admit this group of devices yet.';
+      if (status.relayError === 'full') return 'The relay is full right now.';
+      return 'Cannot reach the relay; trying again.';
+    default:
+      return '';
+  }
+}
+
 export function ConnectSetting() {
   const status = useShown();
   const [name, setName] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const [relay, setRelay] = useState<string | null>(null);
   if (!status) return null;
   const others = otherDevices(status);
   const current = status.device?.name ?? '';
@@ -335,6 +364,12 @@ export function ConnectSetting() {
     const next = (name ?? current).trim();
     setName(null);
     if (next && next !== current) void connect.rename(next);
+  };
+  const savedRelay = status.relay ?? '';
+  const saveRelay = () => {
+    const next = (relay ?? savedRelay).trim();
+    setRelay(null);
+    if (next !== savedRelay) void connect.setRelay(next);
   };
   return (
     <>
@@ -383,6 +418,30 @@ export function ConnectSetting() {
                 <b>Paired and around</b>
                 <small>{others.map((d) => d.name).join(', ')}</small>
               </div>
+            </div>
+          )}
+          {status.relay !== undefined && (
+            <div className="setting">
+              <div>
+                <b>Relay for other networks</b>
+                <small>
+                  Optional. With a relay address, your paired devices also reach each other away from home, for example the phone on mobile data. The
+                  relay only passes along messages it cannot read. {relayLine(status)}
+                </small>
+              </div>
+              <input
+                className="connect-name"
+                maxLength={300}
+                placeholder="connect.example.com"
+                aria-label="Relay address"
+                spellCheck={false}
+                value={relay ?? savedRelay}
+                onChange={(e) => setRelay(e.target.value)}
+                onBlur={saveRelay}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                }}
+              />
             </div>
           )}
           {status.running && (

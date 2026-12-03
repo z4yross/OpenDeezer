@@ -67,39 +67,53 @@ button.connect-dev,
   max-width: min(340px, 86 * var(--vw));
 }
 
-/* While another device is controlled: one strip on top of the screen. */
-.connect-banner {
-  position: sticky;
-  top: 0;
-  z-index: 20;
+/* While another device is controlled: one strip at the bottom, in the accent colour (the player on screen is that device's). */
+.connect-strip {
+  position: relative;
+  grid-column: 1 / -1;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin: 0 0 12px;
-  padding: 10px 14px;
-  border-radius: var(--radius-card);
-  background: var(--glass-chip);
-}
-
-.connect-banner-text {
-  display: grid;
-  flex: 1 1 180px;
+  justify-content: center;
   min-width: 0;
 }
 
-.connect-banner-text small {
+.connect-strip-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 14px;
+  border-radius: var(--radius-row);
+  background: var(--primary);
+  color: var(--on-light);
+  font-size: var(--fs-small, 0.9em);
+  font-weight: 600;
+}
+
+.connect-strip-btn span {
   overflow: hidden;
-  color: var(--text-dim);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.connect-banner-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+.connect-strip.is-offline .connect-strip-btn {
+  background: var(--glass-chip);
+  color: inherit;
+}
+
+.chip-menu.connect-strip-menu {
+  top: auto;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .app[data-bp='mobile'] .connect-strip {
+    grid-column: 2;
+  }
 }
 
 /* Settings */

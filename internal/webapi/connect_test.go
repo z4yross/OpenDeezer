@@ -1,8 +1,13 @@
 package webapi
 
 import (
+	"bufio"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 )
 
 type connectEngine struct {
@@ -99,5 +104,48 @@ func TestConnectRoutes(t *testing.T) {
 	plain := New(&fakeEngine{}, Options{})
 	if code, _, raw := doWith(t, plain, "GET", "/api/connect", "", nil); code != 501 {
 		t.Errorf("without Connect: %d %s", code, raw)
+	}
+}
+
+// TestEventsConnect: the stream carries the devices only to a caller the
+// host lets read them.
+func TestEventsConnect(t *testing.T) {
+	for _, allowed := range []bool{true, false} {
+		c := &connectEngine{fakeEngine: &fakeEngine{}}
+		h := New(c, Options{ConnectEvents: func(*http.Request) bool { return allowed }})
+		srv := httptest.NewServer(h)
+		resp, err := http.Get(srv.URL + "/api/events")
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := make(chan string, 16)
+		go func() {
+			defer close(names)
+			sc := bufio.NewScanner(resp.Body)
+			for sc.Scan() {
+				if line := sc.Text(); strings.HasPrefix(line, "event: ") {
+					names <- strings.TrimPrefix(line, "event: ")
+				}
+			}
+		}()
+		got := map[string]bool{}
+		timeout := time.After(1500 * time.Millisecond)
+	read:
+		for {
+			select {
+			case n, ok := <-names:
+				if !ok {
+					break read
+				}
+				got[n] = true
+			case <-timeout:
+				break read
+			}
+		}
+		resp.Body.Close()
+		srv.Close()
+		if got["connect"] != allowed || !got["state"] {
+			t.Fatalf("allowed=%v: events %v", allowed, got)
+		}
 	}
 }

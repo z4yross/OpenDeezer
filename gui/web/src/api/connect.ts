@@ -5,7 +5,7 @@
  * The desktop UI only: a phone that joined through the link gets 403.
  */
 import { http } from './client';
-import type { ApiTrack } from './types';
+import type { ApiQueue, ApiTrack } from './types';
 
 export type ConnectKind = 'desktop' | 'phone' | 'web';
 
@@ -21,6 +21,8 @@ export interface ConnectState {
   track?: ApiTrack | null;
   queueIndex: number;
   queueLength: number;
+  /** Changes with the device's queue. */
+  queueVersion?: number;
   sourceKind?: string;
   formatLabel?: string;
 }
@@ -31,6 +33,11 @@ export interface ConnectDevice {
   kind: ConnectKind;
   version: string;
   self: boolean;
+  /**
+   * False while the device has been quiet for a few seconds and its link is being rebuilt: it stays listed.
+   * Absent on an older engine (online).
+   */
+  online?: boolean;
   /** Null for this device, and for one that has not said anything yet. */
   state: ConnectState | null;
 }
@@ -66,6 +73,14 @@ export interface ConnectStatus {
   devices: ConnectDevice[];
   join: ConnectJoin;
   requests: ConnectRequest[];
+  /** The relay address for devices on other networks ('' when none: same network only). Absent on an older engine. */
+  relay?: string;
+  relayState?: 'off' | 'connecting' | 'connected' | 'error';
+  relayError?: string;
+  /** Other devices of the group on the relay now. */
+  relayPeers?: number;
+  /** This group's room public key on a relay (not secret), for the relay's list of admitted rooms. */
+  relayRoomKey?: string;
 }
 
 /** Commands a device takes; the arguments are the bodies of the API routes of the same meaning. */
@@ -78,7 +93,7 @@ const id = encodeURIComponent;
 
 export const connectApi = {
   status: (signal?: AbortSignal) => request<ConnectStatus>('/connect', { signal }),
-  update: (patch: { enabled?: boolean; name?: string }) => request<ConnectStatus>('/connect', { method: 'PATCH', body: patch }),
+  update: (patch: { enabled?: boolean; name?: string; relay?: string }) => request<ConnectStatus>('/connect', { method: 'PATCH', body: patch }),
   reset: () => request<ConnectStatus>('/connect/reset', { method: 'POST' }),
   join: () => request<ConnectStatus>('/connect/join', { method: 'POST' }),
   cancelJoin: () => request<ConnectStatus>('/connect/join', { method: 'DELETE' }),
@@ -86,6 +101,7 @@ export const connectApi = {
   reject: (device: string) => request<ConnectStatus>(`/connect/requests/${id(device)}`, { method: 'DELETE' }),
   command: (device: string, name: ConnectCommand, args?: Record<string, unknown>) =>
     request<{ ok: boolean }>(`/connect/devices/${id(device)}/command`, { method: 'POST', body: { name, args } }),
+  queue: (device: string) => request<ApiQueue>(`/connect/devices/${id(device)}/queue`),
   transfer: (from: string, to: string) => request<ConnectStatus>('/connect/transfer', { method: 'POST', body: { from, to } }),
 };
 
@@ -96,6 +112,7 @@ export function connectError(error: unknown): string {
   if (message.includes('wrong_code')) return 'That code does not match. Start the pairing again on the other device.';
   if (message.includes('unknown_device')) return 'That device is not around any more.';
   if (message.includes('device_timeout')) return 'The other device did not answer.';
+  if (message.includes('device_unreachable')) return 'That device cannot be reached right now.';
   if (message.includes('device_nothing_playing')) return 'Nothing is loaded on that device.';
   if (message.includes('device_busy')) return 'That device is busy with another hand-over.';
   if (message.includes('device_not_ready')) return 'That device is not signed in yet.';

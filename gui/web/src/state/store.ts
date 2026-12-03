@@ -89,6 +89,16 @@ export const store = {
   },
 };
 
+/**
+ * Set while the store shows another device of the owner's (state/playerRemote.ts): the players of this
+ * device keep their reports to themselves meanwhile.
+ */
+let remoteShown = false;
+export const isRemoteShown = (): boolean => remoteShown;
+export function setRemoteShown(on: boolean): void {
+  remoteShown = on;
+}
+
 /** What can be started without listing its tracks first. */
 export interface PlayRef {
   kind: 'flow' | 'station' | 'album' | 'playlist' | 'artist' | 'artistMix' | 'trackMix' | 'episode';

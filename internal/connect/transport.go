@@ -38,3 +38,13 @@ type Link interface {
 	// link whose first frame was not.
 	Trust(id DeviceID)
 }
+
+// Redialer is a Transport that can rebuild its link to one device at once,
+// instead of waiting for the next beacon. A Node calls it when a device has
+// gone quiet or a request to it is not answered: drop says the current link
+// is to be closed first (it may be dead without either end knowing, as a TCP
+// connection to a phone that was frozen in the background is), otherwise a
+// link is only opened when there is none.
+type Redialer interface {
+	Redial(id DeviceID, drop bool)
+}

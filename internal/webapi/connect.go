@@ -62,12 +62,26 @@ type ConnectStatus struct {
 	// Requests are devices that wait for their code to be typed here:
 	// [{id,name,kind}].
 	Requests any `json:"requests"`
+	// Relay is the relay address the owner set ("" when none: devices are
+	// only reached on the local network). RelayState is the connection to it:
+	// "off", "connecting", "connected" or "error" (RelayError then says why:
+	// "url", "dial", "auth", "denied", "full", "closed", "replaced");
+	// RelayPeers counts the other devices of the group on the relay now.
+	// RelayRoomKey is the public key of this group's room on a relay, for the
+	// relay's list of admitted rooms (not secret; it changes with the group).
+	Relay        string `json:"relay"`
+	RelayState   string `json:"relayState"`
+	RelayError   string `json:"relayError,omitempty"`
+	RelayPeers   int    `json:"relayPeers"`
+	RelayRoomKey string `json:"relayRoomKey,omitempty"`
 }
 
 // ConnectPatch is the body of PATCH /api/connect; absent keys are untouched.
 type ConnectPatch struct {
 	Enabled *bool   `json:"enabled"`
 	Name    *string `json:"name"`
+	// Relay sets the relay address ("" switches the relay off).
+	Relay *string `json:"relay"`
 }
 
 // Commands a client may send to a device (POST /api/connect/devices/{id}/command).
@@ -132,6 +146,9 @@ func (h *Handler) connectPatch(r *http.Request) (any, error) {
 	}
 	if p.Name != nil && (len(*p.Name) > 200 || strings.ContainsRune(*p.Name, 0)) {
 		return nil, BadRequestf("invalid name")
+	}
+	if p.Relay != nil && (len(*p.Relay) > 300 || strings.ContainsRune(*p.Relay, 0)) {
+		return nil, BadRequestf("invalid relay")
 	}
 	if err := c.ConnectUpdate(p); err != nil {
 		return nil, err

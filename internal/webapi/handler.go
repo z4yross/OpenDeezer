@@ -29,6 +29,11 @@ type Options struct {
 	// MaxEventStreams caps the concurrent GET /api/events streams; one more
 	// is answered 503 with Retry-After. Default DefaultMaxEventStreams.
 	MaxEventStreams int
+	// ConnectEvents says whether an event stream request may carry the
+	// "connect" event (the owner's devices, GET /api/connect). Nil: never.
+	// The host passes the rule of the /api/connect routes, so that the
+	// stream does not show what those routes would refuse.
+	ConnectEvents func(r *http.Request) bool
 	// Logf receives server-side diagnostics (the detail of errors answered with
 	// a generic 500). Arguments are already redacted. Defaults to log.Printf.
 	Logf func(format string, args ...any)
@@ -45,15 +50,16 @@ type Handler struct {
 	mux  *http.ServeMux
 	logf func(format string, args ...any)
 
-	maxSubs int
-	subMu   sync.Mutex
+	maxSubs       int
+	connectEvents func(r *http.Request) bool
+	subMu         sync.Mutex
 	subs    map[chan struct{}]struct{}
 }
 
 // New builds the API handler around eng, wrapped in the Host/Origin guard
 // unless Options.NoGuard is set.
 func New(eng Engine, opts Options) *Handler {
-	h := &Handler{eng: eng, mux: http.NewServeMux(), subs: map[chan struct{}]struct{}{}, logf: opts.Logf}
+	h := &Handler{eng: eng, mux: http.NewServeMux(), subs: map[chan struct{}]struct{}{}, logf: opts.Logf, connectEvents: opts.ConnectEvents}
 	if h.logf == nil {
 		h.logf = log.Printf
 	}

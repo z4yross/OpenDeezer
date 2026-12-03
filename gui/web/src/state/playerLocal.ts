@@ -23,7 +23,7 @@ import { notify } from './notice';
 import { setOutputNote } from './output';
 import { setEngineMuted } from './playerLive';
 import type { PlayerActions, PlayRef } from './store';
-import { shuffled, store } from './store';
+import { isRemoteShown, shuffled, store } from './store';
 
 const SAVED_KEY = 'opendeezer.local.queue';
 /** A longer queue is not written to storage; it is taken from the engine again after a reload. */
@@ -98,7 +98,7 @@ function ensure(): LocalPlayer {
 /* ---------- core to store ---------- */
 
 function mirror(s: LocalState): void {
-  if (!active) return;
+  if (!active || isRemoteShown()) return;
   const wait = s.retryAt > 0 ? Math.max(1, (s.retryAt - Date.now()) / 1000) : 0;
   const message = localMessage(s.error, deviceName(), wait);
   store.set({
@@ -296,6 +296,11 @@ export function enterLocal(byTap: boolean): void {
 }
 
 /** Hand the store back to the engine's player. The computer's queue is as it was left. */
+/** Show this player in the store again (another device was shown meanwhile). */
+export function refreshLocal(): void {
+  if (core && active) mirror(core.getState());
+}
+
 export function leaveLocal(): void {
   active = false;
   loads += 1;

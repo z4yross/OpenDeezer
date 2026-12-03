@@ -58,6 +58,9 @@ func (h *Handler) unsubscribe(ch chan struct{}) {
 //	state  PlayerState     on connect, then whenever it changes
 //	queue  the queue body  on connect, then when its version or index changes
 //	auth   AuthStatus      on connect, then whenever it changes
+//	connect ConnectStatus  on connect, then whenever it changes (the devices'
+//	                       players included); only to callers the host lets
+//	                       read GET /api/connect (Options.ConnectEvents)
 //
 // A host whose ResponseWriter cannot flush (some embedded asset servers buffer
 // the whole response) gets 501 with a JSON error up front instead of a stream
@@ -90,7 +93,11 @@ func (h *Handler) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return err
 	}
 
-	var lastState, lastAuth string
+	var lastState, lastAuth, lastConnect string
+	var conn Connect
+	if c, ok := h.eng.(Connect); ok && h.connectEvents != nil && h.connectEvents(r) {
+		conn = c
+	}
 	lastQueueVersion, lastQueueIndex, queueSent := uint64(0), 0, false
 	// emit sends each event whose payload differs from the last one sent.
 	emit := func() error {
@@ -116,6 +123,14 @@ func (h *Handler) handleEvents(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			lastState = string(b)
+		}
+		if conn != nil {
+			if b, err := json.Marshal(conn.ConnectStatus()); err == nil && string(b) != lastConnect {
+				if err := write("event: connect\ndata: " + string(b) + "\n\n"); err != nil {
+					return err
+				}
+				lastConnect = string(b)
+			}
 		}
 		return nil
 	}

@@ -9,6 +9,7 @@ import { source, useResource } from '../data/useResource';
 import type { Resource } from '../data/useResource';
 import { Link } from '../router';
 import { player, useCurrentTrack, useEqPreset, useOutput, useOutputMode, usePlayer } from '../state/player';
+import { useControlled } from '../state/connect';
 import { shiftFor } from '../state/reorder';
 import { useIsDevice } from '../state/session';
 import { AlbumLink, ArtistLink, KeepToggle, MoreButton, NewBadge, Tabs, TrackRow } from './bits';
@@ -350,6 +351,7 @@ function SoundPanel() {
   const localName = useLocalName();
   const onThisDevice = useOutputMode() === 'local';
   const device = useIsDevice();
+  const remote = useControlled();
   return (
     <div className="panel-scroll sound-panel">
       {canSwitch && <h2>Play on</h2>}
@@ -362,7 +364,10 @@ function SoundPanel() {
           <VolumeSlider />
         </div>
       </div>
-      {onThisDevice ? (
+      {remote ? (
+        // Another device plays: its sound is set on it.
+        <p className="panel-note">The equalizer and the output of {remote.name} are set on {remote.name}.</p>
+      ) : onThisDevice ? (
         // The equalizer, the output device and the sleep timer are the computer's: they do nothing to what this device plays.
         <p className="panel-note">
           {device
@@ -395,8 +400,10 @@ export function SoundMini() {
   const output = useOutput();
   const line = useStreamLine();
   const sleep = usePlayer((s) => s.sleep);
-  // The equalizer and the output device are the computer's own.
-  const device = useIsDevice();
+  // The equalizer and the output device are the computer's own, and not the controlled device's.
+  const joined = useIsDevice();
+  const remote = useControlled() !== null;
+  const device = joined || remote;
   return (
     <section className="sheet sound-mini" aria-label="Sound">
       <OutputSwitch />

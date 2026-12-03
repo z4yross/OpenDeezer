@@ -376,6 +376,13 @@
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
+/* Controlling another device: the chip names it, in the accent colour (Connect). */
+.flow-mobile-where.is-remote {
+  background: var(--primary);
+  color: var(--on-light);
+  box-shadow: none;
+}
+
 .flow-mobile-where span {
   white-space: nowrap;
   overflow: hidden;

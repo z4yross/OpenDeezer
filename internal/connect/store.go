@@ -35,6 +35,9 @@ type storeDoc struct {
 	// profiles of a Family plan are different user ids, so each has a group of
 	// its own.
 	Groups map[string]string `json:"groups"`
+	// Relay is the relay address the owner set ("" when none), see
+	// relay_store.go.
+	Relay string `json:"relay,omitempty"`
 }
 
 // Store is what Connect keeps between runs: this device's id and name, the

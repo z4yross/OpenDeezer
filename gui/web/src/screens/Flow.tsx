@@ -14,7 +14,7 @@ import { lyricsBadge, useCurrentLyric, useLyrics } from '../components/panels';
 import { MoodChips, useShell } from '../components/shell';
 import { TrackMenu, VersionsPill } from '../components/Versions';
 import { Seek, Transport, VolumeSlider } from '../components/Transport';
-import { otherDevices, useConnect } from '../state/connect';
+import { otherDevices, useConnect, useControlled } from '../state/connect';
 import { startDownload } from '../state/downloads';
 import { useIsDevice } from '../state/session';
 import { player, useCurrentTrack, useEqPreset, useIsKept, useOutput, useOutputMode, usePlayer } from '../state/player';
@@ -276,14 +276,18 @@ function FlowMobile() {
   // Where the music plays is only news on a joined device, or when there is another device of the owner's to
   // move it to. Otherwise a plain Sound button opens the same panel (output, equalizer, volume).
   const canMove = useConnect((v) => !!v.status?.enabled && otherDevices(v.status).length > 0);
-  const showWhere = device || canMove;
+  // Another device of the owner's is controlled from here: everything on this screen is that device's.
+  const remote = useControlled();
+  const showWhere = device || canMove || remote !== null;
   // One chip says where the music plays; it opens Sound, which holds the switch, the output list, the equalizer and the volume.
-  const where = onThisDevice ? localName : device ? 'Computer' : output.short;
-  const whereLabel = onThisDevice
-    ? `Playing on ${localName.toLowerCase()}. Open Sound`
-    : device
-      ? 'Playing on the computer. Open Sound'
-      : `Computer output: ${output.name}, equalizer: ${preset.name}. Open Sound`;
+  const where = remote ? remote.name : onThisDevice ? localName : device ? 'Computer' : output.short;
+  const whereLabel = remote
+    ? `Playing on ${remote.name}. Pick a device`
+    : onThisDevice
+      ? `Playing on ${localName.toLowerCase()}. Open Sound`
+      : device
+        ? 'Playing on the computer. Open Sound'
+        : `Computer output: ${output.name}, equalizer: ${preset.name}. Open Sound`;
   const header = (
     <div className="mobile-header">
       <span className="chip is-on">
@@ -365,10 +369,15 @@ function FlowMobile() {
           <>
             {showWhere ? (
               <>
-                <button type="button" className="flow-mobile-where" onClick={() => openPanel('sound')} aria-label={whereLabel}>
-                  <Icon name={onThisDevice ? 'phone' : 'device'} />
+                <button
+                  type="button"
+                  className={`flow-mobile-where${remote ? ' is-remote' : ''}`}
+                  onClick={() => openPanel('sound')}
+                  aria-label={whereLabel}
+                >
+                  <Icon name={remote ? (remote.kind === 'phone' ? 'phone' : 'device') : onThisDevice ? 'phone' : 'device'} />
                   <span>{where}</span>
-                  {!plainSound && preset.name && <small>{preset.name}</small>}
+                  {!plainSound && !remote && preset.name && <small>{preset.name}</small>}
                 </button>
                 <span className="spacer" />
               </>

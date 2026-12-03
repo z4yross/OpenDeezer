@@ -61,6 +61,10 @@ const (
 	// up with one connection.
 	lanDialGrace = 3 * time.Second
 	lanRedial    = 5 * time.Second
+	// lanUrgentFor is how long after a Redial the beacons of that device are
+	// dialled at once, whatever the ids and the back-off.
+	lanUrgentFor = 30 * time.Second
+	lanMaxAddrs  = 64
 )
 
 // LANConfig tunes the LAN transport. The zero value is what the app uses.
@@ -104,7 +108,11 @@ type LAN struct {
 	dialing   map[DeviceID]bool
 	firstSeen map[DeviceID]time.Time
 	nextDial  map[DeviceID]time.Time
-	done      chan struct{}
+	// lastAddr is where each device's beacon said it listens, for Redial;
+	// urgent holds the devices a Redial asked for.
+	lastAddr map[DeviceID]*net.TCPAddr
+	urgent   map[DeviceID]time.Time
+	done     chan struct{}
 	wg        sync.WaitGroup
 }
 
@@ -125,6 +133,7 @@ func NewLAN(cfg LANConfig, room [RoomSize]byte, self DeviceID) *LAN {
 	return &LAN{
 		cfg: cfg, room: room, self: self,
 		dialing: map[DeviceID]bool{}, firstSeen: map[DeviceID]time.Time{}, nextDial: map[DeviceID]time.Time{},
+		lastAddr: map[DeviceID]*net.TCPAddr{}, urgent: map[DeviceID]time.Time{},
 		done: make(chan struct{}),
 	}
 }
@@ -360,8 +369,14 @@ func (l *LAN) handleBeacon(b []byte, src *net.UDPAddr) {
 		return
 	}
 	now := time.Now()
+	addr := &net.TCPAddr{IP: src.IP, Port: port}
 	l.mu.Lock()
-	if l.closed || l.dialing[sender] || now.Before(l.nextDial[sender]) || len(l.conns) >= lanMaxConns {
+	if _, ok := l.lastAddr[sender]; !ok && len(l.lastAddr) >= lanMaxAddrs {
+		l.lastAddr = map[DeviceID]*net.TCPAddr{}
+	}
+	l.lastAddr[sender] = addr
+	urgent := now.Sub(l.urgent[sender]) < lanUrgentFor
+	if l.closed || l.dialing[sender] || (!urgent && now.Before(l.nextDial[sender])) || len(l.conns) >= lanMaxConns {
 		l.mu.Unlock()
 		return
 	}
@@ -378,14 +393,52 @@ func (l *LAN) handleBeacon(b []byte, src *net.UDPAddr) {
 		l.firstSeen[sender] = now
 	}
 	// The lower id dials at once, the higher one only when nothing came.
-	if !lessID(l.self, sender) && now.Sub(first) < lanDialGrace {
+	if !urgent && !lessID(l.self, sender) && now.Sub(first) < lanDialGrace {
 		l.mu.Unlock()
 		return
 	}
 	l.dialing[sender] = true
 	l.wg.Add(1)
 	l.mu.Unlock()
-	go l.dial(sender, &net.TCPAddr{IP: src.IP, Port: port})
+	go l.dial(sender, addr)
+}
+
+// Redial implements Redialer: close the links to id when drop, then dial
+// its last known address at once unless a link is left. Its next beacons
+// are dialled at once as well (a device whose address changed).
+func (l *LAN) Redial(id DeviceID, drop bool) {
+	l.mu.Lock()
+	if l.closed || !l.started {
+		l.mu.Unlock()
+		return
+	}
+	l.urgent[id] = time.Now()
+	delete(l.nextDial, id)
+	var victims []*lanConn
+	left := false
+	for _, c := range l.conns {
+		if c.peer() != id {
+			continue
+		}
+		if drop {
+			victims = append(victims, c)
+		} else {
+			left = true
+		}
+	}
+	addr := l.lastAddr[id]
+	dial := addr != nil && !left && !l.dialing[id] && len(l.conns)-len(victims) < lanMaxConns
+	if dial {
+		l.dialing[id] = true
+		l.wg.Add(1)
+	}
+	l.mu.Unlock()
+	for _, c := range victims {
+		c.closeWhy("rebuilt")
+	}
+	if dial {
+		go l.dial(id, addr)
+	}
 }
 
 func lessID(a, b DeviceID) bool {
@@ -411,6 +464,7 @@ func (l *LAN) dial(peer DeviceID, addr *net.TCPAddr) {
 		case <-stop:
 		}
 	}()
+	began := time.Now()
 	c, err := d.DialContext(ctx, "tcp4", addr.String())
 	close(stop)
 	cancel()
@@ -419,12 +473,17 @@ func (l *LAN) dial(peer DeviceID, addr *net.TCPAddr) {
 	delete(l.dialing, peer)
 	if err != nil || l.closed {
 		l.nextDial[peer] = time.Now().Add(lanRedial)
+		closed := l.closed
 		l.mu.Unlock()
 		if c != nil {
 			_ = c.Close()
 		}
+		if err != nil && !closed {
+			l.cfg.Logf("connect: dial %s failed after %dms: %v", shortID(peer), time.Since(began).Milliseconds(), err)
+		}
 		return
 	}
+	l.cfg.Logf("connect: link to %s open (dialled in %dms)", shortID(peer), time.Since(began).Milliseconds())
 	delete(l.firstSeen, peer)
 	lc := l.addLocked(c, peer, false)
 	l.mu.Unlock()
@@ -537,13 +596,17 @@ type lanConn struct {
 	mu      sync.Mutex
 	id      DeviceID
 	trusted bool
-	pending bool // an inbound connection that has not authenticated yet
+	pending bool   // an inbound connection that has not authenticated yet
+	why     string // why it was closed, for the log
 }
 
 // Trust implements Link.
 func (c *lanConn) Trust(id DeviceID) {
 	c.l.mu.Lock()
 	c.mu.Lock()
+	if !c.trusted && c.inbound {
+		c.l.cfg.Logf("connect: link from %s open (accepted)", shortID(id))
+	}
 	c.id, c.trusted = id, true
 	if c.pending {
 		c.pending = false
@@ -564,12 +627,33 @@ func (c *lanConn) peer() DeviceID {
 	return id
 }
 
-func (c *lanConn) close() {
+func (c *lanConn) close() { c.closeWhy("") }
+
+// closeWhy closes the connection; a link that had authenticated is logged
+// with the reason.
+func (c *lanConn) closeWhy(why string) {
 	c.once.Do(func() {
 		close(c.gone)
 		_ = c.c.Close()
 		c.l.remove(c)
+		c.mu.Lock()
+		if why == "" {
+			why = c.why
+		}
+		id, trusted := c.id, c.trusted
+		c.mu.Unlock()
+		if trusted && why != "" {
+			c.l.cfg.Logf("connect: link to %s closed (%s)", shortID(id), why)
+		}
 	})
+}
+
+func (c *lanConn) setWhy(why string) {
+	c.mu.Lock()
+	if c.why == "" {
+		c.why = why
+	}
+	c.mu.Unlock()
 }
 
 func (c *lanConn) enqueue(frame []byte) {
@@ -577,7 +661,7 @@ func (c *lanConn) enqueue(frame []byte) {
 	case c.out <- frame:
 	case <-c.gone:
 	default:
-		c.close() // the peer stopped reading
+		c.closeWhy("peer not reading") // the peer stopped reading
 	}
 }
 
@@ -592,6 +676,7 @@ func (c *lanConn) writeLoop() {
 			binary.BigEndian.PutUint32(hdr[:], uint32(len(frame)))
 			_ = c.c.SetWriteDeadline(time.Now().Add(lanWriteTimeout))
 			if _, err := c.c.Write(append(hdr[:], frame...)); err != nil {
+				c.setWhy("write: " + err.Error())
 				c.close()
 				return
 			}
@@ -611,6 +696,12 @@ func (c *lanConn) readLoop() {
 		}
 		_ = c.c.SetReadDeadline(time.Now().Add(wait))
 		if _, err := io.ReadFull(c.c, hdr[:]); err != nil {
+			select {
+			case <-c.l.done:
+				c.setWhy("transport closed")
+			default:
+				c.setWhy("read: " + err.Error())
+			}
 			return
 		}
 		n := int(binary.BigEndian.Uint32(hdr[:]))

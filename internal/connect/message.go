@@ -30,6 +30,14 @@ const (
 	// request that could not be served.
 	TypeAck   = "ack"
 	TypeError = "error"
+	// TypeWorking answers a request that was received again while it is still
+	// being carried out: the sender keeps waiting and stops suspecting the
+	// link.
+	TypeWorking = "working"
+	// TypePing asks a device that has been quiet for a while for a sign of
+	// life; TypePong is that sign. Devices that predate them ignore both.
+	TypePing = "ping"
+	TypePong = "pong"
 )
 
 // Message is the JSON document sealed inside a frame.
@@ -38,6 +46,10 @@ type Message struct {
 	// ID names a request; the answer carries it in Re.
 	ID string `json:"id,omitempty"`
 	Re string `json:"re,omitempty"`
+	// A request sent again (no answer yet) keeps its ID: the recipient
+	// carries a command out once whatever the number of copies, and answers
+	// the copies with the answer it gave (TypeAck carries the state after the
+	// command, so the sender shows it at once).
 	// For is the recipient's session, as the sender last saw it. A directed
 	// message is dropped by a recipient whose session is another one: that is
 	// what stops a recorded command from being played back to a device that
