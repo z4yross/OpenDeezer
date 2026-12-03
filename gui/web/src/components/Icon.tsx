@@ -30,6 +30,8 @@ const icons = {
   minimise: { d: 'M6 12h12' },
   maximise: { d: 'M6.5 6.5h11v11h-11z' },
   restore: { d: 'M5.5 9.5h9v9h-9zM9.5 9.5v-4h9v9h-4' },
+  /** Transparent window: a pane hatched across, the usual sign for "see-through". */
+  seeThrough: { d: 'M5 5h14v14H5zM5 12l7-7M5 19L19 5M12 19l7-7' },
   block: { d: 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM6 6l12 12' },
   chevron: { d: 'M9 6l6 6-6 6' },
   up: { d: 'M12 19V5M6 11l6-6 6 6' },
