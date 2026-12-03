@@ -2,7 +2,7 @@
 import type { ApiMix, ApiMixLane, ApiMixProfile, ApiMixSeed, ApiPrivate, ApiSpotifyStatus } from '../api/types';
 
 /** Limits the engine enforces too (internal/flowmix). */
-export const MAX_LANES = 8;
+export const MAX_LANES = 100;
 export const MAX_SEEDS = 50;
 export const MAX_NAME = 80;
 export const MAX_LABEL = 40;
