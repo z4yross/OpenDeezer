@@ -947,7 +947,8 @@ While on, the engine shows the playing track on the owner's Discord profile
 tracks) through the Discord client running on the same computer.
 
 - `enabled` is the owner's switch. It is persisted in `discord.json` in the
-  engine's config dir and is on when the file is missing. Off clears the
+  engine's config dir and is on when the file is missing; a file that exists
+  but cannot be read or parsed counts as off. Off clears the
   presence within a second; on publishes the current track again.
 - `configured` says whether a Discord application id is known: from
   `OPENDEEZER_DISCORD_APP_ID`, `discord-app-id.txt` in the config dir, or the

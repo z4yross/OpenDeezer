@@ -5,6 +5,8 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -343,27 +345,49 @@ func LoadDiscordAppID() string {
 // DiscordSettings is the persisted Discord Rich Presence switch (discord.json
 // in the config dir), shared by every client like EQ.
 type DiscordSettings struct {
-	// Enabled publishes the now-playing track to Discord. A missing or
-	// unreadable file means enabled, so presence works out of the box once an
-	// app id is known.
+	// Enabled publishes the now-playing track to Discord. A missing file
+	// means enabled, so presence works out of the box; see LoadDiscordSettings.
 	Enabled bool `json:"enabled"`
 }
 
-// LoadDiscordSettings reads discord.json. Missing or unparseable: enabled.
+// LoadDiscordSettings reads discord.json (config dir, then ~/.config/opendeezer
+// like readFile). No file anywhere: enabled. A file that exists but cannot be
+// read or parsed, or has no boolean "enabled" (a truncated write, a hand edit):
+// disabled, so a damaged switch never publishes what the owner turned off.
 func LoadDiscordSettings() DiscordSettings {
-	d := DiscordSettings{Enabled: true}
-	if s := readFile("discord.json"); s != "" {
+	for _, dir := range configDirs() {
+		b, err := os.ReadFile(filepath.Join(dir, "discord.json"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return DiscordSettings{Enabled: false}
+		}
 		var v struct {
 			Enabled *bool `json:"enabled"`
 		}
-		if err := json.Unmarshal([]byte(s), &v); err == nil && v.Enabled != nil {
-			d.Enabled = *v.Enabled
+		if err := json.Unmarshal(b, &v); err != nil || v.Enabled == nil {
+			return DiscordSettings{Enabled: false}
 		}
+		return DiscordSettings{Enabled: *v.Enabled}
 	}
-	return d
+	return DiscordSettings{Enabled: true}
 }
 
-// SaveDiscordSettings writes discord.json to the config dir.
+// configDirs are the directories readFile looks in, in order.
+func configDirs() []string {
+	var dirs []string
+	if dir, err := Dir(); err == nil {
+		dirs = append(dirs, dir)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(home, ".config", "opendeezer"))
+	}
+	return dirs
+}
+
+// SaveDiscordSettings writes discord.json to the config dir, atomically
+// (writeFile: temp file + rename), so a reader never sees a torn file.
 func SaveDiscordSettings(d DiscordSettings) error {
 	b, err := json.Marshal(d)
 	if err != nil {

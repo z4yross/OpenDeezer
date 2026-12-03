@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -173,10 +174,76 @@ func TestLoadDiscordAppIDOrder(t *testing.T) {
 	}
 }
 
-// TestDiscordSettingsRoundTrip: on by default, the switch persists, and a
-// broken file falls back to on.
-func TestDiscordSettingsRoundTrip(t *testing.T) {
+// TestDiscordSettingsDamagedFileIsOff: a discord.json that exists but cannot
+// be used (truncated, empty, no "enabled", wrong type, unreadable) loads as
+// off; only a missing file means on.
+func TestDiscordSettingsDamagedFileIsOff(t *testing.T) {
 	dir := isolateConfigDir(t)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "discord.json")
+	for _, body := range []string{`{"enabled":tr`, ``, `{}`, `{"enabled":"yes"}`, `null`, `{not json`} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if LoadDiscordSettings().Enabled {
+			t.Errorf("discord.json %q loaded as enabled, want off", body)
+		}
+	}
+	// Unreadable: a directory where the file should be.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if LoadDiscordSettings().Enabled {
+		t.Error("unreadable discord.json loaded as enabled, want off")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if !LoadDiscordSettings().Enabled {
+		t.Error("missing discord.json must mean enabled")
+	}
+}
+
+// TestSaveDiscordSettingsAtomic: the save goes through a temp file that is
+// renamed into place, so only the final file is left and it is complete.
+func TestSaveDiscordSettingsAtomic(t *testing.T) {
+	dir := isolateConfigDir(t)
+	for _, on := range []bool{false, true, false} {
+		if err := SaveDiscordSettings(DiscordSettings{Enabled: on}); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, "discord.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if err := json.Unmarshal(b, &v); err != nil || v.Enabled == nil || *v.Enabled != on {
+			t.Fatalf("saved %v, file holds %q", on, b)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "discord.json" {
+		names := []string{}
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("config dir holds %v, want only discord.json (no temp files left)", names)
+	}
+}
+
+// TestDiscordSettingsRoundTrip: on by default and the switch persists.
+func TestDiscordSettingsRoundTrip(t *testing.T) {
+	isolateConfigDir(t)
 	if !LoadDiscordSettings().Enabled {
 		t.Fatal("default must be enabled")
 	}
@@ -191,11 +258,5 @@ func TestDiscordSettingsRoundTrip(t *testing.T) {
 	}
 	if !LoadDiscordSettings().Enabled {
 		t.Fatal("saved on, loaded off")
-	}
-	if err := os.WriteFile(filepath.Join(dir, "discord.json"), []byte("{not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if !LoadDiscordSettings().Enabled {
-		t.Fatal("broken file must mean enabled")
 	}
 }
