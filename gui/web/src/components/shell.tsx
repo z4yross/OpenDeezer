@@ -3,7 +3,7 @@ import { createContext, useContext } from 'react';
 import type { CSSProperties } from 'react';
 import { artistOf } from '../data/catalog';
 import { useControlled } from '../state/connect';
-import { ConnectChip } from './Connect';
+import { ConnectChip, HolderNote } from './Connect';
 import { ProfileChip } from './ProfileSwitch';
 import { QualityChip } from './QualityChip';
 import { SleepChip } from './SleepChip';
@@ -308,7 +308,11 @@ export function MiniPlayer({ withQueue, queueOpen, onQueue }: { withQueue: boole
         aria-label={track.id ? `Now playing: ${track.title} by ${artistOf(track).name}. Open Flow` : 'Nothing playing. Open Flow'}
       >
         <b>{track.title}</b>
-        <small>{artistOf(track).name}</small>
+        {/* Another device holds the session: the second line says where, before the artist (no extra row). */}
+        <small>
+          <HolderNote />
+          {artistOf(track).name}
+        </small>
       </Link>
       <KeepToggle track={track} />
       {withQueue && (

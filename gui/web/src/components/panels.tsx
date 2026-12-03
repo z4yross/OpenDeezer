@@ -417,11 +417,14 @@ export function SoundMini() {
           <span>{line}</span>
         </button>
       )}
-      <Link className="sound-mini-line" to="/settings">
-        <Icon name="moon" />
-        Sleep timer
-        <span>{sleep === 'Off' ? 'off' : `stops in ${sleep}`}</span>
-      </Link>
+      {/* The timer is this computer's: it does not stop the music another device plays. */}
+      {!remote && (
+        <Link className="sound-mini-line" to="/settings">
+          <Icon name="moon" />
+          Sleep timer
+          <span>{!sleep || sleep === 'Off' ? 'off' : `stops in ${sleep}`}</span>
+        </Link>
+      )}
     </section>
   );
 }

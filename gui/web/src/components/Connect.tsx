@@ -6,8 +6,8 @@
  *   top bar chip. The group has one session: picking a device moves it there,
  *   with its queue and position, and the old device stops.
  * - ConnectChip: the top bar chip that opens that list.
- * - ConnectStrip: "Playing on <device>" at the bottom while another device holds the session; the player
- *   on screen is then that session.
+ * - HolderNote: "Paused on <device>" in the mini player while another device holds the session; the player
+ *   on screen is then that session (on a desktop, the top bar chip says the same).
  * - ConnectSetting: the Settings rows (the switch, the name, pairing).
  *
  * The computer's own window only: a phone that joined through the link never
@@ -17,7 +17,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { ConnectDevice, ConnectState, ConnectStatus } from '../api/connect';
 import { connect, otherDevices, useConnect, useControlled } from '../state/connect';
-import { isPlaying, pickDevice } from '../state/oneplayer';
+import { holderLine, isPlaying, pickDevice } from '../state/oneplayer';
 import { usePlayer } from '../state/player';
 import { useSession } from '../state/session';
 import { Toggle } from './bits';
@@ -125,21 +125,24 @@ export function ConnectChip() {
   const others = otherDevices(status);
   if (!status?.enabled || others.length === 0) return null;
   const controlled = others.find((d) => d.id === target);
+  // While another device holds the session, the chip says so ("Paused on Desk"): it takes the place of the output
+  // and equalizer chips, which the top bar drops then, so it keeps its words at every width.
+  const line = controlled ? holderLine(controlled) : '';
   return (
     <div className="chip-pop status-wide" ref={root}>
       <button
         type="button"
         // Icon only while the music is here: the top bar has no room for one more label.
-        className={`chip${controlled ? ' is-on' : ' is-icon'}`}
+        className={`chip${controlled ? ` is-on connect-chip${controlled.online === false ? ' is-offline' : ''}` : ' is-icon'}`}
         aria-haspopup="true"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        aria-label={controlled ? `Music on ${controlled.name}. Pick a device` : 'Your devices. Pick a device'}
+        aria-label={controlled ? `${line}. Pick a device` : 'Your devices. Pick a device'}
         title="Your devices: move the music between them"
         onClick={() => setOpen((v) => !v)}
       >
         <Icon name={controlled ? kindIcon(controlled) : 'device'} />
-        {controlled && <span className="chip-text">{controlled.name}</span>}
+        {controlled && <span className="connect-chip-label">{line}</span>}
       </button>
       {open && (
         <div className="sheet chip-menu connect-menu" id={menuId}>
@@ -171,41 +174,19 @@ function useDismiss(open: boolean, close: () => void, root: React.RefObject<HTML
 }
 
 /**
- * While another device holds the group's session, the player on screen is that session (state/playerRemote.ts);
- * this strip at the bottom says where it is, in the accent colour, and opens the device list.
+ * While another device holds the group's session, the player on screen is that session (state/playerRemote.ts):
+ * this small note says where it is ("Paused on Desk") inside a line the player already has (the mini player's
+ * second line), so it takes no room of its own. Nothing while the music is here.
  */
-export function ConnectStrip() {
+export function HolderNote() {
   const status = useShown();
   const d = useControlled();
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const menuId = useId();
-  const close = useCallback(() => setOpen(false), []);
-  useDismiss(open, close, root);
   if (!d || !status) return null;
-  const offline = d.online === false;
-  const line = offline ? `Reconnecting to ${d.name}…` : isPlaying(d.state) ? `Playing on ${d.name}` : `Paused on ${d.name}`;
   return (
-    <div className={`connect-strip${offline ? ' is-offline' : ''}`} ref={root}>
-      <button
-        type="button"
-        className="connect-strip-btn"
-        aria-haspopup="true"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        aria-label={`${line}. Pick a device`}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <Icon name={kindIcon(d)} />
-        <span>{line}</span>
-      </button>
-      {open && (
-        <div className="sheet chip-menu connect-menu connect-strip-menu" id={menuId}>
-          <p className="chip-menu-note">Play on</p>
-          <ConnectDevices onDone={close} />
-        </div>
-      )}
-    </div>
+    <span className={`holder-note${d.online === false ? ' is-offline' : ''}`}>
+      <Icon name={kindIcon(d)} size={13} />
+      {holderLine(d)}
+    </span>
   );
 }
 

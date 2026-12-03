@@ -67,53 +67,43 @@ button.connect-dev,
   max-width: min(340px, 86 * var(--vw));
 }
 
-/* While another device is controlled: one strip at the bottom, in the accent colour (the player on screen is that device's). */
-.connect-strip {
-  position: relative;
-  grid-column: 1 / -1;
-  display: flex;
-  justify-content: center;
-  min-width: 0;
-}
-
-.connect-strip-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 34px;
-  padding: 6px 14px;
-  border-radius: var(--radius-row);
-  background: var(--primary);
-  color: var(--on-light);
-  font-size: var(--fs-small, 0.9em);
-  font-weight: 600;
-}
-
-.connect-strip-btn span {
+/*
+ * While another device holds the session (o51): no bar of its own, which would take height from the cards.
+ * The top bar chip says "Paused on Desk" in its own words (they stay at every width: the output and
+ * equalizer chips are gone then), and the mini player's second line starts with the same note.
+ */
+.connect-chip-label {
+  max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.connect-strip.is-offline .connect-strip-btn {
+.chip.connect-chip.is-offline {
   background: var(--glass-chip);
+  border-color: transparent;
   color: inherit;
 }
 
-.chip-menu.connect-strip-menu {
-  top: auto;
-  bottom: calc(100% + 8px);
-  left: 50%;
-  right: auto;
-  transform: translateX(-50%);
+.holder-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 6px;
+  color: var(--primary);
+  font-weight: 700;
+  vertical-align: -2px;
 }
 
-@media (orientation: landscape) and (max-height: 500px) {
-  .app[data-bp='mobile'] .connect-strip {
-    grid-column: 2;
-  }
+.holder-note::after {
+  content: '·';
+  margin-left: 2px;
+  color: var(--text-dim);
+  font-weight: 400;
+}
+
+.holder-note.is-offline {
+  color: var(--text-dim);
 }
 
 /* Settings */
