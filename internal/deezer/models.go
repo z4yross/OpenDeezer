@@ -93,6 +93,9 @@ type Podcast struct {
 	Description  string
 	ArtworkURL   string
 	EpisodeCount int
+	// Unavailable is set when Deezer says the show is disabled (public REST
+	// "available": false). Such a show keeps its page but has no episodes.
+	Unavailable bool
 }
 
 // Episode is one podcast episode. Episodes stream as plain (unencrypted) MP3.

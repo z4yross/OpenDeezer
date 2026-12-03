@@ -807,6 +807,15 @@ func (e *webEngine) QueueJump(index int) error {
 	return nil
 }
 
+// QueueMore asks the queue's endless source for its next batch now (see
+// webapp_endless.go). It waits for the fetch; the outcome says what happened.
+func (e *webEngine) QueueMore() (webapi.QueueMoreResult, error) {
+	if curClient() == nil {
+		return webapi.QueueMoreResult{}, webapi.ErrNotLoggedIn
+	}
+	return endlessMore(), nil
+}
+
 // QueueClear empties the queue. While something from the queue is audible its
 // row is kept (as the only entry), so the queue never disagrees with playback.
 func (e *webEngine) QueueClear() error {
@@ -921,6 +930,15 @@ func (e *webEngine) UpdateSettings(patch webapi.SettingsPatch) error {
 			return fail(err)
 		}
 		undo = append(undo, func() { _ = config.SaveAdsDisabled(prev) })
+	}
+	if patch.Quality != nil {
+		prev, had := config.LoadQuality()
+		if err := config.SaveQuality(*patch.Quality); err != nil {
+			return fail(err)
+		}
+		if had {
+			undo = append(undo, func() { _ = config.SaveQuality(prev) })
+		}
 	}
 	if patch.MediaCacheMB != nil {
 		prev := config.LoadMedia()

@@ -14,6 +14,8 @@ export interface PlayerState {
   currentId: string;
   /** Where the queue came from, for example "Flow" or an album title. */
   source: string;
+  /** The queue goes on by itself (Flow, a mix): more tracks can be asked for with `loadMore`. */
+  endless: boolean;
   status: PlaybackStatus;
   playing: boolean;
   /** Seconds into the current track. */
@@ -44,6 +46,7 @@ let state: PlayerState = {
   index: -1,
   currentId: '',
   source: '',
+  endless: false,
   status: 'stopped',
   playing: false,
   position: 0,
@@ -118,6 +121,13 @@ export interface PlayerActions {
   play(ref: PlayRef): void;
   /** Drop everything after the playing track. */
   clearUpNext(): void;
+  /**
+   * Ask for more tracks at the end of an endless queue, ahead of need (the
+   * queue view calls it when it is scrolled near its end). Resolves to whether
+   * the queue grew; false means: do not ask again until the queue changes.
+   * Never rejects and never shows a notice.
+   */
+  loadMore(): Promise<boolean>;
   /** Keep or stop keeping a track; the playing one by default. */
   toggleKeep(id?: string): void;
   setVolume(volume: number): void;

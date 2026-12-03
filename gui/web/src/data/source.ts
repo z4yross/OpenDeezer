@@ -98,13 +98,22 @@ export interface ChartsView {
   canMix: boolean;
 }
 
+/** The Podcasts screen. A part that could not be loaded is null; the others still show. */
 export interface PodcastsView {
-  showsTitle: string;
-  shows: PodcastShow[];
-  episodesTitle: string;
+  /** Shows the account follows. */
+  followed: PodcastShow[] | null;
+  /** Newest episodes of the followed shows. */
+  latest: PodcastEpisode[] | null;
+  /** Deezer's podcast chart. */
+  popular: PodcastShow[] | null;
+}
+
+/** One show and its episodes. */
+export interface PodcastShowView {
+  show: PodcastShow;
+  /** Undefined when that cannot be told: there is no follow control then. */
+  followed?: boolean;
   episodes: PodcastEpisode[];
-  /** Said when there is nothing at all to list. */
-  emptyText: string;
 }
 
 export interface HistoryView {
@@ -137,7 +146,10 @@ export interface DataSource {
   artist(id: string, signal: AbortSignal): Load<ArtistView | null>;
   kept(signal: AbortSignal): Load<KeptView>;
   charts(tab: string, signal: AbortSignal): Load<ChartsView>;
-  podcasts(showId: string | undefined, signal: AbortSignal): Load<PodcastsView>;
+  podcasts(signal: AbortSignal): Load<PodcastsView>;
+  podcastShow(id: string, signal: AbortSignal): Load<PodcastShowView | null>;
+  /** Follow or stop following a show. Rejects when it did not happen. */
+  setPodcastFollowed(id: string, followed: boolean): Promise<void>;
   history(signal: AbortSignal): Load<HistoryView>;
   lyrics(trackId: string, signal: AbortSignal): Load<LyricsView>;
   downloads(signal: AbortSignal): Load<DownloadsView>;

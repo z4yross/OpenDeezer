@@ -1,4 +1,4 @@
-/** Kept, Charts, Podcasts, History, Downloads, Lyrics and the mobile More list. */
+/** Kept, Charts, History, Downloads, Lyrics and the mobile More list. Podcasts are in Podcasts.tsx. */
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import { isMock } from '../api/config';
@@ -8,7 +8,7 @@ import type { KeptTabInfo, KeptView } from '../data/source';
 import type { DownloadItem, HistoryOutcome } from '../data/types';
 import { source, useResource } from '../data/useResource';
 import { Link, goBack, navigate } from '../router';
-import { AlbumLink, KeepToggle, MoreButton, RoundPlay, Tabs, TrackRow, byline } from '../components/bits';
+import { AlbumLink, KeepToggle, MoreButton, Tabs, TrackRow, byline } from '../components/bits';
 import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import type { IconName } from '../components/Icon';
@@ -242,64 +242,6 @@ export function Charts() {
   );
 }
 
-/* ---------- Podcasts ---------- */
-
-export function Podcasts({ id }: { id?: string }) {
-  const podcasts = useResource(`podcasts:${id ?? ''}`, (signal) => source.podcasts(id, signal));
-  return (
-    <div className="podcasts">
-      <Loaded resource={podcasts} label="Loading podcasts" rows={6}>
-        {(view) => (
-          <>
-            {view.shows.length === 0 && view.episodes.length === 0 && <Empty title="Podcasts">{view.emptyText}</Empty>}
-            {view.shows.length > 0 && (
-              <>
-                <h2>{view.showsTitle}</h2>
-                <div className="tile-grid">
-                  {view.shows.map((show) => (
-                    <Link key={show.id} to={show.link} className="tile-link" aria-label={`${show.title}, ${show.status}`}>
-                      <Cover id={show.cover} radius={14} />
-                      <b>{show.title}</b>
-                      <small>{show.status}</small>
-                    </Link>
-                  ))}
-                </div>
-              </>
-            )}
-            {view.episodes.length > 0 && (
-              <>
-                <h2>{view.episodesTitle}</h2>
-                <div className="episodes">
-                  {view.episodes.map((episode) => (
-                    <div className="row" key={episode.id}>
-                      <Cover id={episode.cover} size={56} radius={12} />
-                      <div className="row-text">
-                        <b>{episode.title}</b>
-                        <small>{[episode.showTitle, episode.length].filter(Boolean).join(' · ')}</small>
-                      </div>
-                      {/* The engine keeps no resume position, so there is no progress to show there. */}
-                      {episode.progressLabel !== undefined && (
-                        <div className="episode-progress">
-                          {episode.progressLabel}
-                          <div className="bar" style={{ '--pct': `${(episode.progress ?? 0) * 100}%` } as CSSProperties} />
-                        </div>
-                      )}
-                      <RoundPlay
-                        label={`Play ${episode.title}`}
-                        onClick={() => player.play({ kind: 'episode', id: episode.id, label: episode.showTitle, durationMs: episode.durationMs })}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </>
-        )}
-      </Loaded>
-    </div>
-  );
-}
-
 /* ---------- History ---------- */
 
 type HistoryFilter = 'all' | 'kept' | 'skipped' | 'new';
@@ -471,7 +413,7 @@ export function Lyrics() {
 
 const moreLinks: { to: string; label: string; icon: IconName; note: string }[] = [
   { to: '/charts', label: 'Charts', icon: 'chart', note: 'What you already know is marked' },
-  { to: '/podcasts', label: 'Podcasts', icon: 'mic', note: isMock ? 'Shows you follow' : 'Shows and episodes' },
+  { to: '/podcasts', label: 'Podcasts', icon: 'mic', note: 'Shows you follow, new episodes' },
   { to: '/history', label: 'History', icon: 'history', note: 'Everything you played' },
   { to: '/downloads', label: 'Downloads', icon: 'download', note: isMock ? '14.6 GB' : 'Music on this computer' },
   { to: '/lyrics', label: 'Lyrics', icon: 'queue', note: 'For the playing track' },

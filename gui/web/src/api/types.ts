@@ -56,6 +56,15 @@ export interface ApiEpisode {
   durationMs: number;
   releaseDate: string;
   podcastName: string;
+  /** Only where the source names the show (latest, progress). */
+  podcastId?: string;
+}
+
+/** Where the account stopped in an episode it started. */
+export interface ApiEpisodeProgress {
+  episode: ApiEpisode;
+  positionMs: number;
+  played: boolean;
 }
 
 export interface ApiAccount {
@@ -119,10 +128,27 @@ export interface ApiPlayerState {
   error: string;
 }
 
+/** Where the queue came from when that origin goes on by itself (Flow, a mix). */
+export interface ApiQueueSource {
+  kind: 'flow' | 'mix_track' | 'mix_artist' | '';
+  id?: string;
+  endless: boolean;
+}
+
 export interface ApiQueue {
   version: number;
   index: number;
   tracks: ApiTrack[] | null;
+  /** Absent on an engine older than endless sources. */
+  source?: ApiQueueSource;
+}
+
+/** POST /api/queue/more. `reason` says why nothing was added ("" when something was). */
+export interface ApiQueueMore {
+  added: number;
+  reason: '' | 'not_endless' | 'unavailable' | 'full' | 'wait' | 'nothing_new' | 'failed' | 'changed';
+  retryAfterMs: number;
+  queue: ApiQueue;
 }
 
 /** GET /api/state: everything the event stream carries, in one document. */

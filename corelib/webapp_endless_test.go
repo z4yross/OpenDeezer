@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -118,24 +119,36 @@ func queueIDs2() string {
 
 var flowSrc = queue.Source{Kind: queue.SourceFlow}
 
+// seqIDs returns n ids: prefix1, prefix2, ...
+func seqIDs(prefix string, n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = prefix + strconv.Itoa(i+1)
+	}
+	return out
+}
+
 // The owner's bug: Flow at the end of its first batch. The queue is topped up
 // before it runs out, without duplicates, and only when it is low.
 func TestEndlessRefillsNearTheEnd(t *testing.T) {
 	_, f, advance := endlessTest(t)
-	loadEndless(flowSrc, 0, "1", "2", "3", "4", "5")
+	// Exactly endlessLowWater tracks after the cursor: not low yet.
+	start := seqIDs("s", endlessLowWater+1)
+	loadEndless(flowSrc, 0, start...)
 	endlessStep()
 	if f.count() != 0 {
-		t.Fatal("4 tracks left: nothing to fetch yet")
+		t.Fatalf("%d tracks left: nothing to fetch yet", endlessLowWater)
 	}
 	queueMu.Lock()
-	engineQ.SetIndex(2) // 2 left: below the low-water mark
+	engineQ.SetIndex(1) // one below the low-water mark
 	queueMu.Unlock()
-	// A batch that repeats queued rows, itself, and an id-less entry.
-	f.set(func() { f.batches = [][]deezer.Track{tracksOf("4", "6", "6", "", "1", "7", "8")} })
+	// A batch that repeats queued rows, itself, and an id-less entry, and is
+	// long enough to lift the queue over the mark again.
+	f.set(func() { f.batches = [][]deezer.Track{tracksOf("s4", "6", "6", "", "s1", "7", "8")} })
 	_, _, _, before := queueState()
 	endlessStep()
 	ids, index, src, after := queueState()
-	if ids != "1,2,3,4,5,6,7,8" || index != 2 || src != flowSrc || after == before {
+	if ids != strings.Join(start, ",")+",6,7,8" || index != 1 || src != flowSrc || after == before {
 		t.Fatalf("after refill: %s index %d src %+v version %d -> %d", ids, index, src, before, after)
 	}
 	if f.count() != 1 || f.calls[0] != "flow//" {
@@ -230,7 +243,10 @@ func TestEndlessStaleSourceRepeatsInsteadOfStopping(t *testing.T) {
 
 func TestEndlessClearedByFiniteQueue(t *testing.T) {
 	h, f, _ := endlessTest(t)
-	loadEndless(flowSrc, 0, "1")
+	// Long enough not to be low: the refiller goroutine, woken by the
+	// requests below, must have no reason to fetch while the source is set.
+	long := seqIDs("l", endlessLowWater+2)
+	loadEndless(flowSrc, 0, long...)
 	code, body := webDo(t, h, "GET", "/api/queue", "")
 	src, _ := body["source"].(map[string]any)
 	if code != 200 || src["kind"] != "flow" || src["endless"] != true {
@@ -254,14 +270,14 @@ func TestEndlessClearedByFiniteQueue(t *testing.T) {
 	}
 
 	// So does clearing it, and loading a finite list for playback.
-	loadEndless(flowSrc, 0, "1")
+	loadEndless(flowSrc, 0, long...)
 	if code, _ = webDo(t, h, "DELETE", "/api/queue", ""); code != 200 {
 		t.Fatalf("DELETE: %d", code)
 	}
 	if _, _, s, _ := queueState(); s.Endless() {
 		t.Fatal("clear kept the source")
 	}
-	loadEndless(flowSrc, 0, "1")
+	loadEndless(flowSrc, 0, long...)
 	engineLoadAndPlay(nil, nil, nil, 0) // album / playlist / single track path
 	if _, _, s, _ := queueState(); s.Endless() {
 		t.Fatal("a finite load kept the source")
@@ -271,19 +287,25 @@ func TestEndlessClearedByFiniteQueue(t *testing.T) {
 		t.Fatalf("fetches: %v", f.calls)
 	}
 
-	// User edits keep it, and their rows stay where they were put.
-	loadEndless(flowSrc, 0, "1", "2", "3", "4")
+	// User edits keep it, and their rows stay where they were put. The queue
+	// is long enough that the edits themselves do not start a refill.
+	rows := seqIDs("r", endlessLowWater+2)
+	loadEndless(flowSrc, 0, rows...)
 	if code, _ = webDo(t, h, "POST", "/api/queue/add", `{"tracks":{"id":"u1"},"next":true}`); code != 200 {
 		t.Fatalf("add next: %d", code)
 	}
 	if code, _ = webDo(t, h, "POST", "/api/queue/add", `{"tracks":{"id":"u2"}}`); code != 200 {
 		t.Fatalf("add: %d", code)
 	}
+	if f.count() != 0 {
+		t.Fatalf("a queue that is not low was refilled: %v", f.calls)
+	}
 	queueMu.Lock()
 	engineQ.SetIndex(4)
 	queueMu.Unlock()
 	endlessStep()
-	if ids, _, s, _ := queueState(); !strings.HasPrefix(ids, "1,u1,2,3,4,u2,1000,1001") || s != flowSrc {
+	want := "r1,u1," + strings.Join(rows[1:], ",") + ",u2,1000,1001"
+	if ids, _, s, _ := queueState(); !strings.HasPrefix(ids, want) || s != flowSrc {
 		t.Fatalf("after user edits: %s %+v", ids, s)
 	}
 }
@@ -485,5 +507,163 @@ func TestEndlessNotDoubledInPartyMode(t *testing.T) {
 	}
 	if _, _, s, _ := queueState(); s.Endless() {
 		t.Fatal("EnsureNext kept the endless source")
+	}
+}
+
+// morePost calls POST /api/queue/more and returns the fields of its answer.
+func morePost(t *testing.T, h http.Handler) (added int, reason string, retryMS int, tracks int) {
+	t.Helper()
+	code, body := webDo(t, h, "POST", "/api/queue/more", "")
+	if code != 200 {
+		t.Fatalf("POST /api/queue/more: %d %v", code, body)
+	}
+	q, _ := body["queue"].(map[string]any)
+	ts, _ := q["tracks"].([]any)
+	a, _ := body["added"].(float64)
+	r, _ := body["retryAfterMs"].(float64)
+	reason, _ = body["reason"].(string)
+	return int(a), reason, int(r), len(ts)
+}
+
+// A client scrolled to the end of the list: the next batch comes on request,
+// long before the queue is low, through the refiller's own gap and dedupe.
+func TestEndlessMoreOnRequest(t *testing.T) {
+	h, f, advance := endlessTest(t)
+	start := seqIDs("s", endlessLowWater+20)
+	loadEndless(flowSrc, 0, start...)
+	endlessStep()
+	if f.count() != 0 {
+		t.Fatal("the queue is not low: the refiller must not fetch")
+	}
+	// The batch repeats a queued row: only the new tracks are appended.
+	f.set(func() { f.batches = [][]deezer.Track{tracksOf("s3", "m1", "m2")} })
+	added, reason, retry, n := morePost(t, h)
+	if added != 2 || reason != "" || retry != int(endlessMinGap.Milliseconds()) || n != len(start)+2 {
+		t.Fatalf("first request: added %d reason %q retry %d ms, %d tracks", added, reason, retry, n)
+	}
+	if ids, index, src, _ := queueState(); !strings.HasSuffix(ids, ",s30,m1,m2") || index != 0 || src != flowSrc {
+		t.Fatalf("after the request: %s index %d src %+v", ids, index, src)
+	}
+	// Asking again at once is answered without a fetch.
+	for i := 0; i < 20; i++ {
+		if added, reason, retry, _ = morePost(t, h); added != 0 || reason != "wait" || retry <= 0 {
+			t.Fatalf("inside the gap: added %d reason %q retry %d ms", added, reason, retry)
+		}
+	}
+	if f.count() != 1 {
+		t.Fatalf("fetched inside the gap: %v", f.calls)
+	}
+	advance(endlessMinGap)
+	if added, reason, _, _ = morePost(t, h); added != f.size || reason != "" {
+		t.Fatalf("after the gap: added %d reason %q", added, reason)
+	}
+	// The refiller still has nothing to do, and the request did not change
+	// what it fetches for.
+	advance(time.Hour)
+	endlessStep()
+	if f.count() != 2 {
+		t.Fatalf("fetches: %v", f.calls)
+	}
+}
+
+// Requests cannot grow the queue without bound.
+func TestEndlessMoreIsCapped(t *testing.T) {
+	h, f, advance := endlessTest(t)
+	f.set(func() { f.size = 50 })
+	loadEndless(flowSrc, 0, "s1")
+	for i := 0; i < 40; i++ {
+		morePost(t, h)
+		advance(endlessMinGap)
+	}
+	queueMu.Lock()
+	left, n := engineQ.Remaining(), engineQ.Len()
+	queueMu.Unlock()
+	if left < endlessMaxAhead || left >= endlessMaxAhead+f.size || n > endlessMaxQueue {
+		t.Fatalf("%d tracks waiting, %d rows (cap %d waiting, %d rows)", left, n, endlessMaxAhead, endlessMaxQueue)
+	}
+	fetches := f.count()
+	if added, reason, _, _ := morePost(t, h); added != 0 || reason != "full" || f.count() != fetches {
+		t.Fatalf("at the cap: added %d reason %q, %d fetches (was %d)", added, reason, f.count(), fetches)
+	}
+	// Playing on makes room again.
+	queueMu.Lock()
+	engineQ.SetIndex(60)
+	queueMu.Unlock()
+	if added, reason, _, _ := morePost(t, h); added != f.size || reason != "" {
+		t.Fatalf("below the cap: added %d reason %q", added, reason)
+	}
+}
+
+func TestEndlessMoreWhenThereIsNoMore(t *testing.T) {
+	h, f, advance := endlessTest(t)
+
+	// A finite queue: nothing is fetched and the queue is untouched.
+	queueMu.Lock()
+	engineQ.Set(tracksOf("1", "2"), 0)
+	queueMu.Unlock()
+	if added, reason, retry, n := morePost(t, h); added != 0 || reason != "not_endless" || retry != 0 || n != 2 {
+		t.Fatalf("finite queue: added %d reason %q retry %d, %d tracks", added, reason, retry, n)
+	}
+
+	// A source with nothing new, then one that fails: the reason and the
+	// engine's back-off, which the next request respects.
+	loadEndless(flowSrc, 0, seqIDs("s", endlessLowWater+5)...)
+	f.set(func() { f.batches = [][]deezer.Track{tracksOf("s1", "s2")} })
+	added, reason, retry, _ := morePost(t, h)
+	if added != 0 || reason != "nothing_new" || retry != int(endlessRetryMin.Milliseconds()) {
+		t.Fatalf("stale source: added %d reason %q retry %d ms", added, reason, retry)
+	}
+	if _, reason, _, _ = morePost(t, h); reason != "wait" || f.count() != 1 {
+		t.Fatalf("during the back-off: reason %q, fetches %v", reason, f.calls)
+	}
+	advance(endlessRetryMin)
+	f.set(func() { f.err = errors.New("gw: https://example.invalid/?api_token=secret failed") })
+	code, body := webDo(t, h, "POST", "/api/queue/more", "")
+	if code != 200 || body["reason"] != "failed" || strings.Contains(fmt.Sprint(body), "secret") {
+		t.Fatalf("failing source: %d %v", code, body)
+	}
+	f.set(func() { f.err = nil })
+
+	// A queue replaced during the fetch keeps its own rows.
+	advance(time.Hour)
+	loadEndless(flowSrc, 0, seqIDs("q", endlessLowWater+5)...)
+	endlessMu.Lock()
+	endlessFetch = func(c *deezer.Client, src queue.Source, seed string) ([]deezer.Track, error) {
+		queueMu.Lock()
+		engineQ.Set(tracksOf("50"), 0) // an album was started during the fetch
+		queueMu.Unlock()
+		return f.fetch(c, src, seed)
+	}
+	endlessMu.Unlock()
+	if added, reason, _, n := morePost(t, h); added != 0 || reason != "changed" || n != 1 {
+		t.Fatalf("replaced queue: added %d reason %q, %d tracks", added, reason, n)
+	}
+	endlessMu.Lock()
+	endlessFetch = f.fetch
+	endlessMu.Unlock()
+
+	// A party owns the queue: no fetch, and the source ends.
+	loadEndless(flowSrc, 0, seqIDs("p", endlessLowWater+5)...)
+	if code, body := webDo(t, h, "POST", "/api/party", `{"rules":{"flowFill":false}}`); code != 200 {
+		t.Fatalf("create party: %d %v", code, body)
+	}
+	t.Cleanup(func() { webDo(t, h, "DELETE", "/api/party", "") })
+	fetches := f.count()
+	if added, reason, _, _ := morePost(t, h); added != 0 || reason != "not_endless" || f.count() != fetches {
+		t.Fatalf("party: added %d reason %q fetches %v", added, reason, f.calls)
+	}
+	if _, _, s, _ := queueState(); s.Endless() {
+		t.Fatal("the request kept the endless source during a party")
+	}
+	webDo(t, h, "DELETE", "/api/party", "")
+
+	// Logged out: 401, like the other routes that need the session.
+	setTestClient(nil)
+	loadEndless(flowSrc, 0, "1")
+	if code, _ := webDo(t, h, "POST", "/api/queue/more", ""); code != 401 {
+		t.Fatalf("logged out: %d, want 401", code)
+	}
+	if f.count() != fetches {
+		t.Fatalf("fetched while logged out: %v", f.calls)
 	}
 }

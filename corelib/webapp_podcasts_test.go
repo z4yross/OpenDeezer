@@ -18,6 +18,7 @@ func TestWebAPIPodcastRoutes(t *testing.T) {
 		{"GET", "/api/library/podcasts"},
 		{"PUT", "/api/library/podcasts/1"},
 		{"DELETE", "/api/library/podcasts/1"},
+		{"GET", "/api/podcast/1"},
 		{"GET", "/api/podcasts/popular"},
 		{"GET", "/api/podcasts/latest"},
 		{"GET", "/api/podcasts/progress"},

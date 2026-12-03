@@ -9,7 +9,7 @@ import { ApiError, CLIENT_HEADER, SESSION_HEADER, createHttp } from './http.ts';
 import { TOKEN_KEYS, clearToken, getToken, loadToken, saveToken, useTokenStores } from './token.ts';
 import type { TokenStore } from './token.ts';
 import { DRIFT_TOLERANCE_MS, nextAnchor, positionAt, sleepLabel, viewOf } from './reduce.ts';
-import { backoffDelay, createSseParser, queueChanged, retryDelay } from './sse.ts';
+import { MORE_WAIT_MAX_MS, afterMore, backoffDelay, createSseParser, queueChanged, retryDelay } from './sse.ts';
 import type { SseEvent } from './sse.ts';
 import type { ApiPlayerState } from './types.ts';
 
@@ -144,6 +144,19 @@ test('a 503 with Retry-After from the event stream is an ApiError that carries t
     assert.equal(error.retryAfter, 7);
     return true;
   });
+});
+
+test('asking an endless queue for more: go on when it grew, wait out one short delay, otherwise stop', () => {
+  assert.deepEqual(afterMore({ added: 12, reason: '', retryAfterMs: 2000 }, false), { grew: true, retryMs: 0 });
+  // "Too soon": once, and only for a delay worth sitting through.
+  assert.deepEqual(afterMore({ added: 0, reason: 'wait', retryAfterMs: 1500 }, false), { grew: false, retryMs: 1500 });
+  assert.deepEqual(afterMore({ added: 0, reason: 'wait', retryAfterMs: 1500 }, true), { grew: false, retryMs: 0 });
+  assert.deepEqual(afterMore({ added: 0, reason: 'wait', retryAfterMs: MORE_WAIT_MAX_MS + 1 }, false), { grew: false, retryMs: 0 });
+  assert.deepEqual(afterMore({ added: 0, reason: 'wait', retryAfterMs: 0 }, false), { grew: false, retryMs: 0 });
+  // Nothing more to give: the delay the engine names is its own, not a reason to ask again.
+  for (const reason of ['not_endless', 'unavailable', 'full', 'nothing_new', 'failed', 'changed']) {
+    assert.deepEqual(afterMore({ added: 0, reason, retryAfterMs: 2000 }, false), { grew: false, retryMs: 0 }, reason);
+  }
 });
 
 test('a queue document is applied when its version or cursor moved', () => {

@@ -21,6 +21,10 @@ import {
 import type { PlayerActions, PlayerState } from './store';
 import { shuffled, store } from './store';
 
+/** Tracks one `loadMore` adds, and how many may be waiting before it adds none. */
+const MORE_BATCH = 8;
+const MORE_MAX_AHEAD = 300;
+
 function set(patch: Partial<PlayerState>): void {
   const next = { ...store.get(), ...patch };
   store.set({ ...patch, currentId: next.queue[next.index] ?? '' });
@@ -56,6 +60,7 @@ export function startMockPlayer(): void {
     queue: flowQueue,
     index: 0,
     source: 'Flow',
+    endless: true,
     status: 'playing',
     playing: true,
     position: initialPosition,
@@ -116,7 +121,7 @@ export const mockPlayer: PlayerActions = {
 
   playQueue(ids: string[], startIndex = 0, source = 'Flow'): void {
     if (ids.length === 0) return;
-    set({ queue: ids, index: Math.min(startIndex, ids.length - 1), source, position: 0, playing: true, status: 'playing' });
+    set({ queue: ids, index: Math.min(startIndex, ids.length - 1), source, endless: false, position: 0, playing: true, status: 'playing' });
   },
 
   playTrack(id: string): void {
@@ -139,12 +144,31 @@ export const mockPlayer: PlayerActions = {
     else if (ref.kind === 'artist') ids = ref.shuffle ? shuffled(byArtist()) : byArtist();
     else if (ref.kind === 'artistMix') ids = byArtist().reverse();
     else if (ref.kind === 'trackMix') ids = [ref.id, ...flowQueue.filter((id) => id !== ref.id)];
+    else if (ref.kind === 'episode') ids = [ref.id];
     mockPlayer.playQueue(ids, ref.index ?? 0, ref.label);
+    if (ids.length > 0) set({ endless: ref.kind === 'flow' || ref.kind === 'station' || ref.kind === 'artistMix' || ref.kind === 'trackMix' });
   },
 
   clearUpNext(): void {
     const state = store.get();
     set({ queue: state.queue.slice(0, state.index + 1) });
+  },
+
+  /**
+   * The demo's Flow goes on. Its catalog is small, so tracks come back: never
+   * one of the last rows of the queue, and not beyond MORE_MAX_AHEAD waiting.
+   */
+  loadMore(): Promise<boolean> {
+    return new Promise((done) => {
+      window.setTimeout(() => {
+        const state = store.get();
+        if (!state.endless || state.queue.length - state.index - 1 >= MORE_MAX_AHEAD) return done(false);
+        const recent = new Set(state.queue.slice(-2 * MORE_BATCH));
+        const fresh = shuffled(tracks.filter((t) => t.kind !== 'episode' && !recent.has(t.id)).map((t) => t.id)).slice(0, MORE_BATCH);
+        if (fresh.length > 0) set({ queue: [...state.queue, ...fresh] });
+        done(fresh.length > 0);
+      }, 500);
+    });
   },
 
   toggleKeep(id: string = store.get().currentId): void {

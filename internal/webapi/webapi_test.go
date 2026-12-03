@@ -30,6 +30,7 @@ type fakeEngine struct {
 	gotARL   string
 	gotPlay  PlayRequest
 	gotDir   string
+	more     QueueMoreResult // answer of QueueMore
 }
 
 func (f *fakeEngine) rec(name string, args ...any) (any, error) {
@@ -111,6 +112,7 @@ func (f *fakeEngine) Settings() Settings                     { return Settings{Q
 func (f *fakeEngine) SetFavorite(id string, liked bool) error { return f.act("SetFavorite", id, liked) }
 
 func (f *fakeEngine) FollowedPodcasts() (any, error)      { return f.rec("FollowedPodcasts") }
+func (f *fakeEngine) Podcast(id string) (any, error)      { return f.rec("Podcast", id) }
 func (f *fakeEngine) PopularPodcasts() (any, error)       { return f.rec("PopularPodcasts") }
 func (f *fakeEngine) LatestPodcastEpisodes() (any, error) { return f.rec("LatestPodcastEpisodes") }
 func (f *fakeEngine) PodcastProgress() (any, error)       { return f.rec("PodcastProgress") }
@@ -177,6 +179,12 @@ func (f *fakeEngine) QueueRemove(i int) error  { return f.act("QueueRemove", i) 
 func (f *fakeEngine) QueueMove(a, b int) error { return f.act("QueueMove", a, b) }
 func (f *fakeEngine) QueueJump(i int) error    { return f.act("QueueJump", i) }
 func (f *fakeEngine) QueueClear() error        { return f.act("QueueClear") }
+func (f *fakeEngine) QueueMore() (QueueMoreResult, error) {
+	if err := f.act("QueueMore"); err != nil {
+		return QueueMoreResult{}, err
+	}
+	return f.more, nil
+}
 
 // do runs one request against a fresh handler around f and decodes the body.
 func do(t *testing.T, f *fakeEngine, method, path, body string) (int, map[string]any, string) {
@@ -665,6 +673,7 @@ func TestReadRoutes(t *testing.T) {
 		{"/api/artist/27/top", "ArtistTop 27"},
 		{"/api/mix/track/3135556", "TrackMix 3135556"},
 		{"/api/mix/artist/27", "ArtistMix 27"},
+		{"/api/podcast/123", "Podcast 123"},
 		{"/api/podcast/123/episodes", "PodcastEpisodes 123"},
 		{"/api/lyrics/-2001", "Lyrics -2001"},
 		{"/api/library/tracks", "Favorites"},
@@ -878,6 +887,24 @@ func TestQueueRoutes(t *testing.T) {
 		if got := f.lastCall(); got != tc.call {
 			t.Errorf("%s %s: engine call %q, want %q", tc.method, tc.path, got, tc.call)
 		}
+	}
+	// More: the engine's outcome and the fresh queue, also when nothing was added.
+	for _, more := range []QueueMoreResult{
+		{Added: 12, RetryAfterMS: 2000},
+		{Reason: MoreNotEndless},
+		{Reason: MoreWait, RetryAfterMS: 1500},
+	} {
+		f := &fakeEngine{more: more}
+		code, body, _ := do(t, f, "POST", "/api/queue/more", "")
+		q, _ := body["queue"].(map[string]any)
+		if code != 200 || body["added"] != float64(more.Added) || body["reason"] != more.Reason ||
+			body["retryAfterMs"] != float64(more.RetryAfterMS) || q["tracks"] == nil || f.lastCall() != "QueueMore" {
+			t.Errorf("POST /api/queue/more %+v: status %d body %v call %q", more, code, body, f.lastCall())
+		}
+	}
+	f := &fakeEngine{err: ErrNotLoggedIn}
+	if code, _, _ := do(t, f, "POST", "/api/queue/more", ""); code != 401 {
+		t.Errorf("POST /api/queue/more logged out: status %d, want 401", code)
 	}
 	bad := []struct{ method, path, body string }{
 		{"PUT", "/api/queue", `{"index":0}`},

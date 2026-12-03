@@ -98,3 +98,23 @@ export function queueChanged(
 ): boolean {
   return previous === null || previous.version !== next.version || previous.index !== next.index;
 }
+
+/** The longest the queue view waits for the engine's own delay before it asks for more again. */
+export const MORE_WAIT_MAX_MS = 5000;
+
+/**
+ * What to do with the answer of `POST /api/queue/more`. `grew`: tracks were
+ * added. `retryMs`: ask once more after this long, because the engine only
+ * said "too soon" (0: do not). Anything else that added nothing ends the
+ * asking until the queue changes; so does a second "too soon" in a row, and a
+ * wait longer than a listener would sit through (the engine backing off).
+ */
+export function afterMore(
+  answer: { added: number; reason: string; retryAfterMs: number },
+  retried: boolean,
+): { grew: boolean; retryMs: number } {
+  if (answer.added > 0) return { grew: true, retryMs: 0 };
+  const wait = answer.retryAfterMs;
+  if (answer.reason === 'wait' && !retried && wait > 0 && wait <= MORE_WAIT_MAX_MS) return { grew: false, retryMs: wait };
+  return { grew: false, retryMs: 0 };
+}

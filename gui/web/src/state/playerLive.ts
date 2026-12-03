@@ -6,7 +6,7 @@
 import { ApiError, api, isAbort } from '../api/client';
 import type { Anchor } from '../api/reduce';
 import { nextAnchor, positionAt, sleepLabel, viewOf } from '../api/reduce';
-import { acceptQueue, acceptQueueAnswer } from '../api/sse';
+import { acceptQueue, acceptQueueAnswer, afterMore } from '../api/sse';
 import type { ApiAccount, ApiDevices, ApiEq, ApiPlayerState, ApiQueue, ApiSettings, PlayRequest } from '../api/types';
 import { getTrack } from '../data/catalog';
 import { toTrack, toTracks, wireTrack } from '../data/map';
@@ -108,7 +108,27 @@ function commitQueue(queue: ApiQueue): void {
   }
   const before = store.get().queue;
   const same = before.length === ids.length && before.every((id, i) => id === ids[i]);
-  store.set({ queue: same ? before : ids, index: queue.index });
+  store.set({ queue: same ? before : ids, index: queue.index, endless: queue.source?.endless === true });
+}
+
+/** One request for more at a time: every caller gets the same answer. */
+let moreInFlight: Promise<boolean> | null = null;
+
+async function askMore(retried: boolean): Promise<boolean> {
+  if (muted) return false;
+  const sentAt = queueReports;
+  let next: { grew: boolean; retryMs: number };
+  try {
+    const answer = await api.queueMore();
+    applyQueueAnswer(answer.queue, sentAt);
+    next = afterMore(answer, retried);
+  } catch {
+    // Quiet: nobody pressed anything. An engine without the route ends here too.
+    return false;
+  }
+  if (next.retryMs <= 0) return next.grew;
+  await new Promise((done) => window.setTimeout(done, next.retryMs));
+  return askMore(true);
 }
 
 const prettyPreset = (id: string): string => {
@@ -328,6 +348,14 @@ export const livePlayer: PlayerActions = {
     const { queue, index } = store.get();
     if (index < 0) return;
     void queueCommand(() => api.queueSet(queue.slice(0, index + 1).map(wireTrack), index));
+  },
+
+  loadMore(): Promise<boolean> {
+    if (!store.get().endless) return Promise.resolve(false);
+    moreInFlight ??= askMore(false).finally(() => {
+      moreInFlight = null;
+    });
+    return moreInFlight;
   },
 
   toggleKeep(id: string = store.get().currentId): void {

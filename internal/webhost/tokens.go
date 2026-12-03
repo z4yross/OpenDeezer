@@ -654,6 +654,7 @@ var (
 		"POST /api/queue/remove",
 		"POST /api/queue/move",
 		"POST /api/queue/jump",
+		"POST /api/queue/more",
 		// search and browse
 		"GET /api/search",
 		"GET /api/search/podcasts",
@@ -666,6 +667,7 @@ var (
 		"GET /api/artist/{id}/top",
 		"GET /api/mix/track/{id}",
 		"GET /api/mix/artist/{id}",
+		"GET /api/podcast/{id}",
 		"GET /api/podcast/{id}/episodes",
 		"GET /api/lyrics/{id}",
 		"GET /api/track/{id}",

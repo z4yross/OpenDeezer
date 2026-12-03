@@ -744,6 +744,7 @@ func TestGuestFlowAndAllowlist(t *testing.T) {
 		{method: "GET", path: "/api/library/podcasts"},
 		{method: "PUT", path: "/api/library/podcasts/1"},
 		{method: "DELETE", path: "/api/library/podcasts/1"},
+		{method: "GET", path: "/api/podcast/1"},
 		{method: "GET", path: "/api/podcasts/popular"},
 		{method: "GET", path: "/api/podcasts/latest"},
 		{method: "GET", path: "/api/podcasts/progress"},

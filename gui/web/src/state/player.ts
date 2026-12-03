@@ -47,6 +47,7 @@ export const player: PlayerActions & { getState(): PlayerState } = {
   playTrack: (id) => playback().playTrack(id),
   play: (ref) => playback().play(ref),
   clearUpNext: () => playback().clearUpNext(),
+  loadMore: () => playback().loadMore(),
   setVolume: (volume) => playback().setVolume(volume),
   toggleShuffle: () => playback().toggleShuffle(),
   toggleRepeat: () => playback().toggleRepeat(),

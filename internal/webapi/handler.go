@@ -169,6 +169,7 @@ func (h *Handler) routes() {
 	byID("GET /api/artist/{id}/top", e.ArtistTop)
 	byID("GET /api/mix/track/{id}", e.TrackMix)
 	byID("GET /api/mix/artist/{id}", e.ArtistMix)
+	byID("GET /api/podcast/{id}", e.Podcast)
 	byID("GET /api/podcast/{id}/episodes", e.PodcastEpisodes)
 	byID("GET /api/lyrics/{id}", e.Lyrics)
 
@@ -481,6 +482,16 @@ func (h *Handler) routes() {
 			return BadRequestf("from and to must be >= 0")
 		}
 		return e.QueueMove(*req.From, *req.To)
+	})
+	h.handle("POST /api/queue/more", func(*http.Request) (any, error) {
+		res, err := e.QueueMore()
+		if err != nil {
+			return nil, err
+		}
+		if res.Queue, err = e.Queue(); err != nil {
+			return nil, err
+		}
+		return res, nil
 	})
 
 	// ---- audio + settings ----

@@ -3,6 +3,7 @@ package deezer
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -20,10 +21,16 @@ import (
 //     public REST GET /user/{id}/podcasts, whose shape was checked against
 //     the live API for a public profile (it answers "no data" for a profile
 //     that is not public, hence second).
-//   - SetPodcastFollowed, LatestPodcastEpisodes, PodcastProgress: Pipe only.
-//     Operation names and response shapes come from the
-//     music-assistant/deezer-python-gql queries and recorded fixtures; not
-//     validated against a live account here.
+//   - LatestPodcastEpisodes, PodcastProgress: Pipe only. Queries checked
+//     against a live account.
+//   - SetPodcastFollowed: Pipe only. The mutations exist in the live schema
+//     with these arguments; they were not run.
+//
+// A show Deezer has disabled stays in the account's lists: the public API
+// answers "available": false and no episodes (with a non-zero total), gw says
+// "show disabled" and Pipe "Podcast does not exist". Pipe resolves every list
+// entry that points at such a show or at one of its episodes to null, next to
+// a field error; those entries are skipped (see pipePartial).
 
 const (
 	podcastPageSize = 50
@@ -31,6 +38,9 @@ const (
 	// latestEpisodesMax bounds the per-episode metadata lookups of
 	// LatestPodcastEpisodes (the Pipe list carries ids and dates only).
 	latestEpisodesMax = 30
+	// pipeEpisodesMax is the page size of the Pipe episode list. Pipe prices
+	// this query at 26 per requested episode and refuses above 25000.
+	pipeEpisodesMax = 900
 )
 
 // Fragments are inlined: one request, one operation.
@@ -56,12 +66,26 @@ const (
   me { rawLatestPodcastEpisodes { id publicationDate } }
 }`
 
+	// podcast is non-null on PodcastEpisode: an episode whose show is gone
+	// comes back as null, which is how unplayable episodes are told apart.
+	gqlEpisodeFields = `id title description duration publicationDate
+    cover { urls(pictureRequest: {width: 500, height: 500}) }
+    podcast { id displayTitle }`
+
+	gqlEpisodesByIds = `query GetPodcastEpisodesByIds($ids: [String!]!) {
+  podcastEpisodesByIds(ids: $ids) { ` + gqlEpisodeFields + ` }
+}`
+
+	gqlPodcastEpisodes = `query GetPodcastEpisodes($podcastId: String!, $first: Int!) {
+  podcast(podcastId: $podcastId) { episodes(first: $first) {
+    edges { node { ` + gqlEpisodeFields + ` } }
+  } }
+}`
+
 	gqlEpisodeBookmarks = `query GetPodcastEpisodeBookmarks($first: Int = 50, $after: String) {
   me { podcastEpisodeBookmarks(first: $first, after: $after) {
     edges { cursor node {
-      episode { id title description duration publicationDate
-        cover { urls(pictureRequest: {width: 500, height: 500}) }
-        podcast { id displayTitle } }
+      episode { ` + gqlEpisodeFields + ` }
       position isPlayed
     } }
     pageInfo { hasNextPage endCursor }
@@ -116,6 +140,32 @@ func (p gqlPodcast) toPodcast() Podcast {
 	return Podcast{ID: string(p.ID), Name: p.DisplayTitle, Description: p.Description, ArtworkURL: p.Cover.first()}
 }
 
+// gqlEpisode is a PodcastEpisode selected with gqlEpisodeFields.
+type gqlEpisode struct {
+	ID              flexID    `json:"id"`
+	Title           string    `json:"title"`
+	Description     string    `json:"description"`
+	Duration        flexNum   `json:"duration"` // seconds
+	PublicationDate string    `json:"publicationDate"`
+	Cover           *gqlCover `json:"cover"`
+	Podcast         *struct {
+		ID           flexID `json:"id"`
+		DisplayTitle string `json:"displayTitle"`
+	} `json:"podcast"`
+}
+
+func (e *gqlEpisode) toEpisode() Episode {
+	ep := Episode{
+		ID: string(e.ID), Title: e.Title, Description: e.Description,
+		DurationMS: int64(float64(e.Duration) * 1000), ReleaseDate: e.PublicationDate,
+		ArtworkURL: e.Cover.first(),
+	}
+	if e.Podcast != nil {
+		ep.PodcastID, ep.PodcastName = string(e.Podcast.ID), e.Podcast.DisplayTitle
+	}
+	return ep
+}
+
 type gqlPageInfo struct {
 	HasNextPage bool   `json:"hasNextPage"`
 	EndCursor   string `json:"endCursor"`
@@ -131,6 +181,7 @@ func restPodcasts(b []byte) ([]Podcast, string, error) {
 			PictureMedium string `json:"picture_medium"`
 			Picture       string `json:"picture"`
 			NbEpisodes    int    `json:"nb_episodes"`
+			Available     *bool  `json:"available"`
 		} `json:"data"`
 		Next string `json:"next"`
 	}
@@ -149,9 +200,27 @@ func restPodcasts(b []byte) ([]Podcast, string, error) {
 		out = append(out, Podcast{
 			ID: string(p.ID), Name: p.Title, Description: p.Description,
 			ArtworkURL: art, EpisodeCount: p.NbEpisodes,
+			Unavailable: p.Available != nil && !*p.Available,
 		})
 	}
 	return out, r.Next, nil
+}
+
+// PodcastInfo returns one show by id (public REST /podcast/{id}). The answer
+// carries no episode count.
+func (c *Client) PodcastInfo(podcastID string) (Podcast, error) {
+	b, err := c.restGet("/podcast/" + url.PathEscape(podcastID))
+	if err != nil {
+		return Podcast{}, err
+	}
+	ps, _, err := restPodcasts([]byte(`{"data":[` + string(b) + `]}`))
+	if err != nil {
+		return Podcast{}, err
+	}
+	if len(ps) == 0 {
+		return Podcast{}, fmt.Errorf("deezer rest /podcast/%s: no such podcast", podcastID)
+	}
+	return ps[0], nil
 }
 
 // PopularPodcasts returns the podcast chart (public REST).
@@ -165,25 +234,33 @@ func (c *Client) PopularPodcasts() ([]Podcast, error) {
 }
 
 // FollowedPodcasts lists the shows the account follows, most recent first as
-// Deezer returns them.
+// Deezer returns them. Pipe cannot describe a followed show that Deezer has
+// disabled; when it left some out, the public list (which still names them) is
+// preferred, and the Pipe list is the answer only if that one fails.
 func (c *Client) FollowedPodcasts() ([]Podcast, error) {
 	if !c.LoggedIn() {
 		return nil, fmt.Errorf("not logged in")
 	}
-	ps, err := c.followedPodcastsPipe()
-	if err == nil {
+	ps, missing, err := c.followedPodcastsPipe()
+	if err == nil && missing == 0 {
 		return ps, nil
 	}
 	rest, rerr := c.followedPodcastsREST()
-	if rerr != nil {
-		odlog.Warn("deezer rest user podcasts failed after the pipe call did")
-		return nil, err // the Pipe error is the informative one
+	if rerr == nil {
+		return rest, nil
 	}
-	return rest, nil
+	if err == nil {
+		return ps, nil
+	}
+	odlog.Warn("deezer rest user podcasts failed after the pipe call did")
+	return nil, err // the Pipe error is the informative one
 }
 
-func (c *Client) followedPodcastsPipe() ([]Podcast, error) {
+// followedPodcastsPipe also returns how many followed shows Pipe could not
+// resolve (null nodes).
+func (c *Client) followedPodcastsPipe() ([]Podcast, int, error) {
 	var out []Podcast
+	missing := 0
 	after := ""
 	for len(out) < podcastMaxShows {
 		vars := map[string]any{"first": podcastPageSize}
@@ -202,21 +279,23 @@ func (c *Client) followedPodcastsPipe() ([]Podcast, error) {
 				} `json:"userFavorites"`
 			} `json:"me"`
 		}
-		if err := c.pipe("GetFavoritePodcasts", gqlFavoritePodcasts, vars, &r); err != nil {
+		if _, err := c.pipePartial("GetFavoritePodcasts", gqlFavoritePodcasts, vars, &r); err != nil {
 			if len(out) > 0 {
-				return out, nil // keep what we have on a mid-list error
+				return out, missing, nil // keep what we have on a mid-list error
 			}
-			return nil, err
+			return nil, 0, err
 		}
 		if r.Me == nil || r.Me.UserFavorites == nil || r.Me.UserFavorites.Podcasts == nil {
 			if len(out) > 0 {
-				return out, nil
+				return out, missing, nil
 			}
-			return nil, pipeFail("GetFavoritePodcasts", "decode", "me.userFavorites.podcasts is missing", nil)
+			return nil, 0, pipeFail("GetFavoritePodcasts", "decode", "me.userFavorites.podcasts is missing", nil)
 		}
 		page := r.Me.UserFavorites.Podcasts
 		for _, e := range page.Edges {
-			if e.Node != nil && e.Node.ID != "" {
+			if e.Node == nil {
+				missing++
+			} else if e.Node.ID != "" {
 				out = append(out, e.Node.toPodcast())
 			}
 		}
@@ -228,7 +307,7 @@ func (c *Client) followedPodcastsPipe() ([]Podcast, error) {
 	if out == nil {
 		out = []Podcast{}
 	}
-	return out, nil
+	return out, missing, nil
 }
 
 func (c *Client) followedPodcastsREST() ([]Podcast, error) {
@@ -269,8 +348,11 @@ func (c *Client) SetPodcastFollowed(podcastID string, on bool) error {
 
 // LatestPodcastEpisodes returns the newest episodes of the followed shows,
 // newest first, at most limit (and latestEpisodesMax). The Pipe list holds ids
-// and dates only, so each episode costs one public REST lookup; an episode
-// whose lookup fails is returned with its id and date alone.
+// and dates only; one more Pipe call describes them all. An episode Deezer no
+// longer serves (its show was disabled) comes back null and is left out: it
+// has no metadata anywhere and cannot be played. If that call fails, each
+// episode is looked up in the public API instead, and one that cannot be
+// described is left out too.
 func (c *Client) LatestPodcastEpisodes(limit int) ([]Episode, error) {
 	var r struct {
 		Me *struct {
@@ -291,39 +373,120 @@ func (c *Client) LatestPodcastEpisodes(limit int) ([]Episode, error) {
 	if limit <= 0 || limit > latestEpisodesMax {
 		limit = latestEpisodesMax
 	}
-	out := make([]Episode, 0, limit)
+	// Ask about more than limit: some of the newest may be unavailable.
+	ids := make([]string, 0, latestEpisodesMax)
+	dates := map[string]string{}
 	for _, e := range raw {
 		if e.ID == "" {
 			continue
 		}
-		if len(out) == limit {
+		if len(ids) == latestEpisodesMax {
 			break
 		}
-		out = append(out, Episode{ID: string(e.ID), ReleaseDate: e.PublicationDate})
+		ids = append(ids, string(e.ID))
+		dates[string(e.ID)] = e.PublicationDate
 	}
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 4)
-	for i := range out {
+	out := make([]Episode, 0, limit)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	found, err := c.episodesByIDs(ids)
+	if err != nil {
+		found = c.episodesByIDsREST(ids)
+	}
+	for _, id := range ids {
+		ep, ok := found[id]
+		if !ok || ep.Title == "" {
+			continue
+		}
+		if ep.ReleaseDate == "" {
+			ep.ReleaseDate = dates[id]
+		}
+		if out = append(out, ep); len(out) == limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// episodesByIDs describes episodes in one Pipe call, keyed by id. Episodes
+// Pipe cannot resolve are absent from the map.
+func (c *Client) episodesByIDs(ids []string) (map[string]Episode, error) {
+	var r struct {
+		Episodes []*gqlEpisode `json:"podcastEpisodesByIds"`
+	}
+	if _, err := c.pipePartial("GetPodcastEpisodesByIds", gqlEpisodesByIds, map[string]any{"ids": ids}, &r); err != nil {
+		return nil, err
+	}
+	out := make(map[string]Episode, len(r.Episodes))
+	for _, e := range r.Episodes {
+		if e != nil && e.ID != "" {
+			out[string(e.ID)] = e.toEpisode()
+		}
+	}
+	return out, nil
+}
+
+// episodesByIDsREST is the public-API stand-in for episodesByIDs: one lookup
+// per episode, failures left out.
+func (c *Client) episodesByIDsREST(ids []string) map[string]Episode {
+	var (
+		mu  sync.Mutex
+		wg  sync.WaitGroup
+		out = make(map[string]Episode, len(ids))
+		sem = make(chan struct{}, 4)
+	)
+	for _, id := range ids {
 		wg.Add(1)
-		go func(ep *Episode) {
+		go func(id string) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			if meta, err := c.EpisodeMeta(ep.ID); err == nil && meta.ID != "" {
-				if meta.ReleaseDate == "" {
-					meta.ReleaseDate = ep.ReleaseDate
-				}
-				*ep = meta
+			if meta, err := c.EpisodeMeta(id); err == nil && meta.ID != "" {
+				mu.Lock()
+				out[id] = meta
+				mu.Unlock()
 			}
-		}(&out[i])
+		}(id)
 	}
 	wg.Wait()
+	return out
+}
+
+// podcastEpisodesPipe lists a show's episodes through Pipe, newest first, in
+// one request of up to pipeEpisodesMax. Checked against a live account: the
+// connection's cursors do not work ("Cannot find the specified cursor" for
+// the endCursor it just returned, with either order), so there is no second
+// page to ask for. A show Pipe does not know yields an empty list.
+func (c *Client) podcastEpisodesPipe(podcastID string) ([]Episode, error) {
+	var r struct {
+		Podcast *struct {
+			Episodes *struct {
+				Edges []struct {
+					Node *gqlEpisode `json:"node"`
+				} `json:"edges"`
+			} `json:"episodes"`
+		} `json:"podcast"`
+	}
+	vars := map[string]any{"podcastId": podcastID, "first": pipeEpisodesMax}
+	if _, err := c.pipePartial("GetPodcastEpisodes", gqlPodcastEpisodes, vars, &r); err != nil {
+		return nil, err
+	}
+	out := []Episode{}
+	if r.Podcast == nil || r.Podcast.Episodes == nil {
+		return out, nil
+	}
+	for _, e := range r.Podcast.Episodes.Edges {
+		if e.Node != nil && e.Node.ID != "" {
+			out = append(out, e.Node.toEpisode())
+		}
+	}
 	return out, nil
 }
 
 // PodcastProgress returns the account's episode bookmarks: where it stopped in
 // each episode it started, most recent first as Deezer returns them (first
-// two pages).
+// two pages). Bookmarks of episodes Deezer no longer serves are left out.
 func (c *Client) PodcastProgress() ([]EpisodeProgress, error) {
 	out := []EpisodeProgress{}
 	after := ""
@@ -337,27 +500,16 @@ func (c *Client) PodcastProgress() ([]EpisodeProgress, error) {
 				Bookmarks *struct {
 					Edges []struct {
 						Node *struct {
-							Episode *struct {
-								ID              flexID    `json:"id"`
-								Title           string    `json:"title"`
-								Description     string    `json:"description"`
-								Duration        flexNum   `json:"duration"` // seconds
-								PublicationDate string    `json:"publicationDate"`
-								Cover           *gqlCover `json:"cover"`
-								Podcast         *struct {
-									ID           flexID `json:"id"`
-									DisplayTitle string `json:"displayTitle"`
-								} `json:"podcast"`
-							} `json:"episode"`
-							Position flexNum `json:"position"` // seconds
-							IsPlayed bool    `json:"isPlayed"`
+							Episode  *gqlEpisode `json:"episode"`
+							Position flexNum     `json:"position"` // seconds
+							IsPlayed bool        `json:"isPlayed"`
 						} `json:"node"`
 					} `json:"edges"`
 					PageInfo gqlPageInfo `json:"pageInfo"`
 				} `json:"podcastEpisodeBookmarks"`
 			} `json:"me"`
 		}
-		if err := c.pipe("GetPodcastEpisodeBookmarks", gqlEpisodeBookmarks, vars, &r); err != nil {
+		if _, err := c.pipePartial("GetPodcastEpisodeBookmarks", gqlEpisodeBookmarks, vars, &r); err != nil {
 			if len(out) > 0 {
 				return out, nil
 			}
@@ -373,20 +525,11 @@ func (c *Client) PodcastProgress() ([]EpisodeProgress, error) {
 			if e.Node == nil || e.Node.Episode == nil || e.Node.Episode.ID == "" {
 				continue
 			}
-			ep := e.Node.Episode
-			p := EpisodeProgress{
-				Episode: Episode{
-					ID: string(ep.ID), Title: ep.Title, Description: ep.Description,
-					DurationMS: int64(float64(ep.Duration) * 1000), ReleaseDate: ep.PublicationDate,
-					ArtworkURL: ep.Cover.first(),
-				},
+			out = append(out, EpisodeProgress{
+				Episode:    e.Node.Episode.toEpisode(),
 				PositionMS: int64(float64(e.Node.Position) * 1000),
 				Played:     e.Node.IsPlayed,
-			}
-			if ep.Podcast != nil {
-				p.Episode.PodcastID, p.Episode.PodcastName = string(ep.Podcast.ID), ep.Podcast.DisplayTitle
-			}
-			out = append(out, p)
+			})
 		}
 		pi := r.Me.Bookmarks.PageInfo
 		if !pi.HasNextPage || pi.EndCursor == "" || pi.EndCursor == after {

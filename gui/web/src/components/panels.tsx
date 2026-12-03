@@ -1,5 +1,5 @@
 /** Now-playing side: the right sheet and the pieces that live in it. */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isMock } from '../api/config';
 import { artistOf, getTrack } from '../data/catalog';
 import { formatClock, formatMinutes, plural } from '../data/format';
@@ -27,23 +27,67 @@ const tabLabels: Record<PanelTab, string> = {
 
 /* ---------- queue ---------- */
 
+/**
+ * An endless queue (Flow, a mix) grows as it is scrolled: while its end is
+ * near the visible part of the list, more tracks are asked for. `open` is
+ * false once an answer brought nothing, until the queue or its cursor changes.
+ * `edge` goes on an element that reaches from the end of the list upwards:
+ * seeing any of it means "near the end".
+ */
+function useMoreTracks(endless: boolean, queue: string[], index: number) {
+  const edge = useRef<HTMLSpanElement>(null);
+  const asking = useRef(false);
+  const [near, setNear] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [dry, setDry] = useState<{ queue: string[]; index: number } | null>(null);
+  const open = endless && !(dry !== null && dry.queue === queue && dry.index === index);
+
+  useEffect(() => {
+    const el = edge.current;
+    if (!open || !el || typeof IntersectionObserver === 'undefined') return;
+    const watch = new IntersectionObserver((entries) => setNear(entries[entries.length - 1].isIntersecting));
+    watch.observe(el);
+    return () => {
+      watch.disconnect();
+      setNear(false);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !near || busy || asking.current) return;
+    asking.current = true;
+    setBusy(true);
+    void player.loadMore().then((grew) => {
+      asking.current = false;
+      if (!grew) {
+        const now = player.getState();
+        setDry({ queue: now.queue, index: now.index });
+      }
+      setBusy(false);
+    });
+  }, [open, near, busy, queue, index]);
+
+  return { open, busy, edge };
+}
+
 export function QueueList() {
   const queue = usePlayer((s) => s.queue);
   const index = usePlayer((s) => s.index);
+  const endless = usePlayer((s) => s.endless);
   const upNext = queue.slice(index + 1);
   const total = upNext.reduce((sum, id) => sum + getTrack(id).duration, 0);
+  const more = useMoreTracks(endless, queue, index);
 
-  if (upNext.length === 0) {
-    // The engine plays what is queued and stops; only the demo pretends Flow refills it.
+  if (upNext.length === 0 && !more.open) {
+    // A finite queue plays what is queued and stops; an endless one that has nothing more to give reads the same.
     return <p className="panel-empty">{isMock ? 'Nothing queued after this track. Flow will pick the next one.' : 'Nothing queued after this track.'}</p>;
   }
 
   return (
     <>
       <p className="panel-meta">
-        <span>
-          {plural(upNext.length, 'track')} · {formatMinutes(total)}
-        </span>
+        {/* An endless queue with nothing in it yet: the tracks are being fetched, there is nothing to count. */}
+        <span>{upNext.length > 0 && `${plural(upNext.length, 'track')} · ${formatMinutes(total)}`}</span>
         <span className="panel-meta-actions">
           <button type="button" className="text-btn" onClick={player.clearUpNext}>
             Clear
@@ -77,6 +121,19 @@ export function QueueList() {
             </li>
           );
         })}
+        {more.open && (
+          <li className="queue-more" role="status" aria-busy={more.busy}>
+            <span className="queue-more-edge" ref={more.edge} aria-hidden="true" />
+            <span className="state-sr">{more.busy ? 'Loading more tracks…' : 'More tracks follow'}</span>
+            <div className="state-row" aria-hidden="true">
+              <i />
+              <span>
+                <b />
+                <u />
+              </span>
+            </div>
+          </li>
+        )}
       </ul>
     </>
   );

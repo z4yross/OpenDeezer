@@ -8,6 +8,7 @@ import type {
   ApiDevices,
   ApiDownloadSummary,
   ApiEpisode,
+  ApiEpisodeProgress,
   ApiEq,
   ApiEqPatch,
   ApiHistoryEntry,
@@ -33,6 +34,7 @@ import type {
   ApiPlaylist,
   ApiPodcast,
   ApiQueue,
+  ApiQueueMore,
   ApiSearch,
   ApiSettings,
   ApiSnapshot,
@@ -152,6 +154,14 @@ export const api = {
   artist: (artistId: string, signal?: AbortSignal) => get<ApiArtistPage>(`/artist/${id(artistId)}`, signal),
   artistTop: async (artistId: string, signal?: AbortSignal) =>
     list((await get<{ tracks: ApiTrack[] | null }>(`/artist/${id(artistId)}/top`, signal)).tracks),
+  podcast: async (podcastId: string, signal?: AbortSignal) =>
+    (await get<{ podcast: ApiPodcast }>(`/podcast/${id(podcastId)}`, signal)).podcast,
+  popularPodcasts: async (signal?: AbortSignal) =>
+    list((await get<{ podcasts: ApiPodcast[] | null }>('/podcasts/popular', signal)).podcasts),
+  latestEpisodes: async (signal?: AbortSignal) =>
+    list((await get<{ episodes: ApiEpisode[] | null }>('/podcasts/latest', signal)).episodes),
+  podcastProgress: async (signal?: AbortSignal) =>
+    list((await get<{ progress: ApiEpisodeProgress[] | null }>('/podcasts/progress', signal)).progress),
   podcastEpisodes: async (podcastId: string, signal?: AbortSignal) =>
     list((await get<{ episodes: ApiEpisode[] | null }>(`/podcast/${id(podcastId)}/episodes`, signal)).episodes),
   lyrics: (trackId: string, signal?: AbortSignal) => get<ApiLyrics>(`/lyrics/${id(trackId)}`, signal),
@@ -163,6 +173,10 @@ export const api = {
     list((await get<{ playlists: ApiPlaylist[] | null }>('/library/playlists', signal)).playlists),
   setLiked: (trackId: string, liked: boolean) =>
     request<{ ok: boolean }>(`/library/tracks/${id(trackId)}`, { method: liked ? 'PUT' : 'DELETE' }),
+  followedPodcasts: async (signal?: AbortSignal) =>
+    list((await get<{ podcasts: ApiPodcast[] | null }>('/library/podcasts', signal)).podcasts),
+  setPodcastFollowed: (podcastId: string, followed: boolean) =>
+    request<{ ok: boolean }>(`/library/podcasts/${id(podcastId)}`, { method: followed ? 'PUT' : 'DELETE' }),
 
   /* history */
   history: async (limit: number, signal?: AbortSignal) =>
@@ -189,6 +203,8 @@ export const api = {
     request<ApiQueue>('/queue', { method: 'PUT', body: { tracks, index } }),
   queueAdd: (tracks: Pick<ApiTrack, 'id'>[], next: boolean) => post<ApiQueue>('/queue/add', { tracks, next }),
   queueJump: (index: number) => post<ApiQueue>('/queue/jump', { index }),
+  /** The next batch of an endless queue (Flow, a mix), now. Answers once the engine has fetched it. */
+  queueMore: () => post<ApiQueueMore>('/queue/more'),
 
   /* audio and settings */
   devices: (signal?: AbortSignal) => get<ApiDevices>('/audio/devices', signal),

@@ -204,6 +204,8 @@ export function createLocalPlayer(deps: LocalDeps) {
   let dead: { id: string; probe: Probe; at: number } | null = null;
   let refilling: Promise<void> | null = null;
   let refillDry = false;
+  /** Counts the queues put in place: an answer to `refill` belongs to the queue it was asked for. */
+  let queueEpoch = 0;
 
   const makeSlot = (): Slot => ({ el: deps.createAudio(), trackId: '', seekTo: 0, format: '', preview: false, unlocked: false });
   let cur = makeSlot();
@@ -480,10 +482,13 @@ export function createLocalPlayer(deps: LocalDeps) {
 
   function refill(): Promise<void> {
     if (!deps.refill || refillDry) return Promise.resolve();
+    const epoch = queueEpoch;
     refilling ??= deps
       .refill()
       .then(
         (ids) => {
+          // The queue was replaced while the answer was on its way: it is not for this one.
+          if (epoch !== queueEpoch) return;
           const have = new Set(state.queue);
           const fresh = ids.filter((id) => !have.has(id) && have.add(id));
           if (fresh.length === 0) {
@@ -494,7 +499,7 @@ export function createLocalPlayer(deps: LocalDeps) {
           set({ queue: [...state.queue, ...fresh] });
         },
         () => {
-          refillDry = true;
+          if (epoch === queueEpoch) refillDry = true;
         },
       )
       .finally(() => {
@@ -581,6 +586,7 @@ export function createLocalPlayer(deps: LocalDeps) {
     /** Replace the queue. `index` is clamped; an empty list stops playback. */
     setQueue(ids: string[], index: number, options: QueueOptions): void {
       gen += 1;
+      queueEpoch += 1;
       stopTimer();
       clearSlot(cur);
       if (pre.trackId) clearSlot(pre);
@@ -621,6 +627,17 @@ export function createLocalPlayer(deps: LocalDeps) {
       back = back.map(shift);
       state = { ...state, queue };
       goTo(target, 0, true);
+    },
+
+    /**
+     * Ask for more tracks now, ahead of the end of the queue (a queue view
+     * scrolled near its end). Resolves to whether the queue grew.
+     */
+    async more(): Promise<boolean> {
+      const epoch = queueEpoch;
+      const before = state.queue.length;
+      await refill();
+      return epoch === queueEpoch && state.queue.length > before;
     },
 
     /** Drop everything after the playing track. */

@@ -1,7 +1,7 @@
 /** Engine wire shapes to the app's own types. Everything mapped is registered in the catalog. */
-import type { ApiAlbum, ApiArtist, ApiEpisode, ApiPlaylist, ApiPodcast, ApiTrack } from '../api/types';
+import type { ApiAlbum, ApiArtist, ApiEpisode, ApiEpisodeProgress, ApiPlaylist, ApiPodcast, ApiTrack } from '../api/types';
 import { getTrack, putAlbum, putArtist, putPlaylist, putTrack } from './catalog';
-import { formatMinutes, plural } from './format';
+import { episodeProgress, formatDay, formatMinutes, plural } from './format';
 import type { Album, Artist, Playlist, PodcastEpisode, PodcastShow, Track } from './types';
 
 /** Tracks as the engine sent them, to hand back unchanged when queueing. */
@@ -76,19 +76,30 @@ export function toShow(p: ApiPodcast): PodcastShow {
     id: p.id,
     title: p.name,
     cover: p.artworkUrl,
+    // The followed list and the chart carry no episode count.
     status: p.episodeCount > 0 ? plural(p.episodeCount, 'episode') : 'Podcast',
     link: `/podcasts/${encodeURIComponent(p.id)}`,
+    description: p.description || undefined,
   };
 }
 
-export function toEpisode(e: ApiEpisode, show?: PodcastShow): PodcastEpisode {
-  const date = e.releaseDate ? e.releaseDate.slice(0, 10) : '';
+/**
+ * An episode as a row shows it. `show` fills in what an episode list leaves
+ * out (the list of one show names neither the show nor, sometimes, the art);
+ * `progress` is where the account stopped in it, when that is known.
+ */
+export function toEpisode(e: ApiEpisode, show?: PodcastShow, progress?: ApiEpisodeProgress): PodcastEpisode {
+  const at = progress ? episodeProgress(e.durationMs, progress.positionMs, progress.played) : null;
   return {
     id: e.id,
     title: e.title,
-    showTitle: [e.podcastName || show?.title || '', date].filter(Boolean).join(' · '),
+    showTitle: e.podcastName || show?.title || '',
+    showId: e.podcastId || show?.id || undefined,
     cover: e.artworkUrl || show?.cover || '',
+    date: formatDay(e.releaseDate ?? '') || undefined,
     length: e.durationMs > 0 ? formatMinutes(e.durationMs / 1000) : '',
     durationMs: e.durationMs > 0 ? e.durationMs : undefined,
+    progressLabel: at?.label,
+    progress: at?.fraction,
   };
 }

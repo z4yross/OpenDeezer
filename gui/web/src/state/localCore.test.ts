@@ -587,6 +587,39 @@ test('Flow goes on: when the queue runs out more tracks are asked for, once per 
   assert.equal(asked, 2, 'a dry Flow is not asked again and again');
 });
 
+test('more tracks on request: the queue grows ahead of its end, and an answer for a replaced queue is dropped', async () => {
+  const answers: ((ids: string[]) => void)[] = [];
+  const h = harness({ refill: () => new Promise((done) => answers.push(done)) });
+  h.player.setQueue(['a', 'b'], 0, { play: true });
+  await settle();
+
+  // Two requests while one is on its way share it.
+  const first = h.player.more();
+  const second = h.player.more();
+  await settle();
+  assert.equal(answers.length, 1);
+  answers[0](['b', 'c', 'd']);
+  assert.deepEqual([await first, await second], [true, true]);
+  assert.deepEqual(h.state().queue, ['a', 'b', 'c', 'd']);
+  assert.equal(h.state().index, 0, 'the playing track stays');
+
+  // The listener starts something else before the answer is there.
+  const late = h.player.more();
+  await settle();
+  h.player.setQueue(['x', 'y'], 0, { play: true });
+  answers[1](['e', 'f']);
+  assert.equal(await late, false);
+  assert.deepEqual(h.state().queue, ['x', 'y']);
+
+  // Nothing new: false, and it is not asked again for this queue.
+  const dry = h.player.more();
+  await settle();
+  answers[2](['x']);
+  assert.equal(await dry, false);
+  assert.equal(await h.player.more(), false);
+  assert.equal(answers.length, 3);
+});
+
 test('releasing lets go of both elements and of every signed URL', async () => {
   const h = harness();
   h.player.setQueue(['a', 'b'], 0, { play: true });

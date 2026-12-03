@@ -21,10 +21,10 @@ import (
 //
 // Evidence: the endpoints, the auth exchange and every operation used here
 // follow the open-source music-assistant/deezer-python-gql client (its
-// queries/*.graphql and recorded tests/fixtures/*.json). None of it could be
-// run against a live account from this code base, so treat method names and
-// shapes as needing validation; failures are logged with the operation name
-// and an error class (never the ARL, the JWT or a response body).
+// queries/*.graphql and recorded tests/fixtures/*.json). The queries (not the
+// mutations) were then checked against a live account. Failures are logged
+// with the operation name and an error class (never the ARL, the JWT or a
+// response body).
 const (
 	pipeAuthURL = "https://auth.deezer.com/login/arl?jo=p&rto=c&i=c"
 	pipeURL     = "https://pipe.deezer.com/api"
@@ -133,31 +133,49 @@ func jwtExpiry(jwt string, def time.Time) time.Time {
 }
 
 // pipe runs one GraphQL operation and decodes its "data" into out (which may
-// be nil). A rejected token is renewed once.
+// be nil). A rejected token is renewed once. Any GraphQL error fails the call.
 func (c *Client) pipe(op, query string, vars map[string]any, out any) error {
+	_, err := c.pipeDo(op, query, vars, out, false)
+	return err
+}
+
+// pipePartial is pipe for list queries: it accepts a response that carries
+// both "data" and field errors, and returns how many errors there were.
+//
+// Pipe resolves a list entry that points at a removed episode or show to null
+// and reports it under "errors" with the entry's path ("PodcastEpisode does
+// not exist", "Podcast does not exist"); the rest of the list is valid. Seen
+// on a live account: one such entry made the whole bookmark list fail. The
+// caller must skip the null entries. An error without a path (bad query, bad
+// variables) or a response without data still fails.
+func (c *Client) pipePartial(op, query string, vars map[string]any, out any) (fieldErrors int, err error) {
+	return c.pipeDo(op, query, vars, out, true)
+}
+
+func (c *Client) pipeDo(op, query string, vars map[string]any, out any, partial bool) (int, error) {
 	if !c.LoggedIn() {
-		return fmt.Errorf("not logged in")
+		return 0, fmt.Errorf("not logged in")
 	}
 	payload, err := json.Marshal(map[string]any{"operationName": op, "query": query, "variables": vars})
 	if err != nil {
-		return pipeFail(op, "decode", "", err)
+		return 0, pipeFail(op, "decode", "", err)
 	}
 	_, apiURL := c.pipeEndpoints()
 	for attempt := 0; ; attempt++ {
 		jwt, err := c.pipeToken(op, attempt > 0)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		req, err := http.NewRequest(http.MethodPost, apiURL, bytes.NewReader(payload))
 		if err != nil {
-			return pipeFail(op, "http", "", err)
+			return 0, pipeFail(op, "http", "", err)
 		}
 		req.Header.Set("Authorization", "Bearer "+jwt)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", userAgent)
 		resp, err := c.http.Do(req)
 		if err != nil {
-			return pipeFail(op, "network", "", classifyNet(err))
+			return 0, pipeFail(op, "network", "", classifyNet(err))
 		}
 		body, rerr := io.ReadAll(io.LimitReader(resp.Body, pipeMaxBody))
 		resp.Body.Close()
@@ -165,12 +183,13 @@ func (c *Client) pipe(op, query string, vars map[string]any, out any) error {
 			continue // stale token: sign in again once
 		}
 		if rerr != nil {
-			return pipeFail(op, "network", "", classifyNet(rerr))
+			return 0, pipeFail(op, "network", "", classifyNet(rerr))
 		}
 		var env struct {
 			Data   json.RawMessage `json:"data"`
 			Errors []struct {
 				Message    string `json:"message"`
+				Path       []any  `json:"path"`
 				Extensions struct {
 					Code string `json:"code"`
 				} `json:"extensions"`
@@ -178,30 +197,40 @@ func (c *Client) pipe(op, query string, vars map[string]any, out any) error {
 		}
 		if json.Unmarshal(body, &env) != nil {
 			if resp.StatusCode < 200 || resp.StatusCode > 299 {
-				return pipeFail(op, "http", fmt.Sprintf("HTTP %d", resp.StatusCode), nil)
+				return 0, pipeFail(op, "http", fmt.Sprintf("HTTP %d", resp.StatusCode), nil)
 			}
-			return pipeFail(op, "decode", "the response is not JSON", nil)
+			return 0, pipeFail(op, "decode", "the response is not JSON", nil)
 		}
-		if len(env.Errors) > 0 {
+		hasData := len(env.Data) > 0 && string(env.Data) != "null"
+		fieldErrors := 0
+		for _, e := range env.Errors {
+			if len(e.Path) > 0 {
+				fieldErrors++
+			}
+		}
+		if len(env.Errors) > 0 && !(partial && hasData && fieldErrors == len(env.Errors)) {
 			detail := env.Errors[0].Message
 			if code := env.Errors[0].Extensions.Code; code != "" {
 				detail = code + ": " + detail
 			}
-			return pipeFail(op, "graphql", detail, nil)
+			return 0, pipeFail(op, "graphql", detail, nil)
 		}
 		if resp.StatusCode < 200 || resp.StatusCode > 299 {
-			return pipeFail(op, "http", fmt.Sprintf("HTTP %d", resp.StatusCode), nil)
+			return 0, pipeFail(op, "http", fmt.Sprintf("HTTP %d", resp.StatusCode), nil)
 		}
-		if len(env.Data) == 0 || string(env.Data) == "null" {
-			return pipeFail(op, "decode", "the response has no data", nil)
+		if !hasData {
+			return 0, pipeFail(op, "decode", "the response has no data", nil)
+		}
+		if fieldErrors > 0 {
+			odlog.Debug("deezer pipe %s: %d entries could not be resolved (first: %s)", op, fieldErrors, env.Errors[0].Message)
 		}
 		if out == nil {
-			return nil
+			return fieldErrors, nil
 		}
 		if err := json.Unmarshal(env.Data, out); err != nil {
-			return pipeFail(op, "decode", "unexpected response shape", err)
+			return 0, pipeFail(op, "decode", "unexpected response shape", err)
 		}
-		return nil
+		return fieldErrors, nil
 	}
 }
 

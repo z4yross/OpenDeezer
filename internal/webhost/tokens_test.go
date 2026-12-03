@@ -486,6 +486,7 @@ var apiRoutes = []struct {
 	{"GET", "/api/artist/1/top", true, false},
 	{"GET", "/api/mix/track/1", true, false},
 	{"GET", "/api/mix/artist/1", true, false},
+	{"GET", "/api/podcast/1", true, false},
 	{"GET", "/api/podcast/1/episodes", true, false},
 	{"GET", "/api/lyrics/1", true, false},
 	{"GET", "/api/track/1", true, true},
@@ -539,6 +540,7 @@ var apiRoutes = []struct {
 	{"POST", "/api/queue/remove", true, false},
 	{"POST", "/api/queue/move", true, false},
 	{"POST", "/api/queue/jump", true, false},
+	{"POST", "/api/queue/more", true, false},
 	// engine: settings and the rest
 	{"GET", "/api/settings", true, false},
 	{"PATCH", "/api/settings", false, false},

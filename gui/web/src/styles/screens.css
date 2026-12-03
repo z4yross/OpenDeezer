@@ -691,8 +691,20 @@
 
 /* ---------- Podcasts ---------- */
 
-.podcasts .tile-grid {
-  margin-bottom: 22px;
+.podcasts section {
+  margin-bottom: 26px;
+}
+
+/* A heading with something to press at the other end of its line. */
+.section-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.section-line .text-btn {
+  color: var(--text-dim);
 }
 
 .episodes .row {
@@ -701,8 +713,55 @@
   padding: 10px 6px;
 }
 
+.episodes .row-hit {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  max-width: 100%;
+}
+
+/* The playing episode keeps the row's shape; its title and bar say which one it is. */
+.episodes .row.is-current {
+  background: var(--fill-hover);
+}
+
+/* The show's name is a link of its own, above the stretched title. */
+.episode-show {
+  position: relative;
+  z-index: 1;
+}
+
 .episode-progress {
   font-size: var(--fs-small);
+}
+
+.podcast-show .actions {
+  margin-bottom: 16px;
+}
+
+.podcast-about {
+  max-width: 68ch;
+  color: var(--text-dim);
+}
+
+.podcast-about p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.podcast-about p.is-folded {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+.podcast-about .text-btn {
+  margin-top: 4px;
+  color: var(--text);
 }
 
 /* ---------- History ---------- */
@@ -1269,6 +1328,30 @@
 
 .app[data-bp='mobile'] .album .pill {
   padding: 8px 10px;
+}
+
+/* Show names are often one long word. */
+.podcast-show h1 {
+  overflow-wrap: anywhere;
+}
+
+/* Episode titles are sentences: two lines on a phone before they are cut. */
+.app[data-bp='mobile'] .episodes .row-hit {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  line-height: 1.2;
+}
+
+.app[data-bp='mobile'] .podcast-show .actions {
+  margin-bottom: 12px;
+}
+
+.app[data-bp='mobile'] .podcast-about {
+  margin-bottom: 14px;
+  font-size: var(--fs-small);
 }
 
 .app[data-bp='mobile'] .tracklist .row {

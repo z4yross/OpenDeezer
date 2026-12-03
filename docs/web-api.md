@@ -296,10 +296,11 @@ WebLoginStatus {
 | GET | `/api/artist/{id}/top` | `{"tracks":[Track]}` |
 | GET | `/api/mix/track/{id}` | `{"tracks":[Track]}` (song radio; the seed is first) |
 | GET | `/api/mix/artist/{id}` | `{"tracks":[Track]}` (artist radio) |
-| GET | `/api/podcast/{id}/episodes` | `{"episodes":[Episode]}` |
+| GET | `/api/podcast/{id}` | `{"podcast":Podcast,"available":bool}`, one show by id (`episodeCount` is 0 here); `available` is `false` for a show Deezer has disabled |
+| GET | `/api/podcast/{id}/episodes` | `{"episodes":[Episode]}`, the whole list, newest first; `podcastName` and often `artworkUrl` are empty here, take them from the show. Empty for a disabled show |
 | GET | `/api/podcasts/popular` | `{"podcasts":[Podcast]}`, Deezer's podcast chart (up to 50; `episodeCount` is 0 here) |
-| GET | `/api/podcasts/latest` | `{"episodes":[Episode]}`, the newest episodes of the followed shows, newest first (up to 20) |
-| GET | `/api/podcasts/progress` | `{"progress":[{"episode":Episode,"positionMs":N,"played":bool}]}`, where the account stopped in each episode it started (up to 100) |
+| GET | `/api/podcasts/latest` | `{"episodes":[Episode]}`, the newest episodes of the followed shows, newest first (up to 20); episodes Deezer no longer serves are left out |
+| GET | `/api/podcasts/progress` | `{"progress":[{"episode":Episode,"positionMs":N,"played":bool}]}`, where the account stopped in each episode it started (up to 100 bookmarks read; those of episodes Deezer no longer serves are left out) |
 | GET | `/api/lyrics/{trackId}` | `{"plain":"...","synced":[{"timeMs","text"}],"isSynced":bool}` |
 | GET | `/api/track/{id}` | `{"id","title","artist","album","coverUrl","durationMs"}` (the `track` of `NowPlaying`); `404 {"error":"no_such_track"}` |
 | GET | `/api/album/{id}/header` | `Header`; `404 {"error":"no_such_album"}` |
@@ -346,29 +347,56 @@ asked.
 | PUT / DELETE | `/api/playlists/{id}/tracks/{trackId}` | | add / remove a track |
 
 **Podcast library.** The podcast routes (`/api/library/podcasts`,
-`/api/podcasts/*`) need a session. Where they get their data:
+`/api/podcasts/*`, `/api/podcast/{id}`) need a session. Where they get their data:
 
 - `GET /api/podcasts/popular`: Deezer's public API (`/chart/0/podcasts`).
+- `GET /api/podcast/{id}`: Deezer's public API (`/podcast/{id}`). It needs a
+  session like the others; an id Deezer does not know is answered with the
+  generic `500`.
+- `GET /api/podcast/{id}/episodes`: Deezer's public API
+  (`/podcast/{id}/episodes`). If that list is empty while it reports a
+  non-zero `total`, the GraphQL API is asked (`GetPodcastEpisodes`) for the
+  newest 900 episodes in one request: its cursors do not work, so it cannot
+  be paged.
 - `GET /api/library/podcasts`: Deezer's GraphQL API (`pipe.deezer.com`,
-  operation `GetFavoritePodcasts`); if that fails, the public API
-  (`/user/{id}/podcasts`), which only answers for a public profile.
+  operation `GetFavoritePodcasts`); if that fails or cannot describe every
+  followed show, the public API (`/user/{id}/podcasts`), which only answers
+  for a public profile. If the public API fails too, the shows the GraphQL
+  API did describe are returned.
 - follow / unfollow, `latest` and `progress`: the GraphQL API only
   (`AddPodcastToFavorite`, `RemovePodcastFromFavorite`,
   `GetLatestPodcastEpisodes`, `GetPodcastEpisodeBookmarks`). `latest` then
-  looks each episode up in the public API; an episode whose lookup fails
-  comes back with `id` and `releaseDate` only.
+  describes the episodes in one more GraphQL call
+  (`GetPodcastEpisodesByIds`), or one public lookup per episode if that call
+  fails; an episode that cannot be described is left out.
+
+**Disabled shows.** Deezer can disable a show and leave it in the account's
+followed list, latest episodes and bookmarks. For such a show the public API
+answers `"available": false` and an empty episode list with a non-zero
+`total`, and the GraphQL API answers `Podcast does not exist`; its episodes
+cannot be listed or played through any API. The GraphQL API returns the
+entries that point at it as `null` next to an error for each one. Those
+entries are skipped and the rest of the list is returned (before, one such
+bookmark made `progress` answer `502`). The show itself stays in
+`GET /api/library/podcasts` when the public API can list it, so that it can
+be unfollowed; `GET /api/podcast/{id}` reports it with `"available": false`.
 
 The GraphQL API is signed in to with a short-lived token that
 `auth.deezer.com` issues for the session cookie; the cookie is sent to that
 host only. A failed GraphQL call answers
 `502 {"error":"deezer pipe <Operation>: <class> error"}`, where the class is
 `network`, `auth`, `http`, `decode` or `graphql`, and the server's own reason
-is written to the log. These operations are not part of a documented API and
-have not been validated against a live account in this code base; the 502
-text and the log say which one fails if Deezer changes them.
+is written to the log. These operations are not part of a documented API.
+The queries were checked against a live account; the two follow mutations
+were only checked against the schema. The 502 text and the log say which one
+fails if Deezer changes them.
 
 `progress` is read-only: playing an episode through this API neither resumes
-at `positionMs` nor updates it on Deezer.
+at `positionMs` nor updates it on Deezer. A client can resume by itself:
+play the episode, then `POST /api/player/seek` to `positionMs`. Writing the
+position back would use the GraphQL mutations `bookmarkPodcastEpisode`
+(`episodeId`, `offset` in seconds) and `markAsPlayedPodcastEpisode`
+(`episodeId`), which exist in the schema and are not called by the engine.
 
 ### History (machine-local listening log)
 
@@ -463,9 +491,10 @@ QueueSource {
 
 **Endless sources.** A queue started with `play` from `flow`, `mixTrackId` or
 `mixArtistId` remembers that source, and the engine keeps it going: whenever
-fewer than 3 tracks are left to play it fetches another batch and appends it.
+fewer than 10 tracks are left to play it fetches another batch and appends it.
 This happens in the engine, so it works with no UI open and for every
-controller.
+controller. A client that shows the queue can ask for the next batch earlier
+with `POST /api/queue/more` (below), for a list that grows as it is scrolled.
 
 - Tracks already in the queue or recently trimmed from it are skipped. If
   the source returns nothing new three times in a row, older tracks are
@@ -508,6 +537,38 @@ read or change the engine queue or its source. Drop the ids it already has.
 | POST | `/api/queue/remove` | `{"index"}` | `400` for the playing row |
 | POST | `/api/queue/move` | `{"from","to"}` | Reorder; the cursor follows |
 | POST | `/api/queue/jump` | `{"index"}` | Play that row |
+| POST | `/api/queue/more` | | Ask the endless source for its next batch now; answers `QueueMore`, not the bare queue |
+
+**`POST /api/queue/more`** is for a queue view scrolled near its end. It runs
+the engine's own refill once, without waiting for the queue to be low, and
+answers when that is done (the request lasts as long as the fetch):
+
+```jsonc
+QueueMore {
+  "added": 12,          // tracks appended
+  "reason": "",         // why nothing was added; "" when added > 0
+  "retryAfterMs": 2000, // the engine does not fetch again before this; 0 when no wait is set
+  "queue": Queue        // the fresh queue body
+}
+```
+
+| `reason` | Meaning | What a client does |
+| --- | --- | --- |
+| `not_endless` | The queue has no endless source, or a party owns the queue (which ends the source) | Stop asking |
+| `unavailable` | Playback is on a Connect device | Stop asking |
+| `full` | 300 or more tracks are already waiting | Stop until the queue or its cursor changes |
+| `wait` | Less than 2 s since the last fetch, or the engine is backing off after a failure or an empty batch | Ask again after `retryAfterMs`, or when the queue changes |
+| `nothing_new` | The source answered, with nothing that is not already queued | Stop until the queue or its cursor changes |
+| `failed` | The fetch failed (logged by the engine, redacted) | The same |
+| `changed` | The queue was replaced while the batch was being fetched | Read `queue` and decide again |
+
+All of these are `200`: asking when there is nothing more is not an error.
+Logged out is `401` as everywhere. The request shares everything with the
+automatic refill: one fetch at a time, the same skipping of known tracks, the
+same 2 s gap and back-off (a request that fails or brings nothing new counts
+towards it), the same trim above 600 rows. It never changes what is playing.
+A `control` token may call it; a party guest may not (no queue route is on
+the guest allowlist).
 
 ### Audio and settings
 
@@ -693,7 +754,7 @@ Token {"id":"9f2c41d07ab35e18","label":"Home Assistant","scopes":["control","str
 
 | Scope | Reaches |
 | --- | --- |
-| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress` |
+| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress` |
 | `stream` | `GET /api/session`, `GET /api/now-playing`, `GET`/`HEAD /api/stream/{trackId}`, `POST /api/stream-url`, `GET /api/track/{id}` |
 | neither, ever | `POST /api/auth/login`, `logout`, the sign-in window; `PATCH /api/settings`, `/api/eq`, `/api/audio/devices`; library writes (likes, playlists); history; downloads; `/api/update`; everything under `/api/remote` and `/api/party`; `DELETE /api/session`; `POST /api/pair` |
 
@@ -1103,7 +1164,7 @@ faked by the API.
   radio browsing; charts are global only.
 - **Search:** one fixed page per kind; no pagination or type filter.
   Podcasts are a separate call.
-- **Podcasts:** search, episode lists, followed shows, the chart, latest
+- **Podcasts:** search, a show by id, episode lists, followed shows, the chart, latest
   episodes and progress (see Podcast library). No categories, and no
   recommendations other than the chart. Episodes play outside the queue; the
   engine does not resume at the saved position and does not write progress

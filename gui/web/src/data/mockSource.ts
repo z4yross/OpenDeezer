@@ -1,6 +1,6 @@
 /** The demo data, shaped as the screens load it. Everything answers at once. */
 import { player } from '../state/player';
-import { albumOf, artistOf, findAlbum, findArtist, findPlaylist, getTrack } from './catalog';
+import { albumOf, artistOf, findAlbum, findArtist, findPlaylist, getTrack, putTrack } from './catalog';
 import {
   albums,
   artists,
@@ -18,6 +18,7 @@ import {
   playlists,
   podcastEpisodes,
   podcastShows,
+  popularPodcasts,
   stations,
   tracks,
 } from './mock';
@@ -66,6 +67,23 @@ function albumView(album: Album): AlbumView {
   };
 }
 
+/** Follows last as long as the page; the demo starts with every show of its own list. */
+const followedShows = new Set(podcastShows.map((show) => show.id));
+
+// Episodes play through the same player as tracks, which looks them up by id.
+podcastEpisodes.forEach((episode) =>
+  putTrack({
+    id: episode.id,
+    title: episode.title,
+    artistId: '',
+    artistName: episode.showTitle,
+    albumTitle: '',
+    duration: (episode.durationMs ?? 0) / 1000,
+    cover: episode.cover,
+    kind: 'episode',
+  }),
+);
+
 export const mockSource: DataSource = {
   home: () => ({
     keepGoing: keepGoing.map(keepCard),
@@ -84,7 +102,7 @@ export const mockSource: DataSource = {
       tracks: tracks.filter((t) => has(t.title, artistOf(t).name, albumOf(t).title)),
       albums: albums.filter((a) => has(a.title, a.artistName)),
       playlists: playlists.filter((p) => has(p.title)),
-      podcasts: podcastShows.filter((p) => has(p.title)),
+      podcasts: [...podcastShows, ...popularPodcasts].filter((p) => has(p.title)),
     };
   },
 
@@ -162,12 +180,22 @@ export const mockSource: DataSource = {
   },
 
   podcasts: () => ({
-    showsTitle: 'Shows you follow',
-    shows: podcastShows,
-    episodesTitle: 'Episodes',
-    episodes: podcastEpisodes,
-    emptyText: '',
+    followed: podcastShows.filter((show) => followedShows.has(show.id)),
+    latest: podcastEpisodes.filter((episode) => followedShows.has(episode.showId ?? '')).slice(0, 6),
+    popular: popularPodcasts,
   }),
+
+  podcastShow(id) {
+    const show = [...podcastShows, ...popularPodcasts].find((s) => s.id === id);
+    if (!show) return null;
+    const episodes = podcastEpisodes.filter((episode) => episode.showId === id);
+    return { show: { ...show, status: plural(episodes.length, 'episode') }, followed: followedShows.has(id), episodes };
+  },
+
+  async setPodcastFollowed(id, followed) {
+    if (followed) followedShows.add(id);
+    else followedShows.delete(id);
+  },
 
   history: () => ({
     filters: [

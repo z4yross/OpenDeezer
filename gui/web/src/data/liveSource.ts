@@ -4,7 +4,7 @@
  * nothing here is made up to fill them.
  */
 import { ApiError, api } from '../api/client';
-import type { ApiHistoryEntry, ApiHistoryStats } from '../api/types';
+import type { ApiEpisodeProgress, ApiHistoryEntry, ApiHistoryStats } from '../api/types';
 import { player } from '../state/player';
 import { findAlbum, findPlaylist, putAlbum, putPlaylist, putTrack } from './catalog';
 import { formatAgo, formatMinutes, plural } from './format';
@@ -37,8 +37,12 @@ const SEARCHES_KEY = 'opendeezer.recentSearches';
 const SHOWS_KEY = 'opendeezer.recentPodcasts';
 let searches = readList<string>(SEARCHES_KEY).filter((s) => typeof s === 'string');
 let shows = readList<PodcastShow>(SHOWS_KEY).filter((s) => s && typeof s.id === 'string');
-/** Shows seen in search results, so opening one knows its name and artwork. */
+/** Shows seen in a list (search, followed, the chart), so opening one knows its name and artwork at once. */
 const seenShows = new Map<string, PodcastShow>();
+const seen = (list: PodcastShow[]): PodcastShow[] => {
+  list.forEach((show) => seenShows.set(show.id, show));
+  return list;
+};
 
 /* ---------- helpers ---------- */
 
@@ -148,6 +152,12 @@ async function collection(
   return { kind, id, title: playlist.title, cover: playlist.cover, facts: [], tracks };
 }
 
+/** Where the account stopped in each episode it started. Deezer does not always answer this; then nothing is known. */
+async function episodeProgressById(signal: AbortSignal): Promise<Map<string, ApiEpisodeProgress>> {
+  const progress = await optional(api.podcastProgress(signal));
+  return new Map((progress ?? []).map((p) => [p.episode.id, p]));
+}
+
 /* ---------- the source ---------- */
 
 export const liveSource: DataSource = {
@@ -188,8 +198,7 @@ export const liveSource: DataSource = {
 
   async search(query, signal) {
     const [found, podcasts] = await Promise.all([api.search(query, signal), optional(api.searchPodcasts(query, signal))]);
-    const showList = (podcasts ?? []).map(toShow);
-    showList.forEach((show) => seenShows.set(show.id, show));
+    const showList = seen((podcasts ?? []).map(toShow));
     return {
       artists: (found.artists ?? []).map(toArtist),
       tracks: toTracks(found.tracks ?? []),
@@ -265,31 +274,49 @@ export const liveSource: DataSource = {
     };
   },
 
-  async podcasts(showId, signal) {
-    if (!showId) {
-      return {
-        showsTitle: 'Opened lately',
-        shows,
-        episodesTitle: 'Episodes',
-        episodes: [],
-        emptyText: 'No shows yet. Find one in Search, under Podcasts.',
-      };
-    }
-    const show = seenShows.get(showId) ?? shows.find((s) => s.id === showId);
-    const episodes = (await api.podcastEpisodes(showId, signal)).map((e) => toEpisode(e, show));
-    const title = show?.title || episodes[0]?.showTitle.split(' · ')[0] || 'Podcast';
-    if (episodes.length > 0) {
-      const entry: PodcastShow = {
-        id: showId,
-        title,
-        cover: show?.cover || episodes[0].cover,
-        status: show?.status ?? plural(episodes.length, 'episode'),
-        link: `/podcasts/${encodeURIComponent(showId)}`,
-      };
-      shows = [entry, ...shows.filter((s) => s.id !== showId)].slice(0, 12);
+  async podcasts(signal) {
+    // Three lists from three places (see "Podcast library" in docs/web-api.md); one failing leaves the others.
+    const calls = [api.followedPodcasts(signal), api.latestEpisodes(signal), api.popularPodcasts(signal)] as const;
+    const [followed, latest, popular] = await Promise.all([optional(calls[0]), optional(calls[1]), optional(calls[2])]);
+    // Nothing at all answered: that is an error to show and retry, not three empty lists.
+    if (!followed && !latest && !popular) await calls[2];
+    const progress = latest && latest.length > 0 ? await episodeProgressById(signal) : new Map<string, ApiEpisodeProgress>();
+    return {
+      followed: followed && seen(followed.map(toShow)),
+      // An episode whose lookup failed comes back with an id and a date only: nothing to show or play.
+      latest: latest && latest.filter((e) => e.title !== '').map((e) => toEpisode(e, undefined, progress.get(e.id))),
+      popular: popular && seen(popular.map(toShow)),
+    };
+  },
+
+  async podcastShow(showId, signal) {
+    const [wire, info, followed, progress] = await Promise.all([
+      api.podcastEpisodes(showId, signal),
+      optional(api.podcast(showId, signal)),
+      optional(api.followedPodcasts(signal)),
+      episodeProgressById(signal),
+    ]);
+    const mine = followed?.find((p) => p.id === showId);
+    const known = (info && toShow(info)) ?? (mine && toShow(mine)) ?? seenShows.get(showId) ?? shows.find((s) => s.id === showId);
+    const episodes = wire.map((e) => toEpisode(e, known, progress.get(e.id)));
+    const show: PodcastShow = {
+      id: showId,
+      title: known?.title || 'Podcast',
+      cover: known?.cover || episodes[0]?.cover || '',
+      status: plural(episodes.length, 'episode'),
+      link: `/podcasts/${encodeURIComponent(showId)}`,
+      description: known?.description,
+    };
+    if (known) {
+      // Remembered in this browser, so a reload still has a name and a picture when the show cannot be looked up.
+      shows = [show, ...shows.filter((s) => s.id !== showId)].slice(0, 12);
       writeList(SHOWS_KEY, shows);
     }
-    return { showsTitle: '', shows: [], episodesTitle: title, episodes, emptyText: 'This show has no episodes.' };
+    return { show, followed: followed ? mine !== undefined : undefined, episodes };
+  },
+
+  async setPodcastFollowed(showId, followed) {
+    await api.setPodcastFollowed(showId, followed);
   },
 
   async history(signal) {

@@ -152,17 +152,24 @@ export interface PodcastShow {
   status: string;
   /** Where the tile leads. */
   link: string;
+  /** What the show says about itself, when known. */
+  description?: string;
 }
 
 export interface PodcastEpisode {
   id: string;
   title: string;
+  /** Name of the show; empty when the list did not say. */
   showTitle: string;
+  /** The show, when the list names it: the row then links to it. */
+  showId?: string;
   cover: CoverRef;
+  /** "26 Dec 2023", when known. */
+  date?: string;
   length: string;
   /** Milliseconds, when known. The engine wants it to start an episode. */
   durationMs?: number;
-  /** Resume position. The engine keeps none, so it is absent there. */
+  /** Where the account stopped ("31 min left", "Played"). Absent when it never started or that cannot be told. */
   progressLabel?: string;
   /** 0..1 */
   progress?: number;

@@ -16,8 +16,7 @@ import (
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/webapi"
 )
 
-// podcastLatestLimit is how many episodes GET /api/podcasts/latest returns
-// (each one costs a metadata lookup).
+// podcastLatestLimit is how many episodes GET /api/podcasts/latest returns.
 const podcastLatestLimit = 20
 
 // podcastProgress is one entry of GET /api/podcasts/progress.
@@ -60,6 +59,20 @@ func (e *webEngine) PopularPodcasts() (any, error) {
 		return nil, err
 	}
 	return podcastList(c.PopularPodcasts())
+}
+
+func (e *webEngine) Podcast(id string) (any, error) {
+	c, err := session()
+	if err != nil {
+		return nil, err
+	}
+	p, err := c.PodcastInfo(id)
+	if err != nil {
+		return nil, err
+	}
+	// available is false for a show Deezer has disabled: it keeps its page
+	// but has no episodes in any API.
+	return map[string]any{"podcast": bridge.FromPodcast(p), "available": !p.Unavailable}, nil
 }
 
 func (e *webEngine) SetPodcastFollowed(podcastID string, followed bool) error {

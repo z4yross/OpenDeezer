@@ -173,6 +173,36 @@ func TestPopularPodcastsREST(t *testing.T) {
 	}
 }
 
+func TestPodcastInfoREST(t *testing.T) {
+	var asked string
+	c := newPipeClient(t, &pipeServer{rest: func(path string) string {
+		asked = path
+		return `{"id":2221842,"title":"One Show","description":"About it","available":true,"fans":12,
+ "picture":"https://cdn/p/1","picture_medium":"https://cdn/p/1m.jpg","type":"podcast"}`
+	}})
+	p, err := c.PodcastInfo("2221842")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked != "/podcast/2221842" {
+		t.Fatalf("asked %q", asked)
+	}
+	if p.ID != "2221842" || p.Name != "One Show" || p.Description != "About it" || p.ArtworkURL != "https://cdn/p/1m.jpg" || p.EpisodeCount != 0 {
+		t.Fatalf("podcast: %+v", p)
+	}
+	// An unknown id is an error, not an empty show.
+	c = newPipeClient(t, &pipeServer{rest: func(string) string {
+		return `{"error":{"type":"DataException","message":"no data","code":800}}`
+	}})
+	if _, err := c.PodcastInfo("1"); err == nil {
+		t.Fatal("a REST error envelope must fail")
+	}
+	c = newPipeClient(t, &pipeServer{rest: func(string) string { return `{}` }})
+	if _, err := c.PodcastInfo("1"); err == nil {
+		t.Fatal("an answer without an id must fail")
+	}
+}
+
 func TestFollowedPodcastsPipePagination(t *testing.T) {
 	ps := &pipeServer{reply: func(op string, n int, _ map[string]any) (int, string) {
 		if op != "GetFavoritePodcasts" {
@@ -283,22 +313,35 @@ func TestPodcastProgress(t *testing.T) {
 	}
 }
 
+const pipeLatestFixture = `{"data":{"me":{"rawLatestPodcastEpisodes":[
+  {"id":"1","publicationDate":"2025-07-01T10:00:00Z"},
+  {"id":"3","publicationDate":"2025-07-03T10:00:00Z"},
+  {"id":2,"publicationDate":"2025-07-02T10:00:00Z"},
+  {"id":null,"publicationDate":"2025-07-09T10:00:00Z"}]}}}`
+
+func gqlEpisodeJSON(id string) string {
+	return `{"id":"` + id + `","title":"E` + id + `","description":"d","duration":90,"publicationDate":"2025-07-0` + id + `T10:00:00.000Z",
+	  "cover":{"urls":["https://cdn/e` + id + `.jpg"]},"podcast":{"id":"642032","displayTitle":"Silicon Carne"}}`
+}
+
+// The newest episodes are described by one Pipe call; an episode of a disabled
+// show comes back null (with a field error) and is left out, and the next one
+// takes its place.
 func TestLatestPodcastEpisodes(t *testing.T) {
 	ps := &pipeServer{
-		reply: func(string, int, map[string]any) (int, string) {
-			return 200, `{"data":{"me":{"rawLatestPodcastEpisodes":[
-			  {"id":"1","publicationDate":"2025-07-01T10:00:00Z"},
-			  {"id":"3","publicationDate":"2025-07-03T10:00:00Z"},
-			  {"id":2,"publicationDate":"2025-07-02T10:00:00Z"},
-			  {"id":null,"publicationDate":"2025-07-09T10:00:00Z"}]}}}`
+		reply: func(op string, _ int, vars map[string]any) (int, string) {
+			if op == "GetLatestPodcastEpisodes" {
+				return 200, pipeLatestFixture
+			}
+			if ids, _ := vars["ids"].([]any); len(ids) != 3 || ids[0] != "3" || ids[1] != "2" || ids[2] != "1" {
+				t.Errorf("ids: %v", vars["ids"])
+			}
+			return 200, `{"errors":[{"message":"Podcast does not exist","type":"PodcastNotFoundError","path":["podcastEpisodesByIds",1,"podcast"]}],
+			  "data":{"podcastEpisodesByIds":[` + gqlEpisodeJSON("3") + `,null,` + gqlEpisodeJSON("1") + `]}}`
 		},
 		rest: func(path string) string {
-			if path == "/episode/2" { // one lookup fails: id and date survive
-				return `{"error":{"type":"DataException","message":"no data","code":800}}`
-			}
-			id := strings.TrimPrefix(path, "/episode/")
-			return `{"id":` + id + `,"title":"E` + id + `","duration":90,"release_date":"2025-07-0` + id + ` 10:00:00",
-			  "picture_medium":"https://cdn/e.jpg","podcast":{"id":642032,"title":"Silicon Carne"}}`
+			t.Errorf("unexpected public lookup %s", path)
+			return `{}`
 		},
 	}
 	c := newPipeClient(t, ps)
@@ -307,9 +350,184 @@ func TestLatestPodcastEpisodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0].ID != "3" || got[0].Title != "E3" || got[0].DurationMS != 90_000 ||
-		got[0].PodcastID != "642032" || got[0].PodcastName != "Silicon Carne" ||
-		got[1].ID != "2" || got[1].Title != "" || got[1].ReleaseDate != "2025-07-02T10:00:00Z" {
+		got[0].PodcastID != "642032" || got[0].PodcastName != "Silicon Carne" || got[0].ArtworkURL != "https://cdn/e3.jpg" ||
+		got[0].ReleaseDate != "2025-07-03T10:00:00.000Z" || got[1].ID != "1" {
 		t.Fatalf("latest: %+v", got)
+	}
+	if strings.Join(ps.ops, ",") != "GetLatestPodcastEpisodes,GetPodcastEpisodesByIds" {
+		t.Fatalf("calls: %v", ps.ops)
+	}
+	if got, err = c.LatestPodcastEpisodes(1); err != nil || len(got) != 1 || got[0].ID != "3" {
+		t.Fatalf("limit 1: %+v %v", got, err)
+	}
+}
+
+// When the batch lookup fails, each episode is looked up in the public API;
+// one that cannot be described is left out, never returned as a bare id.
+func TestLatestPodcastEpisodesPublicFallback(t *testing.T) {
+	ps := &pipeServer{
+		reply: func(op string, _ int, _ map[string]any) (int, string) {
+			if op == "GetLatestPodcastEpisodes" {
+				return 200, pipeLatestFixture
+			}
+			return 200, `{"errors":[{"message":"Cannot query field"}]}`
+		},
+		rest: func(path string) string {
+			if path == "/episode/2" {
+				return `{"error":{"type":"DataException","message":"no data","code":800}}`
+			}
+			id := strings.TrimPrefix(path, "/episode/")
+			return `{"id":` + id + `,"title":"E` + id + `","duration":90,"release_date":"2025-07-0` + id + ` 10:00:00",
+			  "picture_medium":"https://cdn/e.jpg","podcast":{"id":642032,"title":"Silicon Carne"}}`
+		},
+	}
+	c := newPipeClient(t, ps)
+	got, err := c.LatestPodcastEpisodes(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != "3" || got[0].PodcastName != "Silicon Carne" || got[1].ID != "1" {
+		t.Fatalf("latest: %+v", got)
+	}
+	// No latest episodes: no lookup at all.
+	ps = &pipeServer{reply: func(string, int, map[string]any) (int, string) {
+		return 200, `{"data":{"me":{"rawLatestPodcastEpisodes":[]}}}`
+	}}
+	c = newPipeClient(t, ps)
+	if got, err = c.LatestPodcastEpisodes(5); err != nil || got == nil || len(got) != 0 || len(ps.ops) != 1 {
+		t.Fatalf("empty: %+v %v %v", got, err, ps.ops)
+	}
+}
+
+// Seen on a live account: bookmarks of removed episodes come back as null
+// nodes next to field errors. The rest of the list is the answer.
+func TestPodcastProgressSkipsRemovedEpisodes(t *testing.T) {
+	c := newPipeClient(t, &pipeServer{reply: func(string, int, map[string]any) (int, string) {
+		return 200, `{"errors":[
+		  {"message":"PodcastEpisode does not exist","type":"PodcastEpisodeNotFoundError","path":["me","podcastEpisodeBookmarks","edges",1,"node"],"extensions":{"type":"PodcastEpisodeNotFoundError"}},
+		  {"message":"Podcast does not exist","type":"PodcastNotFoundError","path":["me","podcastEpisodeBookmarks","edges",2,"node","episode","podcast"]}],
+		 "data":{"me":{"podcastEpisodeBookmarks":{"edges":[
+		  {"cursor":"0","node":{"episode":` + gqlEpisodeJSON("3") + `,"position":31,"isPlayed":false}},
+		  {"cursor":"1","node":null},
+		  {"cursor":"2","node":null},
+		  {"cursor":"3","node":{"episode":` + gqlEpisodeJSON("1") + `,"position":0,"isPlayed":true}}],
+		  "pageInfo":{"hasNextPage":false,"endCursor":"3"}}}}}`
+	}})
+	got, err := c.PodcastProgress()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Episode.ID != "3" || got[0].PositionMS != 31_000 || got[0].Played ||
+		got[0].Episode.PodcastName != "Silicon Carne" || got[1].Episode.ID != "1" || !got[1].Played {
+		t.Fatalf("progress: %+v", got)
+	}
+	// An error that is not about one entry (no path) still fails, as does a
+	// field error that left no data.
+	for _, body := range []string{
+		`{"errors":[{"message":"Cannot query field x"}],"data":{"me":{"podcastEpisodeBookmarks":{"edges":[]}}}}`,
+		`{"errors":[{"message":"boom","path":["me"]}],"data":null}`,
+	} {
+		c = newPipeClient(t, &pipeServer{reply: func(string, int, map[string]any) (int, string) { return 200, body }})
+		if _, err := c.PodcastProgress(); err == nil {
+			t.Fatalf("must fail: %s", body)
+		} else if class, _ := IsPipeError(err); class != "graphql" {
+			t.Fatalf("class %q for %s", class, body)
+		}
+	}
+	// A mutation never accepts a partial answer.
+	c = newPipeClient(t, &pipeServer{reply: func(string, int, map[string]any) (int, string) {
+		return 200, `{"errors":[{"message":"Podcast does not exist","path":["addPodcastToFavorite"]}],"data":{"addPodcastToFavorite":{"podcast":{"id":"1"}}}}`
+	}})
+	if err := c.SetPodcastFollowed("1", true); err == nil {
+		t.Fatal("a mutation with errors must fail")
+	}
+}
+
+// A followed show Deezer has disabled is a null node in Pipe. The public list
+// still names it, so it wins; without it the Pipe list is the answer.
+func TestFollowedPodcastsWithDisabledShow(t *testing.T) {
+	partial := `{"errors":[{"message":"Podcast does not exist","path":["me","userFavorites","podcasts","edges",0,"node"]}],
+	 "data":{"me":{"userFavorites":{"podcasts":{"edges":[{"cursor":"963292","node":null},
+	  {"cursor":"1234","node":{"id":"1234","displayTitle":"Tech Weekly"}}],"pageInfo":{"hasNextPage":false,"endCursor":"1234"}}}}}}`
+	restOK := true
+	ps := &pipeServer{
+		reply: func(string, int, map[string]any) (int, string) { return 200, partial },
+		rest: func(string) string {
+			if !restOK {
+				return `{"error":{"type":"DataException","message":"no data","code":800}}`
+			}
+			return `{"data":[{"id":963292,"title":"Gone","available":false},{"id":1234,"title":"Tech Weekly","available":true}]}`
+		},
+	}
+	c := newPipeClient(t, ps)
+	got, err := c.FollowedPodcasts()
+	if err != nil || len(got) != 2 || got[0].ID != "963292" || !got[0].Unavailable || got[1].Unavailable {
+		t.Fatalf("public list expected: %+v %v", got, err)
+	}
+	restOK = false
+	got, err = c.FollowedPodcasts()
+	if err != nil || len(got) != 1 || got[0].ID != "1234" {
+		t.Fatalf("pipe list expected: %+v %v", got, err)
+	}
+}
+
+// The public episode list is the source; Pipe is asked only when that list is
+// empty while reporting a non-zero total.
+func TestPodcastEpisodesPipeFallback(t *testing.T) {
+	ps := &pipeServer{
+		reply: func(_ string, _ int, vars map[string]any) (int, string) {
+			if vars["podcastId"] != "7" || vars["first"] != float64(pipeEpisodesMax) {
+				t.Errorf("vars: %v", vars)
+			}
+			return 200, `{"data":{"podcast":{"episodes":{"edges":[{"node":` + gqlEpisodeJSON("3") + `},{"node":null},
+			  {"node":` + gqlEpisodeJSON("2") + `},{"node":` + gqlEpisodeJSON("1") + `}]}}}}`
+		},
+		rest: func(string) string { return `{"data":[],"total":46,"next":"https://api/podcast/7/episodes?index=100"}` },
+	}
+	c := newPipeClient(t, ps)
+	got, err := c.PodcastEpisodes("7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].ID != "3" || got[2].ID != "1" || got[0].Title != "E3" || got[0].PodcastID != "642032" {
+		t.Fatalf("episodes: %+v", got)
+	}
+	if strings.Join(ps.ops, ",") != "GetPodcastEpisodes" {
+		t.Fatalf("calls: %v", ps.ops)
+	}
+	// A disabled show: Pipe does not know it either. Empty list, no error.
+	ps = &pipeServer{
+		reply: func(string, int, map[string]any) (int, string) {
+			return 200, `{"errors":[{"message":"Podcast does not exist","type":"PodcastNotFoundError","path":["podcast"]}],"data":{"podcast":null}}`
+		},
+		rest: func(string) string { return `{"data":[],"total":46}` },
+	}
+	c = newPipeClient(t, ps)
+	if got, err = c.PodcastEpisodes("963292"); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("disabled show: %+v %v", got, err)
+	}
+	// Pipe unreachable: still an empty list rather than an error.
+	ps = &pipeServer{
+		reply: func(string, int, map[string]any) (int, string) { return 502, `bad gateway` },
+		rest:  func(string) string { return `{"data":[],"total":46}` },
+	}
+	c = newPipeClient(t, ps)
+	if got, err = c.PodcastEpisodes("7"); err != nil || len(got) != 0 {
+		t.Fatalf("pipe down: %+v %v", got, err)
+	}
+	// The public list has episodes, or is truly empty: Pipe is not asked.
+	for _, body := range []string{
+		`{"data":[{"id":5,"title":"E5","duration":60,"release_date":"2025-07-05 10:00:00"}],"total":1}`,
+		`{"data":[],"total":0}`,
+	} {
+		ps = &pipeServer{
+			reply: func(string, int, map[string]any) (int, string) { return 500, `` },
+			rest:  func(string) string { return body },
+		}
+		c = newPipeClient(t, ps)
+		if _, err = c.PodcastEpisodes("7"); err != nil || len(ps.ops) != 0 {
+			t.Fatalf("pipe must not be asked: %v %v", err, ps.ops)
+		}
 	}
 }
 
@@ -319,7 +537,7 @@ func TestPipeTokenLifecycleAndErrors(t *testing.T) {
 	ps := &pipeServer{jwtTTL: 10 * time.Second, reply: func(string, int, map[string]any) (int, string) { return 200, ok }}
 	c := newPipeClient(t, ps)
 	for i := 0; i < 2; i++ {
-		if _, err := c.followedPodcastsPipe(); err != nil {
+		if _, _, err := c.followedPodcastsPipe(); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -334,13 +552,13 @@ func TestPipeTokenLifecycleAndErrors(t *testing.T) {
 		return 200, ok
 	}}
 	c = newPipeClient(t, ps)
-	if _, err := c.followedPodcastsPipe(); err != nil || ps.logins != 2 || len(ps.ops) != 2 {
+	if _, _, err := c.followedPodcastsPipe(); err != nil || ps.logins != 2 || len(ps.ops) != 2 {
 		t.Fatalf("401 retry: err %v logins %d ops %v", err, ps.logins, ps.ops)
 	}
 	// Always rejected: an error after exactly one retry, no loop.
 	ps = &pipeServer{reply: func(string, int, map[string]any) (int, string) { return 401, `nope` }}
 	c = newPipeClient(t, ps)
-	_, err := c.followedPodcastsPipe()
+	_, _, err := c.followedPodcastsPipe()
 	if class, _ := IsPipeError(err); class != "http" || len(ps.ops) != 2 {
 		t.Fatalf("401 twice: %v ops %v", err, ps.ops)
 	}
@@ -357,7 +575,7 @@ func TestPipeTokenLifecycleAndErrors(t *testing.T) {
 			ps.reply = func(string, int, map[string]any) (int, string) { return 200, ok }
 		}
 		c := newPipeClient(t, ps)
-		_, err := c.followedPodcastsPipe()
+		_, _, err := c.followedPodcastsPipe()
 		class, isPipe := IsPipeError(err)
 		if !isPipe || class != strings.TrimSpace(want) {
 			t.Fatalf("%q: got %v (class %q)", want, err, class)

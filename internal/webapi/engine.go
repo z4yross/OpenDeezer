@@ -160,6 +160,28 @@ type QueueAddRequest struct {
 	Next    bool            `json:"next"`
 }
 
+// Reasons a POST /api/queue/more added nothing (QueueMoreResult.Reason).
+const (
+	MoreNotEndless  = "not_endless" // the queue has no endless source (or a party took it over)
+	MoreUnavailable = "unavailable" // no session, or playback is on a Connect device
+	MoreFull        = "full"        // enough tracks are already waiting
+	MoreWait        = "wait"        // too soon after the last fetch, or backing off
+	MoreNothingNew  = "nothing_new" // the source answered with nothing new
+	MoreFailed      = "failed"      // the fetch failed
+	MoreChanged     = "changed"     // the queue was replaced during the fetch
+)
+
+// QueueMoreResult is the body of POST /api/queue/more. Added is the number of
+// tracks appended; when it is 0, Reason says why. RetryAfterMS is how long the
+// engine waits before it fetches again (0 when no wait is set). Queue is the
+// fresh queue body, filled in by the handler.
+type QueueMoreResult struct {
+	Added        int    `json:"added"`
+	Reason       string `json:"reason"`
+	RetryAfterMS int64  `json:"retryAfterMs"`
+	Queue        any    `json:"queue"`
+}
+
 // Settings is the body of GET /api/settings.
 type Settings struct {
 	Quality      int    `json:"quality"` // 0 = MP3 128, 1 = MP3 320, 2 = FLAC
@@ -259,7 +281,9 @@ type Engine interface {
 	// {"podcasts":[Podcast]}, LatestPodcastEpisodes {"episodes":[Episode]}
 	// (newest episodes of the followed shows) and PodcastProgress
 	// {"progress":[{"episode":Episode,"positionMs":N,"played":bool}]}.
+	// Podcast returns {"podcast":Podcast,"available":bool}, one show by id.
 	FollowedPodcasts() (any, error)
+	Podcast(id string) (any, error)
 	SetPodcastFollowed(podcastID string, followed bool) error
 	PopularPodcasts() (any, error)
 	LatestPodcastEpisodes() (any, error)
@@ -301,6 +325,10 @@ type Engine interface {
 	QueueMove(from, to int) error
 	QueueJump(index int) error
 	QueueClear() error
+	// QueueMore asks the queue's endless source for its next batch now,
+	// through the engine's one refill path, and waits for it. A request that
+	// adds nothing is not an error: the result carries the reason.
+	QueueMore() (QueueMoreResult, error)
 
 	// Audio and settings. UpdateSettings receives a patch that already passed
 	// SettingsPatch.Validate; it must apply all of it or none of it.

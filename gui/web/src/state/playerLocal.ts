@@ -29,6 +29,8 @@ const SAVED_KEY = 'opendeezer.local.queue';
 /** A longer queue is not written to storage; it is taken from the engine again after a reload. */
 const SAVED_MAX_TRACKS = 1000;
 const SAVE_EVERY_S = 5;
+/** `loadMore` adds nothing while this many tracks are waiting (the engine's own limit for its queue). */
+const MORE_MAX_AHEAD = 300;
 
 /** What the lock screen's skip buttons jump by when the system names no offset. */
 const SKIP_S = 10;
@@ -103,6 +105,7 @@ function mirror(s: LocalState): void {
     queue: s.queue,
     index: s.index,
     currentId: s.queue[s.index] ?? '',
+    endless: flowSource,
     status: s.status,
     playing: s.status === 'playing' || s.status === 'loading',
     position: s.position,
@@ -340,7 +343,7 @@ function tracksOf(ref: PlayRef): Promise<ApiTrack[]> {
 /** The controls that mean "the player" (the rest, likes and the computer's sound settings, stay with the engine). */
 export type PlaybackActions = Pick<
   PlayerActions,
-  'tickMs' | 'toggle' | 'next' | 'prev' | 'seek' | 'tick' | 'playQueue' | 'playTrack' | 'play' | 'clearUpNext' | 'setVolume' | 'toggleShuffle' | 'toggleRepeat'
+  'tickMs' | 'toggle' | 'next' | 'prev' | 'seek' | 'tick' | 'playQueue' | 'playTrack' | 'play' | 'clearUpNext' | 'loadMore' | 'setVolume' | 'toggleShuffle' | 'toggleRepeat'
 >;
 
 export const localPlayer: PlaybackActions = {
@@ -408,6 +411,14 @@ export const localPlayer: PlaybackActions = {
 
   clearUpNext(): void {
     ensure().clearUpNext();
+  },
+
+  /** Flow only: the local copy of a mix ends where it ends. Read-only for the computer's queue. */
+  loadMore(): Promise<boolean> {
+    if (!active || !flowSource || !core) return Promise.resolve(false);
+    const s = core.getState();
+    if (s.queue.length - s.index - 1 >= MORE_MAX_AHEAD) return Promise.resolve(false);
+    return core.more().catch(() => false);
   },
 
   setVolume(volume: number): void {

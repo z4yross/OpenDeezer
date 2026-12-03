@@ -92,13 +92,13 @@ function Results({ found, scope, query }: { found: SearchView; scope: Scope; que
   const show = (s: Scope) => scope === 'all' || scope === s;
   const topArtist = found.artists[0];
   const trackLimit = scope === 'all' ? 4 : undefined;
-  // What the chosen tab would list. "Everything" does not list podcasts.
+  // What the chosen tab would list.
   const visible =
     (show('tracks') ? found.tracks.length : 0) +
     (show('artists') ? found.artists.length : 0) +
     (show('albums') ? found.albums.length : 0) +
     (show('playlists') ? found.playlists.length : 0) +
-    (scope === 'podcasts' ? found.podcasts.length : 0);
+    (show('podcasts') ? found.podcasts.length : 0);
   const nothing = Object.values(found).every((list) => list.length === 0);
 
   return (
@@ -195,11 +195,12 @@ function Results({ found, scope, query }: { found: SearchView; scope: Scope; que
           </div>
         </>
       )}
-      {scope === 'podcasts' && found.podcasts.length > 0 && (
+      {show('podcasts') && found.podcasts.length > 0 && (
         <>
-          <h2>Podcasts</h2>
+          <h2 className="search-section">Podcasts</h2>
           <div className="tile-grid">
-            {found.podcasts.map((podcast) => (
+            {/* "Everything" shows one row of shows; the Podcasts tab has them all. */}
+            {found.podcasts.slice(0, scope === 'all' ? 6 : undefined).map((podcast) => (
               <Link key={podcast.id} to={podcast.link} className="tile-link">
                 <Cover id={podcast.cover} radius={14} />
                 <b>{podcast.title}</b>

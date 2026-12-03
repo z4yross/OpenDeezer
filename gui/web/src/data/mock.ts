@@ -415,20 +415,42 @@ export const charts: ChartEntry[] = [
 
 /* ---------- podcasts ---------- */
 
+/** Shows the demo listener follows. */
 export const podcastShows: PodcastShow[] = [
-  { id: 'wax-and-wire', title: 'Wax & Wire', cover: 'c8', status: '2 new', link: '/podcasts' },
-  { id: 'low-end-club', title: 'Low End Club', cover: 'c5', status: '1 new', link: '/podcasts' },
-  { id: 'small-rooms', title: 'Small Rooms', cover: 'c3', status: 'Up to date', link: '/podcasts' },
-  { id: 'liner-notes-radio', title: 'Liner Notes Radio', cover: 'c7', status: 'Up to date', link: '/podcasts' },
-  { id: 'tape-hiss', title: 'Tape Hiss', cover: 'c9', status: 'Paused', link: '/podcasts' },
-  { id: 'slow-listening', title: 'Slow Listening', cover: 'c2', status: '4 new', link: '/podcasts' },
+  { id: 'wax-and-wire', title: 'Wax & Wire', cover: 'c8', status: '2 new', link: '/podcasts/wax-and-wire', description: 'Two record collectors visit the places where music still gets made by hand: pressing plants, tape rooms, one-person labels. Out every other week.' },
+  { id: 'low-end-club', title: 'Low End Club', cover: 'c5', status: '1 new', link: '/podcasts/low-end-club', description: 'A bass player and a producer take one bassline apart per episode and put it back together.' },
+  { id: 'small-rooms', title: 'Small Rooms', cover: 'c3', status: 'Up to date', link: '/podcasts/small-rooms', description: 'Nights in venues that hold fewer than two hundred people, told by those who play and work there.' },
+  { id: 'liner-notes-radio', title: 'Liner Notes Radio', cover: 'c7', status: 'Up to date', link: '/podcasts/liner-notes-radio', description: 'One album a week, read from its sleeve.' },
+  { id: 'tape-hiss', title: 'Tape Hiss', cover: 'c9', status: 'Paused', link: '/podcasts/tape-hiss', description: 'Home recordings, four-track stories and the noise that comes with them.' },
+  { id: 'slow-listening', title: 'Slow Listening', cover: 'c2', status: '4 new', link: '/podcasts/slow-listening', description: 'One record, played through, then talked about. No skipping.' },
 ];
 
+/** The demo's podcast chart: shows the listener does not follow. */
+export const popularPodcasts: PodcastShow[] = [
+  { id: 'the-b-side-hour', title: 'The B-Side Hour', cover: 'c4', status: 'Podcast', link: '/podcasts/the-b-side-hour', description: 'The songs that were left off the album, and why.' },
+  { id: 'soundcheck-daily', title: 'Soundcheck Daily', cover: 'c6', status: 'Podcast', link: '/podcasts/soundcheck-daily', description: 'Ten minutes of music news every weekday morning.' },
+  { id: 'crate-diggers', title: 'Crate Diggers', cover: 'c1', status: 'Podcast', link: '/podcasts/crate-diggers', description: 'Finds from flea markets and basements, played on air.' },
+  { id: 'after-the-encore', title: 'After the Encore', cover: 'c3', status: 'Podcast', link: '/podcasts/after-the-encore', description: 'Tour stories from the people who drive the van.' },
+  { id: 'modular-mornings', title: 'Modular Mornings', cover: 'c7', status: 'Podcast', link: '/podcasts/modular-mornings', description: 'A new patch every week, explained slowly.' },
+  { id: 'the-long-fade', title: 'The Long Fade', cover: 'c9', status: 'Podcast', link: '/podcasts/the-long-fade', description: 'Conversations about the last track of great albums.' },
+];
+
+const min = (minutes: number): number => minutes * 60_000;
+
+/** Newest first within each show. */
 export const podcastEpisodes: PodcastEpisode[] = [
-  { id: 'ep-1', title: 'The last pressing plant in the valley', showTitle: 'Wax & Wire', cover: 'c8', length: '48 min', progressLabel: '31 min left', progress: 0.36 },
-  { id: 'ep-2', title: 'Why the bass sounds like that', showTitle: 'Low End Club', cover: 'c5', length: '1 h 02', progressLabel: 'New', progress: 0 },
-  { id: 'ep-3', title: 'A night with the house band', showTitle: 'Small Rooms', cover: 'c3', length: '37 min', progressLabel: '5 min left', progress: 0.86 },
-  { id: 'ep-4', title: 'Field recording in the rain', showTitle: 'Wax & Wire', cover: 'c8', length: '52 min', progressLabel: 'New', progress: 0 },
+  { id: 'ep-1', title: 'The last pressing plant in the valley', showTitle: 'Wax & Wire', showId: 'wax-and-wire', cover: 'c8', date: '28 Nov 2026', length: '48 min', durationMs: min(48), progressLabel: '31 min left', progress: 0.36 },
+  { id: 'ep-2', title: 'Why the bass sounds like that', showTitle: 'Low End Club', showId: 'low-end-club', cover: 'c5', date: '27 Nov 2026', length: '1 h 02 min', durationMs: min(62) },
+  { id: 'ep-3', title: 'A night with the house band', showTitle: 'Small Rooms', showId: 'small-rooms', cover: 'c3', date: '24 Nov 2026', length: '37 min', durationMs: min(37), progressLabel: '5 min left', progress: 0.86 },
+  { id: 'ep-4', title: 'Field recording in the rain', showTitle: 'Wax & Wire', showId: 'wax-and-wire', cover: 'c8', date: '14 Nov 2026', length: '52 min', durationMs: min(52) },
+  { id: 'ep-5', title: 'Cutting a lacquer by hand', showTitle: 'Wax & Wire', showId: 'wax-and-wire', cover: 'c8', date: '31 Oct 2026', length: '44 min', durationMs: min(44), progressLabel: 'Played', progress: 1 },
+  { id: 'ep-6', title: 'Flatwounds, foam and the dead note', showTitle: 'Low End Club', showId: 'low-end-club', cover: 'c5', date: '13 Nov 2026', length: '55 min', durationMs: min(55), progressLabel: 'Played', progress: 1 },
+  { id: 'ep-7', title: 'The sound engineer who never left', showTitle: 'Small Rooms', showId: 'small-rooms', cover: 'c3', date: '10 Nov 2026', length: '41 min', durationMs: min(41) },
+  { id: 'ep-8', title: 'Side A: a debut and its sleeve', showTitle: 'Liner Notes Radio', showId: 'liner-notes-radio', cover: 'c7', date: '20 Nov 2026', length: '33 min', durationMs: min(33) },
+  { id: 'ep-9', title: 'Bouncing down to one track', showTitle: 'Tape Hiss', showId: 'tape-hiss', cover: 'c9', date: '2 Sep 2026', length: '29 min', durationMs: min(29) },
+  { id: 'ep-10', title: 'A record for a rainy Sunday', showTitle: 'Slow Listening', showId: 'slow-listening', cover: 'c2', date: '29 Nov 2026', length: '1 h 12 min', durationMs: min(72) },
+  { id: 'ep-11', title: 'The demo that beat the single', showTitle: 'The B-Side Hour', showId: 'the-b-side-hour', cover: 'c4', date: '26 Nov 2026', length: '58 min', durationMs: min(58) },
+  { id: 'ep-12', title: 'Monday: three releases to hear', showTitle: 'Soundcheck Daily', showId: 'soundcheck-daily', cover: 'c6', date: '30 Nov 2026', length: '11 min', durationMs: min(11) },
 ];
 
 /* ---------- downloads ---------- */

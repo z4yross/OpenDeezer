@@ -7,8 +7,14 @@ package main
 // refiller below appends another batch whenever fewer than endlessLowWater
 // tracks are left after the cursor, so playback never runs out and the next
 // track is always there for the preloader to arm. It runs in the engine, off
-// every audio and request path, so it works with the window hidden and for
-// every controller (web UI, phone remote, tokens).
+// every audio path, so it works with the window hidden and for every
+// controller (web UI, phone remote, tokens).
+//
+// A client that shows the queue can also ask for the next batch before the
+// queue is low (POST /api/queue/more, endlessMore): a list scrolled to its
+// end then keeps growing. That request runs the same step under the same
+// lock, gap and back-off; it only replaces the low-water test with a cap on
+// how many tracks may be waiting (endlessMaxAhead).
 //
 // Rules:
 //   - queue.Set clears the source, so anything that replaces or clears the
@@ -43,9 +49,14 @@ import (
 
 const (
 	// endlessLowWater: refill while fewer tracks than this are left to play.
-	// At 3 the fetch starts two tracks before the end, so the next track is
-	// in the queue (and preloaded) long before it is needed.
-	endlessLowWater = 3
+	// At 10 a queue on screen always shows a screenful of upcoming tracks, so
+	// it does not look like a list about to end, and a failing source has
+	// about half an hour of retries before playback would run out.
+	endlessLowWater = 10
+	// endlessMaxAhead: a requested refill (endlessMore) is refused while this
+	// many tracks or more are waiting. With the trim below it bounds the queue
+	// whatever a client asks for, and leaves room for played rows.
+	endlessMaxAhead = 300
 	// Queue growth cap: above endlessMaxQueue rows, already-played rows are
 	// dropped (oldest first) down to endlessTrimTo.
 	endlessMaxQueue = 600
@@ -170,6 +181,31 @@ func clearEndlessSource() bool {
 // endlessStep runs one refill check and returns how long to wait before the
 // next one when a retry is pending (0: wait for the next engine notification).
 func endlessStep() time.Duration {
+	return endlessRefill(false).wait
+}
+
+// endlessMore is a refill a client asked for: the next batch now, even though
+// the queue is not low. Everything else is endlessStep.
+func endlessMore() webapi.QueueMoreResult {
+	r := endlessRefill(true)
+	// The refiller may be waiting on a deadline this call moved.
+	kickEndless()
+	return webapi.QueueMoreResult{Added: r.added, Reason: r.reason, RetryAfterMS: r.wait.Milliseconds()}
+}
+
+// endlessOutcome is what one refill did. reason is "" when tracks were added
+// (and when an automatic check found nothing to do), else a webapi.More*
+// value. wait is the time before another fetch is allowed, when one is set.
+type endlessOutcome struct {
+	added  int
+	reason string
+	wait   time.Duration
+}
+
+// endlessRefill is the one refill path. requested is false for the refiller
+// (fetch only while the queue is low) and true for endlessMore (fetch unless
+// endlessMaxAhead tracks are already waiting).
+func endlessRefill(requested bool) endlessOutcome {
 	endlessMu.Lock()
 	defer endlessMu.Unlock()
 
@@ -184,26 +220,30 @@ func endlessStep() time.Duration {
 	queueMu.Unlock()
 
 	if !src.Endless() {
-		return 0
+		return endlessOutcome{reason: webapi.MoreNotEndless}
 	}
 	if partyActive() {
 		if clearEndlessSource() {
 			notifyControlState()
 		}
-		return 0
+		return endlessOutcome{reason: webapi.MoreNotEndless}
 	}
 	if c == nil || routedRemote() != nil {
-		return 0
+		return endlessOutcome{reason: webapi.MoreUnavailable}
 	}
 	if endless.gen != gen {
 		endless = endlessState{gen: gen}
 	}
-	if remaining >= endlessLowWater {
-		return 0
+	if requested {
+		if remaining >= endlessMaxAhead {
+			return endlessOutcome{reason: webapi.MoreFull}
+		}
+	} else if remaining >= endlessLowWater {
+		return endlessOutcome{}
 	}
 	now := endlessNow()
 	if now.Before(endless.retryAt) {
-		return endless.retryAt.Sub(now)
+		return endlessOutcome{reason: webapi.MoreWait, wait: endless.retryAt.Sub(now)}
 	}
 	// Flow is a fresh batch per call. A track mix continues from the last
 	// queued track; an artist mix does the same once it stops bringing
@@ -220,17 +260,20 @@ func endlessStep() time.Duration {
 		}
 		fresh, ok := endlessAppend(c, gen, ts, relaxed)
 		if !ok {
-			return 0 // the queue was replaced or the session ended meanwhile
+			// The queue was replaced or the session ended meanwhile.
+			return endlessOutcome{reason: webapi.MoreChanged}
 		}
 		added = len(fresh)
 	}
 	if added > 0 {
 		endless.fails, endless.stale = 0, 0
 		endless.retryAt = now.Add(endlessMinGap)
-		return endlessMinGap
+		return endlessOutcome{added: added, wait: endlessMinGap}
 	}
+	reason := webapi.MoreNothingNew
 	endless.fails++
 	if err != nil {
+		reason = webapi.MoreFailed
 		if endless.fails == 1 { // once per streak; the text may quote a URL
 			odlog.Warn("endless queue: %s refill failed: %s", src.Kind, webapi.Redact(err.Error()))
 		}
@@ -245,7 +288,7 @@ func endlessStep() time.Duration {
 		wait = endlessRetryMax
 	}
 	endless.retryAt = now.Add(wait)
-	return wait
+	return endlessOutcome{reason: reason, wait: wait}
 }
 
 // endlessAppend appends the tracks of a batch that are new to the queue and
