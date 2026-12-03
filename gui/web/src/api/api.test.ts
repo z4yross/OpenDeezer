@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ApiError, CLIENT_HEADER, SESSION_HEADER, createHttp } from './http.ts';
+import { ApiError, CLIENT_HEADER, SESSION_HEADER, createHttp, errorText } from './http.ts';
 import { TOKEN_KEY, clearToken, getToken, loadToken, saveToken, useTokenStore } from './token.ts';
 import type { TokenStore } from './token.ts';
 import { DRIFT_TOLERANCE_MS, nextAnchor, positionAt, sleepLabel, viewOf } from './reduce.ts';
@@ -133,6 +133,16 @@ test('a refusal that names its own delay is obeyed, within bounds', () => {
   assert.equal(retryDelay(1, Number.NaN), 1000);
   assert.equal(retryDelay(1, 5, 30_000, 30_000), 30_000);
   assert.equal(retryDelay(1, 45, 30_000, 30_000), 45_000);
+});
+
+test('a failed call said in one sentence', () => {
+  assert.equal(errorText(new ApiError(0, 'fetch failed')), 'The engine is not answering.');
+  assert.equal(errorText(new ApiError(401, 'login required')), 'Sign in to see this.');
+  assert.equal(errorText(new ApiError(502, 'bad gateway')), 'The engine could not load this.');
+  assert.equal(errorText(new ApiError(400, 'mix name taken')), 'Mix name taken.');
+  assert.equal(errorText(new ApiError(400, 'Already done!')), 'Already done!');
+  assert.equal(errorText(new ApiError(400, '  ')), 'That did not work.');
+  assert.equal(errorText(new Error('boom')), 'That did not work.');
 });
 
 test('a 503 with Retry-After from the event stream is an ApiError that carries the delay', async () => {

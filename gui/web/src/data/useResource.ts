@@ -1,6 +1,6 @@
 /** The active data source, and the hook screens load through. */
 import { useEffect, useMemo, useState } from 'react';
-import { ApiError, isAbort } from '../api/client';
+import { errorText, isAbort } from '../api/client';
 import { isMock, mockDelay } from '../api/config';
 import { waitFor } from './mockDelay';
 import { liveSource } from './liveSource';
@@ -19,17 +19,6 @@ export interface Resource<T> {
 }
 
 type Loader<T> = (signal: AbortSignal) => Load<T>;
-
-export function errorText(error: unknown): string {
-  if (error instanceof ApiError) {
-    if (error.unreachable) return 'The engine is not answering.';
-    if (error.unauthorized) return 'Sign in to see this.';
-    if (error.status >= 500) return 'The engine could not load this.';
-    const text = error.message.trim();
-    return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}` : 'That did not work.';
-  }
-  return 'That did not work.';
-}
 
 const never = new AbortController().signal;
 const noop = () => {};
