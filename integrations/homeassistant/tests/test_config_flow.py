@@ -16,6 +16,9 @@ from custom_components.opendeezer.api import (
     OpenDeezerForbiddenError,
 )
 from custom_components.opendeezer.const import (
+    CONF_AMBIENT_LIGHTS,
+    CONF_AMBIENT_TRANSITION,
+    CONF_AMBIENT_TURN_ON,
     CONF_STREAM_BASE_URL,
     CONF_STREAM_QUALITY,
     DOMAIN,
@@ -200,4 +203,7 @@ async def test_options_flow(
     assert setup_entry.options == {
         CONF_STREAM_QUALITY: "flac",
         CONF_STREAM_BASE_URL: "http://10.0.0.5:7655",
+        CONF_AMBIENT_LIGHTS: [],
+        CONF_AMBIENT_TURN_ON: False,
+        CONF_AMBIENT_TRANSITION: 2.0,
     }

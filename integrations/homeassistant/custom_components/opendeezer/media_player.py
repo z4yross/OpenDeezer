@@ -115,6 +115,21 @@ def _command[**P](
     return wrapper
 
 
+def device_info(coordinator: OpenDeezerCoordinator) -> DeviceInfo:
+    """Return the device every entity of one engine belongs to."""
+    entry = coordinator.config_entry
+    unique = entry.unique_id or entry.entry_id
+    return DeviceInfo(
+        identifiers={(DOMAIN, unique)},
+        name=entry.title,
+        manufacturer="OpenDeezer",
+        model="Desktop player",
+        sw_version=coordinator.version or None,
+        entry_type=DeviceEntryType.SERVICE,
+        configuration_url=f"http://{entry.data[CONF_HOST]}:{entry.data[CONF_PORT]}/",
+    )
+
+
 def node_to_browse_media(node: Node) -> BrowseMedia:
     """Convert a tree node for the entity's browser."""
     return BrowseMedia(
@@ -154,17 +169,7 @@ class OpenDeezerMediaPlayer(
         entry = coordinator.config_entry
         unique = entry.unique_id or entry.entry_id
         self._attr_unique_id = unique
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, unique)},
-            name=entry.title,
-            manufacturer="OpenDeezer",
-            model="Desktop player",
-            sw_version=coordinator.version or None,
-            entry_type=DeviceEntryType.SERVICE,
-            configuration_url=(
-                f"http://{entry.data[CONF_HOST]}:{entry.data[CONF_PORT]}/"
-            ),
-        )
+        self._attr_device_info = device_info(coordinator)
 
     # -- state -------------------------------------------------------------
 
