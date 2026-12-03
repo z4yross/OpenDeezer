@@ -211,9 +211,28 @@ export function ConnectStrip() {
 
 /* ---------- Settings ---------- */
 
+/**
+ * Pairing. Devices on the same Deezer account pair by themselves, so pairing with a code sits behind a small
+ * "Pair manually" disclosure, closed by default; an automatic pairing under way and a code pairing started here
+ * show without it. (Requests from other devices are RequestRows, always shown.)
+ */
 function PairBox({ status }: { status: ConnectStatus }) {
   const join = status.join;
   const busy = useConnect((v) => v.busy) === 'pair';
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const underWay = join.state === 'searching' || join.state === 'code';
+  if (!open && !underWay && !(join.state === 'failed' && !join.auto)) {
+    const joined = join.state === 'joined' ? (join.auto ? `Paired with ${join.peerName || 'your other device'} through your Deezer account. ` : `Paired with ${join.peerName || 'your other device'}. `) : '';
+    return (
+      <p className="panel-note connect-pair-more">
+        {joined}
+        <button type="button" className="text-btn" aria-expanded={false} aria-controls={panelId} onClick={() => setOpen(true)}>
+          Pair manually
+        </button>
+      </p>
+    );
+  }
   if (join.auto && (join.state === 'searching' || join.state === 'code')) {
     return (
       <div className="setting" role="status">
@@ -265,7 +284,7 @@ function PairBox({ status }: { status: ConnectStatus }) {
             : 'The pairing could not be saved.'
         : 'Your devices signed in to this Deezer account pair by themselves. If one does not show up, pair it with a 6-digit code.';
   return (
-    <div className="setting">
+    <div className="setting" id={panelId}>
       <div>
         <b>Pair with a code</b>
         <small>{note}</small>
@@ -273,6 +292,11 @@ function PairBox({ status }: { status: ConnectStatus }) {
       <button type="button" className="chip" disabled={busy} onClick={() => void connect.pair()}>
         Pair
       </button>
+      {open && (
+        <button type="button" className="chip" onClick={() => setOpen(false)} aria-expanded aria-controls={panelId}>
+          Close
+        </button>
+      )}
     </div>
   );
 }
