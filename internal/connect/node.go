@@ -787,7 +787,45 @@ func (n *Node) broadcast(m Message) {
 
 func (n *Node) helloMessage(re string) Message {
 	st := n.localState()
-	return Message{Type: TypeHello, Re: re, Hello: &Hello{Name: n.Name(), Kind: n.cfg.Kind, Version: n.cfg.Version}, State: &st}
+	hello := &Hello{Name: n.Name(), Kind: n.cfg.Kind, Version: n.cfg.Version}
+	if r := n.cfg.Store.RelayChoice(); r.URL != "" || r.At != 0 {
+		hello.Relay = &r
+	}
+	return Message{Type: TypeHello, Re: re, Hello: hello, State: &st}
+}
+
+// SetRelay stores the relay address (Store.SetRelay) and shares it with the
+// group's devices, which adopt it: the owner types it once. "" switches the
+// relay off on all of them.
+func (n *Node) SetRelay(addr string) error {
+	if err := n.cfg.Store.SetRelay(addr); err != nil {
+		return err
+	}
+	if n.Running() {
+		n.broadcast(n.helloMessage(""))
+	}
+	n.cfg.OnChange()
+	return nil
+}
+
+// adoptRelay takes the relay setting a device of the group shared, when it
+// is later than this device's.
+func (n *Node) adoptRelay(from DeviceID, r *RelaySetting) {
+	if r == nil {
+		return
+	}
+	ok, err := n.cfg.Store.AdoptRelay(*r)
+	switch {
+	case err != nil:
+		n.cfg.Logf("connect: relay setting of %s refused: %v", shortID(from), err)
+	case ok:
+		on := "off"
+		if r.URL != "" {
+			on = "on"
+		}
+		n.cfg.Logf("connect: relay setting taken from %s (relay %s)", shortID(from), on)
+		n.cfg.OnChange()
+	}
 }
 
 func (n *Node) greeting() []byte {
@@ -850,6 +888,7 @@ func (n *Node) handle(h Header, m *Message) {
 		n.peers[h.Sender] = p
 	}
 	var heard *State // the sender's player, when this message carries it
+	var shared *RelaySetting
 	restarted := known && p.session != h.Session
 	introduced := p.hello.Kind != ""
 	p.session, p.seen = h.Session, now
@@ -874,6 +913,7 @@ func (n *Node) handle(h Header, m *Message) {
 				}
 			}
 			p.hello = hello
+			shared = m.Hello.Relay
 		}
 		if m.State != nil {
 			p.state, p.stateAt, changed = m.State, now, true
@@ -919,6 +959,8 @@ func (n *Node) handle(h Header, m *Message) {
 		// Another device plays: if it started after this one, this one stops.
 		n.arbitrate(n.localState())
 	}
+
+	n.adoptRelay(h.Sender, shared)
 
 	// Introduce this device to one that did not know it (or restarted).
 	if m.Type == TypeHello && m.Re == "" && (!introduced || restarted) {
@@ -1147,8 +1189,11 @@ func (n *Node) loop(done chan struct{}) {
 			}
 		case <-tick.C:
 			if netTicks++; netTicks >= 30 {
-				// A new network: say "here" again for a while.
 				netTicks = 0
+				// Say hello again now and then: it carries the relay
+				// setting, for a device that missed its change.
+				n.broadcast(n.helloMessage(""))
+				// A new network: say "here" again for a while.
 				if fp := netFingerprint(); fp != netSeen {
 					netSeen = fp
 					n.en.openHereWindow()

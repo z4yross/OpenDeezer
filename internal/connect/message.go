@@ -78,6 +78,10 @@ type Hello struct {
 	Name    string `json:"name"`
 	Kind    string `json:"kind"` // desktop | phone | web
 	Version string `json:"version"`
+	// Relay is the sender's relay setting, shared with the group so the owner
+	// types the address once: a device adopts a later one (Store.AdoptRelay).
+	// It only travels sealed with the group's key. Nil from an older build.
+	Relay *RelaySetting `json:"relay,omitempty"`
 }
 
 // State is a compact snapshot of a device's player. It carries what another

@@ -38,6 +38,9 @@ type storeDoc struct {
 	// Relay is the relay address the owner set ("" when none), see
 	// relay_store.go.
 	Relay string `json:"relay,omitempty"`
+	// RelayAt is when Relay was set (Unix ms), here or on another device of
+	// the group that shared it.
+	RelayAt int64 `json:"relayAt,omitempty"`
 }
 
 // Store is what Connect keeps between runs: this device's id and name, the

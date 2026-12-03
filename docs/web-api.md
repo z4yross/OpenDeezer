@@ -1458,7 +1458,11 @@ other devices of the group on the relay now. `relayRoomKey` (while running) is
 the public key of the group's room on a relay (hex), for a relay that admits
 listed rooms only. It is not secret, and it changes with the group. Plain
 `ws://` is accepted only for a local or private address. A new address applies within seconds,
-without a restart.
+without a restart. The address is typed once: a device shares its relay
+setting, with the time it was set, in its `hello` to the group (sealed with
+the group's key, so never to an unpaired device; again every 30 s), and a
+device whose own setting is older (or none) adopts and stores it. Clearing it
+spreads the same way. At the same time, an address wins over none.
 
 Commands: `play` (a `PlayRequest`), `pause`, `resume`, `toggle`, `stop`,
 `next`, `prev`, `seek` `{"positionMs"}`, `volume` `{"volume"}`, `shuffle`

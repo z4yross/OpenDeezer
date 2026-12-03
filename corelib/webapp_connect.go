@@ -327,8 +327,13 @@ func (e *webEngine) ConnectUpdate(p webapi.ConnectPatch) error {
 		}
 	}
 	if p.Relay != nil {
-		// A running node picks the new address up within seconds.
-		if err := store.SetRelay(*p.Relay); err != nil {
+		// A running node picks the new address up within seconds, and shares
+		// it with the group's other devices, which adopt it.
+		set := store.SetRelay
+		if n != nil {
+			set = n.SetRelay
+		}
+		if err := set(*p.Relay); err != nil {
 			return webapi.BadRequestf("invalid relay address")
 		}
 	}
