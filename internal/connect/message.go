@@ -64,6 +64,11 @@ type Message struct {
 	Done     *TransferDone `json:"done,omitempty"`
 	// Error is a short machine-readable reason (TypeError).
 	Error string `json:"error,omitempty"`
+	// Result is what a command that has an answer answered (TypeAck of
+	// CmdInviteGet, CmdInviteClose; see ResultHandler). Absent from every
+	// other message, so an ack without one is the same bytes as before it
+	// existed; a device that predates it ignores it.
+	Result json.RawMessage `json:"result,omitempty"`
 }
 
 // Device kinds (Hello.Kind).
@@ -155,7 +160,26 @@ const (
 	// named in args ({"from":"<device id>"}): it then runs the hand-over
 	// itself (TypeTransferGet to that device, TypeTransferDone to everybody).
 	CmdTakeOver = "take_over"
+	// CmdInviteGet asks the recipient for its join link, so the owner's
+	// friends can join it from a browser: it turns joining on if it is off
+	// and answers an Invite in Message.Result. CmdInviteClose turns joining
+	// back off if the invite turned it on, and answers an Invite too. A
+	// device that predates them refuses them as unsupported.
+	CmdInviteGet   = "invite_get"
+	CmdInviteClose = "invite_close"
 )
+
+// Invite is the answer to CmdInviteGet and CmdInviteClose.
+type Invite struct {
+	// Enabled says whether joining is on on the device now.
+	Enabled bool `json:"enabled"`
+	// URL is the device's join link (http://<lan address>:<port>/join#k=...);
+	// QR is the same as a PNG data URL. Both empty while joining is off.
+	URL string `json:"url"`
+	QR  string `json:"qr"`
+	// Opened says the invite turned joining on.
+	Opened bool `json:"opened"`
+}
 
 // Command is one action on the recipient's player.
 type Command struct {
