@@ -5,7 +5,8 @@ import { useId } from 'react';
  * Lit from the right edge by the three inks of the playing cover, with film
  * grain inside the letter. Colours come from the --ink-N custom properties.
  */
-export function Logo({ size = 28, className }: { size?: number; className?: string }) {
+/** `bare` drops the dark app-icon tile: just the mark, for places where it stands on the page itself. */
+export function Logo({ size = 28, className, bare = false }: { size?: number; className?: string; bare?: boolean }) {
   const id = useId().replace(/:/g, '');
   const clip = `${id}-clip`;
   const blur = `${id}-blur`;
@@ -17,7 +18,7 @@ export function Logo({ size = 28, className }: { size?: number; className?: stri
       height={size}
       viewBox="0 0 240 240"
       aria-hidden="true"
-      style={{ borderRadius: '22.5%', flex: 'none', display: 'block' }}
+      style={{ borderRadius: bare ? undefined : '22.5%', flex: 'none', display: 'block' }}
     >
       <defs>
         <clipPath id={clip}>
@@ -34,7 +35,7 @@ export function Logo({ size = 28, className }: { size?: number; className?: stri
           <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  2.4 0 0 0 -.9" />
         </filter>
       </defs>
-      <rect width="240" height="240" fill="#0b0a16" />
+      {!bare && <rect width="240" height="240" fill="#0b0a16" />}
       <g clipPath={`url(#${clip})`}>
         <rect width="240" height="240" fill="#16132a" />
         <g filter={`url(#${blur})`}>
