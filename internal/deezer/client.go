@@ -1005,7 +1005,10 @@ type StreamPlan struct {
 // case) are surfaced as ErrNoFullMedia so PrepareStream can choose the 30 s
 // preview fallback only for those. Re-login is attempted only for non-transient
 // rejections (license token rotation etc).
-func (c *Client) resolveMediaURL(trackToken string) (urlStr, format string, err error) {
+//
+// quality is the preference (0..2) the format order is built from; the
+// account's entitlement caps it.
+func (c *Client) resolveMediaURL(trackToken string, quality int) (urlStr, format string, err error) {
 	licenseToken := c.licTok()
 	if licenseToken == "" || trackToken == "" {
 		return "", "", fmt.Errorf("missing license or track token")
@@ -1027,10 +1030,10 @@ func (c *Client) resolveMediaURL(trackToken string) (urlStr, format string, err 
 	canHQ, canHiFi := c.canHQ, c.canHiFi
 	c.mu.RUnlock()
 	var order []string
-	if atomic.LoadInt32(&c.quality) == QualityLossless && canHiFi {
+	if quality >= QualityLossless && canHiFi {
 		order = append(order, fflac)
 	}
-	if atomic.LoadInt32(&c.quality) >= QualityHigh && canHQ {
+	if quality >= QualityHigh && canHQ {
 		order = append(order, f320)
 	}
 	// Always-entitled full-track fallbacks (what a free account is served).
@@ -1166,12 +1169,35 @@ func (c *Client) trackPreview(trackID string) (string, error) {
 // resolveMediaURL are retried inside the resolver and, if still failing,
 // returned as-is — a premium user never gets a 30 s clip during a CDN hiccup.
 func (c *Client) PrepareStream(trackID string) (*StreamPlan, error) {
+	return c.prepareStream(trackID, -1)
+}
+
+// PrepareStreamAt is [Client.PrepareStream] at an explicit quality (0..2, see
+// the Quality constants) instead of the client's current preference, which it
+// leaves untouched. The account's entitlement caps it exactly as it caps the
+// preference: an unentitled FLAC or 320 request resolves to a lower MP3.
+func (c *Client) PrepareStreamAt(trackID string, quality int) (*StreamPlan, error) {
+	if quality < QualityNormal {
+		quality = QualityNormal
+	} else if quality > QualityLossless {
+		quality = QualityLossless
+	}
+	return c.prepareStream(trackID, quality)
+}
+
+// prepareStream resolves trackID; quality < 0 means the client's preference,
+// read when the media URL is resolved (and again on every Refresh).
+func (c *Client) prepareStream(trackID string, quality int) (*StreamPlan, error) {
 	if !c.LoggedIn() {
 		return nil, fmt.Errorf("not logged in")
 	}
 	tok, gain, err := c.trackToken(trackID)
 	if err == nil && tok != "" {
-		u, format, mErr := c.resolveMediaURL(tok)
+		q := quality
+		if q < 0 {
+			q = c.Quality()
+		}
+		u, format, mErr := c.resolveMediaURL(tok, q)
 		if mErr == nil {
 			// Refresh re-resolves a fresh signed URL for the same track when the
 			// CDN token expires mid-download; PrepareStream already retries the
@@ -1179,7 +1205,7 @@ func (c *Client) PrepareStream(trackID string) (*StreamPlan, error) {
 			// natural re-resolution path.
 			return &StreamPlan{
 				CDNURL: u, TrackID: trackID, Format: format, GainDB: gain, Encrypted: true,
-				Refresh: func() (*StreamPlan, error) { return c.PrepareStream(trackID) },
+				Refresh: func() (*StreamPlan, error) { return c.prepareStream(trackID, quality) },
 			}, nil
 		}
 		if !errors.Is(mErr, ErrNoFullMedia) {
