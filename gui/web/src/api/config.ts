@@ -13,7 +13,10 @@
  * switches that off.
  */
 
-const param = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('mock');
+import { parseMockDelay } from '../data/mockDelay';
+
+const query = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search);
+const param = query?.get('mock') ?? null;
 
 /** `?mock=0`: the engine and nothing else, also on the dev server. */
 export const engineOnly: boolean = param === '0';
@@ -23,6 +26,9 @@ export const engineOnly: boolean = param === '0';
  * loaded and never changed after that.
  */
 export let isMock: boolean = !engineOnly && (param === '1' || import.meta.env.VITE_MOCK === '1');
+
+/** `?mockDelay=MS`: how long the demo data takes to answer (see data/mockDelay.ts). 0 for at once. */
+export const mockDelay: number = parseMockDelay(query?.get('mockDelay'));
 
 /** True when the demo data was not asked for but stands in for an engine that did not answer (dev server only). */
 export let isFallback = false;

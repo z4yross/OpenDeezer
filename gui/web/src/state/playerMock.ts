@@ -18,6 +18,7 @@ import {
   streamFormat,
   tracks,
 } from '../data/mock';
+import { mockDelay } from '../api/config';
 import { demoBlocks } from './blocklist';
 import type { PlayerActions, PlayerState } from './store';
 import { moveItem, movedIndex } from './reorder';
@@ -59,7 +60,8 @@ export function startMockPlayer(): void {
   tracks.forEach(putTrack);
   playlists.forEach(putPlaylist);
   set({
-    queue: flowQueue,
+    // With `?mockDelay` the queue starts with the playing track alone and fills up late, as an engine's Flow does.
+    queue: mockDelay > 0 ? flowQueue.slice(0, 1) : flowQueue,
     index: 0,
     source: 'Flow',
     endless: true,
@@ -175,7 +177,7 @@ export const mockPlayer: PlayerActions = {
         const fresh = shuffled(tracks.filter((t) => t.kind !== 'episode' && !recent.has(t.id) && !demoBlocks(t.id)).map((t) => t.id)).slice(0, MORE_BATCH);
         if (fresh.length > 0) set({ queue: [...state.queue, ...fresh] });
         done(fresh.length > 0);
-      }, 500);
+      }, mockDelay > 0 ? mockDelay : 500);
     });
   },
 
