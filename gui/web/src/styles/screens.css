@@ -17,7 +17,7 @@
 .flow-now {
   display: grid;
   /* The cover gives way first when the window is short. */
-  grid-template-columns: min(320px, 36vh) minmax(0, 1fr);
+  grid-template-columns: min(320px, 36 * var(--vh)) minmax(0, 1fr);
   gap: 32px;
 }
 
@@ -116,7 +116,7 @@
 }
 
 .app[data-bp='large'] .flow-now {
-  grid-template-columns: min(420px, 40vh) minmax(0, 1fr);
+  grid-template-columns: min(420px, 40 * var(--vh)) minmax(0, 1fr);
   gap: 40px;
 }
 
@@ -139,7 +139,7 @@
 
 .flow-mobile-cover {
   /* The cover gives way first, so the controls stay on screen without scrolling on a short phone. */
-  width: clamp(96px, 100dvh - 632px, min(300px, 100%));
+  width: clamp(96px, 100 * var(--dvh) - 632px, min(300px, 100%));
   margin: 0 auto;
 }
 
@@ -1301,7 +1301,7 @@
     grid-column: 1;
     grid-row: 2 / 8;
     align-self: center;
-    width: clamp(110px, 100dvh - 180px, 300px);
+    width: clamp(110px, 100 * var(--dvh) - 180px, 300px);
     margin: 0;
   }
 

@@ -310,7 +310,7 @@
 }
 
 .pp-big .pp-qr {
-  width: min(360px, 70vw, 50vh);
+  width: min(360px, 70 * var(--vw), 50 * var(--vh));
   height: auto;
   aspect-ratio: 1;
 }

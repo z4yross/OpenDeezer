@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { apiBase, engineOnly, fallBackToMock, isMock } from './api/config';
 import { startDesktopShell } from './desktop/shell';
+import { startScale } from './scale';
 import { ApiError, createHttp } from './api/http';
 import './entry';
 import './styles/fonts.css';
@@ -38,6 +39,8 @@ async function devFallback(): Promise<void> {
 }
 
 async function start(): Promise<void> {
+  // Before anything is drawn: a big screen gets the whole UI zoomed (see scale.ts).
+  startScale();
   await devFallback();
   // After the demo data is settled: the demo never gets the desktop window's frame.
   startDesktopShell();

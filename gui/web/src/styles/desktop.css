@@ -24,7 +24,7 @@ html[data-shell='desktop'] .app[data-bp='mobile'] {
 }
 
 html[data-shell='desktop'] .solo {
-  padding-top: max(calc(var(--win-top) + 8px), 19vh);
+  padding-top: max(calc(var(--win-top) + 8px), 19 * var(--vh));
 }
 
 /* While the pointer is on a resize edge, everything shows the edge's cursor. */

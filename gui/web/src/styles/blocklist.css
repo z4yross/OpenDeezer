@@ -85,8 +85,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  max-height: 82vh;
-  max-height: 82dvh;
+  max-height: calc(82 * var(--dvh));
   padding: 14px 14px calc(16px + env(safe-area-inset-bottom));
   border-radius: var(--radius-sheet-mobile) var(--radius-sheet-mobile) 0 0;
   animation: nfm-rise 0.2s ease-out;

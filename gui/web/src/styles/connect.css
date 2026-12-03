@@ -63,8 +63,8 @@ button.connect-dev,
 }
 
 .chip-menu.connect-menu {
-  width: min(340px, 86vw);
-  max-width: min(340px, 86vw);
+  width: min(340px, 86 * var(--vw));
+  max-width: min(340px, 86 * var(--vw));
 }
 
 /* While another device is controlled: one strip on top of the screen. */

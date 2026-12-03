@@ -22,6 +22,7 @@ import { activeSummary, findEntry, genreChoices, newestFirst } from '../data/blo
 import type { BlockArt, BlockChoice, BlockEntry, BlockKind, BlockOptions } from '../data/blocklist';
 import type { Track } from '../data/types';
 import { useViewport } from '../hooks';
+import { layoutRect, layoutViewport } from '../scale';
 import { Link } from '../router';
 import { blocklist, genreImage, useBlockGenres, useBlocklist } from '../state/blocklist';
 import { useCurrentTrack } from '../state/player';
@@ -109,13 +110,14 @@ const GAP = 8;
  * sheet the button is in: a sheet clips what leaves it.
  */
 function placeMenu(button: DOMRect, alignRight: boolean, wantWidth: number, tallest: number): CSSProperties {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
+  // In layout pixels, the unit the style is written in (they differ when a big screen zooms the UI).
+  const { width: vw, height: vh } = layoutViewport();
   const width = Math.min(wantWidth, vw - 2 * EDGE);
   const wanted = alignRight ? button.right - width : button.left;
   const left = Math.min(Math.max(EDGE, wanted), vw - width - EDGE);
   // The dock floats over the bottom of the page: a dropdown stops above it.
-  const dock = document.querySelector('.dock')?.getBoundingClientRect();
+  const docked = document.querySelector('.dock');
+  const dock = docked && layoutRect(docked.getBoundingClientRect());
   const floor = dock && dock.height > 0 && dock.top > button.bottom ? dock.top : vh;
   const below = floor - button.bottom - GAP - EDGE;
   const above = button.top - GAP - EDGE;
@@ -138,7 +140,7 @@ function usePlacement(open: boolean, root: RefObject<HTMLElement | null>, menu: 
     }
     const update = () => {
       const button = root.current?.firstElementChild;
-      if (button) setStyle(place(button.getBoundingClientRect()));
+      if (button) setStyle(place(layoutRect(button.getBoundingClientRect())));
     };
     update();
     const onScroll = (e: Event) => {
