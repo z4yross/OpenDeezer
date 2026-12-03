@@ -1528,12 +1528,17 @@ stops, keeping its queue paused: two devices never play at once for longer
 than a state takes to arrive. A device that is still loading does not stop
 the one that plays (a failed hand-over leaves the music where it was), and a
 device shown offline is not listened to: cut off, a device keeps playing,
-and when the link is back the older start stops. A resume from this device's
-own controls (`POST /api/player/resume` or `/toggle`, the media notification)
-while another online device holds the session is a hand-over of that session
-here, not a restart of the queue this device last played; if the hand-over
-fails, this device's own queue resumes. A peer's `resume` command plays what
-the receiving device has.
+and when the link is back the older start stops. While another online device
+holds the session and nothing plays here, `POST /api/player/resume` and
+`/toggle` act on the session where it is: they are sent to that device as its
+`resume` or `toggle` (a resume is a new start there, with a new `activeAt`);
+only when it cannot be reached does this device resume its own queue. The
+device's system media controls (the media notification, the lock screen, a
+headset button) instead bring the session here (a hand-over) and play it, also
+when it was paused there. A peer's `resume` command plays what the receiving
+device has. A state also carries `seq`, which numbers the sender's reads of
+its player within one run: a state older than the one held (a state message
+overtaken by a command's answer) is dropped.
 
 **Off means closed.** With the switch off nothing listens. On, the device
 opens a UDP socket on port 7656 (rendezvous, multicast group

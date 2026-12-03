@@ -198,13 +198,15 @@ func TestConnectOnByDefault(t *testing.T) {
 	}
 }
 
-// peerPlayer is the other device of TestConnectEngineOverLAN: a player that
-// only records.
+// peerPlayer is the other device of the engine tests over the LAN: a player
+// that only records.
 type peerPlayer struct {
-	session json.RawMessage
-	adopted chan *connect.Transfer
-	release chan struct{}
-	status  atomic.Value // string; "paused" when unset
+	session   json.RawMessage
+	adopted   chan *connect.Transfer
+	release   chan struct{}
+	commands  chan string
+	snapshots atomic.Int32
+	status    atomic.Value // string; "paused" when unset
 }
 
 func (p *peerPlayer) State() connect.State {
@@ -214,13 +216,26 @@ func (p *peerPlayer) State() connect.State {
 	}
 	return connect.State{Status: s}
 }
-func (p *peerPlayer) Command(connect.PeerInfo, connect.Command) error {
+func (p *peerPlayer) Command(_ connect.PeerInfo, c connect.Command) error {
+	if p.commands != nil {
+		select {
+		case p.commands <- c.Name:
+		default:
+		}
+	}
+	switch c.Name {
+	case connect.CmdResume:
+		p.status.Store("playing")
+	case connect.CmdPause:
+		p.status.Store("paused")
+	}
 	return nil
 }
 func (p *peerPlayer) Queue() (*connect.Queue, error) {
 	return &connect.Queue{Tracks: json.RawMessage(`[]`)}, nil
 }
 func (p *peerPlayer) Snapshot() (*connect.Transfer, error) {
+	p.snapshots.Add(1)
 	return &connect.Transfer{Session: p.session}, nil
 }
 func (p *peerPlayer) Adopt(_ connect.PeerInfo, t *connect.Transfer) error {
@@ -229,16 +244,11 @@ func (p *peerPlayer) Adopt(_ connect.PeerInfo, t *connect.Transfer) error {
 }
 func (p *peerPlayer) Release(connect.PeerInfo) { p.release <- struct{}{} }
 
-// The engine's node and another device over the LAN transport on loopback:
-// on by default, paired with a code, then a command, a
-// hand-over to the engine and one away from it.
-func TestConnectEngineOverLAN(t *testing.T) {
-	if testing.Short() {
-		t.Skip("network")
-	}
-	r := newResumeRig(t)
-	h, _ := webTestEngine(t)
-	r.signIn("42")
+// pairedPhone starts the engine's node (on by default for the signed-in
+// user, named Desk) and a phone over the LAN transport on loopback, and pairs
+// them with a code. It returns the desk's id.
+func pairedPhone(t *testing.T, h http.Handler) (self string, phone *connect.Node, pp *peerPlayer) {
+	t.Helper()
 	p1, p2 := freeUDP(t), freeUDP(t)
 	lan := func(listen, announce int) func([connect.RoomSize]byte, connect.DeviceID) connect.Transport {
 		return func(room [connect.RoomSize]byte, self connect.DeviceID) connect.Transport {
@@ -272,14 +282,14 @@ func TestConnectEngineOverLAN(t *testing.T) {
 	if code != 200 || body["running"] != true || body["enabled"] != true {
 		t.Fatalf("on by default: %d %v", code, body)
 	}
-	self := body["device"].(map[string]any)["id"].(string)
+	self = body["device"].(map[string]any)["id"].(string)
 
 	store, err := connect.OpenStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	pp := &peerPlayer{adopted: make(chan *connect.Transfer, 1), release: make(chan struct{}, 1)}
-	phone, err := connect.NewNode(connect.Config{
+	pp = &peerPlayer{adopted: make(chan *connect.Transfer, 1), release: make(chan struct{}, 1), commands: make(chan string, 8)}
+	phone, err = connect.NewNode(connect.Config{
 		Store: store, UserID: "42", Kind: connect.KindPhone, DefaultName: "Phone", Handler: pp,
 		NewTransport: lan(p2, p1),
 	})
@@ -289,7 +299,7 @@ func TestConnectEngineOverLAN(t *testing.T) {
 	if err := phone.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer phone.Stop()
+	t.Cleanup(phone.Stop)
 
 	// Pairing: the phone asks, the desk shows the request, the owner types
 	// the code shown on the phone.
@@ -310,6 +320,20 @@ func TestConnectEngineOverLAN(t *testing.T) {
 		devs, _ := body["devices"].([]any)
 		return len(devs) == 2 && len(phone.Peers()) == 2
 	})
+	return self, phone, pp
+}
+
+// The engine's node and another device over the LAN transport on loopback:
+// on by default, paired with a code, then a command, a
+// hand-over to the engine and one away from it.
+func TestConnectEngineOverLAN(t *testing.T) {
+	if testing.Short() {
+		t.Skip("network")
+	}
+	r := newResumeRig(t)
+	h, _ := webTestEngine(t)
+	r.signIn("42")
+	self, phone, pp := pairedPhone(t, h)
 
 	// The phone controls the desk.
 	selfID, _ := connect.ParseDeviceID(self)
@@ -395,4 +419,61 @@ func freeUDP(t *testing.T) int {
 	}
 	defer c.Close()
 	return c.LocalAddr().(*net.UDPAddr).Port
+}
+
+// o51: the phone holds the session, paused (it played last). The desk's own
+// play button resumes it on the phone, where it is: no hand-over, nothing
+// pulled to the desk (a paused session pulled over arrived paused, and the
+// music never came back).
+func TestConnectResumeGoesToThePausedHolder(t *testing.T) {
+	if testing.Short() {
+		t.Skip("network")
+	}
+	r := newResumeRig(t)
+	h, _ := webTestEngine(t)
+	r.signIn("42")
+	prevHere := connectHereState
+	connectHereState = func() (bool, bool) { return true, false } // an idle player on the desk
+	t.Cleanup(func() { connectHereState = prevHere })
+	_, phone, pp := pairedPhone(t, h)
+
+	holder := func(playing bool) func() bool {
+		return func() bool {
+			a, ok := connectLive.Load().Active()
+			return ok && a.ID == phone.ID() && a.Playing == playing
+		}
+	}
+	// The phone played, then paused: it holds the session, paused.
+	pp.status.Store("playing")
+	phone.Publish()
+	wait(t, "the phone playing", holder(true))
+
+	for _, toggle := range []bool{false, true} {
+		pp.status.Store("paused")
+		phone.Publish()
+		wait(t, "the phone holding the session, paused", holder(false))
+		start := time.Now()
+		connectResume(toggle)
+		select {
+		case name := <-pp.commands:
+			want := connect.CmdResume
+			if toggle {
+				want = connect.CmdToggle
+			}
+			if name != want {
+				t.Fatalf("the phone got %q, want %q", name, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("toggle=%v: the phone was not told to resume", toggle)
+		}
+		t.Logf("toggle=%v: resume on the holder answered in %v", toggle, time.Since(start).Round(time.Microsecond))
+		if n := pp.snapshots.Load(); n != 0 {
+			t.Fatalf("the session was pulled to the desk (%d snapshots)", n)
+		}
+		if toggle {
+			pp.status.Store("playing") // the fake player acts on resume and pause only
+			phone.Publish()
+		}
+		wait(t, "the phone playing, holding the session", holder(true))
+	}
 }

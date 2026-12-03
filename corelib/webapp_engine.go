@@ -709,7 +709,7 @@ func withAudio(fn func()) error {
 }
 
 func (e *webEngine) Pause() error       { return withAudio(func() { DZPause() }) }
-// Resume and TogglePause continue the group's session here when another
+// Resume and TogglePause act on the group's session where it is when another
 // Connect device holds it (connectResume).
 func (e *webEngine) Resume() error      { return withAudio(func() { connectResume(false) }) }
 func (e *webEngine) TogglePause() error { return withAudio(func() { connectResume(true) }) }

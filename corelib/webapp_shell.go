@@ -262,9 +262,9 @@ func shellCommand(name string, arg int64) bool {
 	switch name {
 	case "play", "toggle":
 		if _, _, elsewhere := connectSessionElsewhere(); elsewhere {
-			// Another device holds the session: bring it here. A hand-over
-			// takes seconds; the media session does not wait for it.
-			go connectResume(name == "toggle")
+			// Another device holds the session: bring it here and play it.
+			// A hand-over takes seconds; the media session does not wait.
+			go connectSystemResume(name == "toggle")
 		} else if name == "play" {
 			DZResume()
 		} else {

@@ -460,21 +460,28 @@ func (e *webEngine) ConnectTransfer(from, to string) error {
 
 // ---- one session per group ----
 
-// connectSessionElsewhere reports the device to bring the group's session
-// from when this device's own controls resume: another device of the group,
-// online, holds it while nothing plays here. A resume here then continues
-// that session (a hand-over) instead of the queue this device last played,
-// so the group keeps one queue whichever device plays it.
+// connectHereState reports whether this device has an audio player and
+// whether it plays (or loads) now; tests replace it.
+var connectHereState = func() (ready, playing bool) {
+	p := curPlayer()
+	if p == nil {
+		return false, false
+	}
+	s := p.State()
+	return true, s == audio.Playing || s == audio.Loading
+}
+
+// connectResumeWait bounds a resume sent to the device holding the session.
+var connectResumeWait = 8 * time.Second
+
+// connectSessionElsewhere reports the device that holds the group's session
+// when it is another one: online, while nothing plays here.
 func connectSessionElsewhere() (*connect.Node, connect.DeviceID, bool) {
 	n := connectLive.Load()
 	if n == nil || !n.Running() || routedRemote() != nil {
 		return nil, connect.DeviceID{}, false
 	}
-	p := curPlayer()
-	if p == nil {
-		return nil, connect.DeviceID{}, false
-	}
-	if s := p.State(); s == audio.Playing || s == audio.Loading {
+	if ready, playing := connectHereState(); !ready || playing {
 		return nil, connect.DeviceID{}, false
 	}
 	a, ok := n.Active()
@@ -484,9 +491,37 @@ func connectSessionElsewhere() (*connect.Node, connect.DeviceID, bool) {
 	return n, a.ID, true
 }
 
+// connectResume is a resume (or a toggle) from this device's API: the app's
+// own play button. While another device holds the group's session, the
+// session stays where it is, as with Spotify: the command goes to that
+// device, which plays on (its resume is a new start there, so it holds the
+// session from then on). Only when that device cannot be reached does this
+// device resume what it has.
+func connectResume(toggle bool) {
+	if n, holder, ok := connectSessionElsewhere(); ok {
+		name := connect.CmdResume
+		if toggle {
+			name = connect.CmdToggle
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), connectResumeWait)
+		err := n.Command(ctx, holder, connect.Command{Name: name})
+		cancel()
+		if err == nil {
+			return
+		}
+		odlog.Info("connect: could not resume on the device holding the session, resuming here: %v", err)
+	}
+	if toggle {
+		DZTogglePause()
+	} else {
+		DZResume()
+	}
+}
+
 // connectPullSession brings the group's session here when another device
-// holds it (connectSessionElsewhere). It reports whether it did; when it
-// could not, the caller resumes what is here.
+// holds it (connectSessionElsewhere), and plays it: a session that was paused
+// there arrives paused, and is started here. It reports whether it did; when
+// it could not, the caller resumes what is here.
 func connectPullSession() bool {
 	n, from, ok := connectSessionElsewhere()
 	if !ok {
@@ -498,11 +533,17 @@ func connectPullSession() bool {
 		odlog.Info("connect: could not bring the session here, resuming this device's: %v", err)
 		return false
 	}
+	if ready, playing := connectHereState(); ready && !playing {
+		DZResume() // starts the adopted session at its position
+	}
 	return true
 }
 
-// connectResume is a resume (or a toggle) from this device's own controls.
-func connectResume(toggle bool) {
+// connectSystemResume is a resume (or a toggle) from this device's system
+// media controls: the notification, the lock screen, a headset button. Those
+// are pressed on this device to hear the music on it, so the group's session
+// comes here (a hand-over) and plays.
+func connectSystemResume(toggle bool) {
 	if connectPullSession() {
 		return
 	}
@@ -594,7 +635,7 @@ func (connectPlayer) run(c connect.Command) error {
 	case connect.CmdPause:
 		return e.Pause()
 	// A peer's resume plays what is here: never the hand-over of
-	// connectPullSession, which is for this device's own controls.
+	// connectPullSession, which is for this device's system controls.
 	case connect.CmdResume:
 		return withAudio(DZResume)
 	case connect.CmdToggle:
