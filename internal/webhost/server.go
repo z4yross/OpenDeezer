@@ -173,6 +173,9 @@ type Server struct {
 
 	// inviteSync and inviteLAN: an invite turned joining, LAN access on (invite.go).
 	inviteSync, inviteLAN bool
+	// inviteMu orders invites against the owner's switches (invite.go). Taken
+	// before mu, the join store's lock and the LAN lock.
+	inviteMu sync.Mutex
 
 	join joinStore // web-join.json
 	// joinBulk is above zero while many sessions are ended in one go: the join
@@ -718,14 +721,20 @@ func (s *Server) routes() http.Handler {
 
 	// ---- LAN access, the link, the devices (the desktop UI only) ----
 	handle("GET /api/remote", host, func(*http.Request, websession.Identity) (any, error) { return s.remoteInfo(), nil })
-	handle("POST /api/remote/lan", host, s.handleLAN)
-	handle("POST /api/remote/sync", host, s.handleSync)
-	handle("POST /api/remote/sync/regenerate", host, func(*http.Request, websession.Identity) (any, error) {
+	// The owner's switches: an invite opened from his phone becomes his to close.
+	owner := func(fn endpoint) endpoint {
+		return func(r *http.Request, id websession.Identity) (any, error) {
+			return s.ownerSwitch(func() (any, error) { return fn(r, id) })
+		}
+	}
+	handle("POST /api/remote/lan", host, owner(s.handleLAN))
+	handle("POST /api/remote/sync", host, owner(s.handleSync))
+	handle("POST /api/remote/sync/regenerate", host, owner(func(*http.Request, websession.Identity) (any, error) {
 		if err := s.syncRegenerate(); err != nil {
 			return nil, err
 		}
 		return s.remoteInfo(), nil
-	})
+	}))
 	handle("GET /api/remote/sessions", host, s.handleSessions)
 	handle("DELETE /api/remote/sessions", host, func(*http.Request, websession.Identity) (any, error) {
 		return map[string]int{"revoked": s.revokeDevices()}, nil
@@ -766,7 +775,7 @@ func (s *Server) routes() http.Handler {
 		rec := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		s.api.ServeHTTP(rec, r)
 		if rec.status < 300 {
-			s.syncOff()
+			_, _ = s.ownerSwitch(func() (any, error) { s.syncOff(); return nil, nil })
 		}
 	})))
 
@@ -898,7 +907,6 @@ func (s *Server) handleSync(r *http.Request, _ websession.Identity) (any, error)
 	if req.Enabled == nil {
 		return nil, badRequest("enabled is required")
 	}
-	s.forgetInvite()
 	if !*req.Enabled {
 		s.syncOff()
 		if keep, _ := s.tokens.keepLAN(); !keep {
@@ -1018,7 +1026,6 @@ func (s *Server) handleLAN(r *http.Request, id websession.Identity) (any, error)
 			return nil, badRequest("keep needs enabled")
 		}
 	}
-	s.forgetInvite()
 	if !*req.Enabled {
 		s.DisableLAN()
 		return s.remoteInfo(), nil

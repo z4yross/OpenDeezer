@@ -6,13 +6,18 @@ package webhost
 // code join with the ordinary device role and its allowlist. There is no other
 // role and no other link.
 //
-// The server remembers what the invite turned on, so that closing it turns
-// back off only that: a link the owner switched on by hand, or LAN access he
-// keeps on for integrations, stays as it was. The memory is not persisted: a
-// link opened by an invite survives a restart like any other, and is then the
-// owner's to switch off.
+// The server remembers what the invite turned on (inviteSync, inviteLAN), so
+// that closing it turns back off only that: a link the owner switched on by
+// hand, or LAN access he keeps on for integrations, stays as it was. The
+// memory is kept with the join state (web-join.json), so a restart in between
+// does not leave an invite that cannot be closed. The owner switching joining
+// or LAN access by hand, asking for a new link or signing out makes it his:
+// the memory is dropped (forgetInvite).
+//
+// inviteMu orders the invite against those switches: an open, a close and a
+// switch of the owner never interleave.
 
-// Invite is the answer to OpenInvite and CloseInvite.
+// Invite is the answer to OpenInvite, CloseInvite and InviteStatus.
 type Invite struct {
 	// Enabled says whether joining is on now.
 	Enabled bool `json:"enabled"`
@@ -20,13 +25,16 @@ type Invite struct {
 	// while joining or LAN access is off.
 	URL string `json:"url"`
 	QR  string `json:"qr"`
-	// Opened says the invite turned joining on (closing it turns it off).
+	// Opened says an invite turned joining on (closing it turns it off).
 	Opened bool `json:"opened"`
 }
 
 // OpenInvite turns joining on (and LAN access, which it needs) if it is off,
-// and returns the link.
+// and returns the link. A failure is an error whose text is a short code:
+// "no_lan_address", "lan_listen_failed" or "shutting_down".
 func (s *Server) OpenInvite() (Invite, error) {
+	s.inviteMu.Lock()
+	defer s.inviteMu.Unlock()
 	s.mu.Lock()
 	syncWasOn := s.syncKey != ""
 	s.mu.Unlock()
@@ -57,7 +65,10 @@ func (s *Server) OpenInvite() (Invite, error) {
 
 // CloseInvite turns off what OpenInvite turned on: joining (every device that
 // joined since is signed out) and LAN access, unless the owner keeps it on.
+// What the owner turned on stays on: the answer then says joining is enabled.
 func (s *Server) CloseInvite() Invite {
+	s.inviteMu.Lock()
+	defer s.inviteMu.Unlock()
 	s.mu.Lock()
 	syncOpened, lanOpened := s.inviteSync, s.inviteLAN
 	s.inviteSync, s.inviteLAN = false, false
@@ -72,12 +83,33 @@ func (s *Server) CloseInvite() Invite {
 		// Joining was the owner's (a link back from a restart whose
 		// listener had not come back): only the listener goes.
 		s.stopLANOnly()
+		s.persistJoin()
+	default:
+		s.persistJoin()
 	}
 	return s.invite()
 }
 
-// forgetInvite hands joining back to the owner: he switched it (or LAN
-// access) by hand, so closing an invite must not undo his choice.
+// InviteStatus is the invite as it is now, changing nothing: whether joining
+// is on, its link, and whether an invite turned it on.
+func (s *Server) InviteStatus() Invite {
+	s.inviteMu.Lock()
+	defer s.inviteMu.Unlock()
+	return s.invite()
+}
+
+// ownerSwitch runs fn, a change of joining or LAN access made by the owner,
+// after any invite under way, and hands joining back to him: closing an
+// invite must not undo his choice.
+func (s *Server) ownerSwitch(fn func() (any, error)) (any, error) {
+	s.inviteMu.Lock()
+	defer s.inviteMu.Unlock()
+	s.forgetInvite()
+	return fn()
+}
+
+// forgetInvite drops the memory of what an invite turned on. The caller
+// writes the join state afterwards (every switch does).
 func (s *Server) forgetInvite() {
 	s.mu.Lock()
 	s.inviteSync, s.inviteLAN = false, false
