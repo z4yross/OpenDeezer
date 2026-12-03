@@ -14,7 +14,7 @@ import { getTrack } from '../data/catalog';
 import type { CoverRef } from '../data/types';
 import { toLayout } from '../scale';
 import { player, usePlayer } from '../state/player';
-import { dragOffset, lockAxis, neighbours, releaseWay, skipOutcome, startsAtEdge, velocityOf } from '../state/swipe';
+import { coverAfterSkip, dragOffset, lockAxis, neighbours, releaseWay, skipIgnored, skipOutcome, startsAtEdge, velocityOf } from '../state/swipe';
 import type { Axis, Neighbours, Sample, SkipWay } from '../state/swipe';
 import { Cover } from './Cover';
 
@@ -22,8 +22,13 @@ import { Cover } from './Cover';
 const GAP_PX = 24;
 const OUT_MS = 260;
 const BACK_MS = 320;
-/** The longest the slid-out cover waits for the engine to change track before it comes back. */
-const WAIT_MS = 2500;
+/**
+ * The longest the slid-out cover waits for the new track before it comes back. A player that does nothing
+ * says so sooner (state/swipe.ts, coverAfterSkip and skipIgnored); this is for one that never answers.
+ */
+const WAIT_MS = 6000;
+/** After a drag, the click its release may bring is swallowed for this long. */
+const CLICK_MS = 400;
 
 interface Hold {
   pointerId: number;
@@ -55,6 +60,9 @@ export function CoverSwipe({ cover, radius, children }: CoverSwipeProps) {
   const hold = useRef<Hold | null>(null);
   /** Set by a drag, so the click that ends it does not open the album. */
   const dragged = useRef(false);
+  const draggedTimer = useRef(0);
+  /** Counts skips, so the late answer to one does not act on a later one. */
+  const skips = useRef(0);
   const [phase, setPhase] = useState<Phase>('idle');
   /** While the cover moves, its neighbours stay the ones it started with, whatever the queue does meanwhile. */
   const [frozen, setFrozen] = useState<Neighbours | null>(null);
@@ -107,19 +115,36 @@ export function CoverSwipe({ cover, radius, children }: CoverSwipeProps) {
 
   const skip = (way: SkipWay) => {
     const before = player.getState();
-    if (way === 'next') player.next();
-    else player.prev();
-    const after = player.getState();
-    // The same track from its start: the cover stays.
-    if (skipOutcome(before, after) === 'restarted' || reducedMotion()) return goBack();
+    const answer = way === 'next' ? player.next() : player.prev();
+    const later = answer instanceof Promise;
+    // A restart, or a player that did nothing and will not: the cover stays.
+    if (coverAfterSkip(skipOutcome(before, player.getState()), later) === 'back' || reducedMotion()) return goBack();
     const width = box.current?.offsetWidth ?? 0;
+    const mine = ++skips.current;
     setLeft({ from: before.currentId, slid: false });
     setPhase('out');
     place((way === 'next' ? -1 : 1) * (width + GAP_PX), OUT_MS);
+    // The engine answered and stayed where it was (the end of a shuffled round, say): the cover comes back now.
+    if (later) {
+      void answer.then(() => {
+        if (mine === skips.current && skipIgnored(before, player.getState())) goBack();
+      });
+    }
+  };
+
+  /** Lets go of the pointer without a skip: the cover goes back if it had moved. */
+  const drop = () => {
+    const h = hold.current;
+    hold.current = null;
+    if (h?.axis === 'x') {
+      dragged.current = false;
+      goBack();
+    }
   };
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (phase === 'out' || hold.current || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    window.clearTimeout(draggedTimer.current);
     dragged.current = false;
     if (startsAtEdge(e.clientX, window.innerWidth)) return;
     if (!live.canPrev && !live.canNext) return;
@@ -129,6 +154,8 @@ export function CoverSwipe({ cover, radius, children }: CoverSwipeProps) {
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const h = hold.current;
     if (!h || e.pointerId !== h.pointerId) return;
+    // A mouse or a pen let go somewhere this element did not hear of.
+    if (e.pointerType !== 'touch' && e.buttons === 0) return drop();
     const dx = toLayout(e.clientX - h.x);
     if (h.axis === 'pending') {
       h.axis = lockAxis(dx, toLayout(e.clientY - h.y));
@@ -154,9 +181,13 @@ export function CoverSwipe({ cover, radius, children }: CoverSwipeProps) {
     hold.current = null;
     if (h.axis !== 'x') return;
     // The click that may follow this release is swallowed (onClickCapture); a later one is not.
-    window.setTimeout(() => (dragged.current = false), 400);
+    window.clearTimeout(draggedTimer.current);
+    draggedTimer.current = window.setTimeout(() => (dragged.current = false), CLICK_MS);
+    // Where and when it was let go: a finger held still before letting go threw nothing.
+    const dx = toLayout(e.clientX - h.x);
+    h.samples.push({ x: dx, t: e.timeStamp });
     const way = releaseWay({
-      dx: h.dx,
+      dx,
       velocity: velocityOf(h.samples),
       width: box.current?.offsetWidth ?? 0,
       canPrev: sides.canPrev,
@@ -166,12 +197,25 @@ export function CoverSwipe({ cover, radius, children }: CoverSwipeProps) {
     else goBack();
   };
 
+  /** The browser took the pointer (a scroll), or the capture was lost: no skip. */
   const onPointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const h = hold.current;
-    if (!h || e.pointerId !== h.pointerId) return;
-    hold.current = null;
-    if (h.axis === 'x') goBack();
+    if (hold.current?.pointerId === e.pointerId) drop();
   };
+
+  /** Off the cover before the drag was decided: it was not a drag of the cover. */
+  const onPointerLeave = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (hold.current?.pointerId === e.pointerId && hold.current.axis === 'pending') hold.current = null;
+  };
+
+  /**
+   * This element's own capture was lost. A finger's implicit capture by the element it landed on goes when this
+   * one takes it over; that one bubbles up here too and means nothing.
+   */
+  const onLostPointerCapture = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.target === e.currentTarget) onPointerCancel(e);
+  };
+
+  useEffect(() => () => window.clearTimeout(draggedTimer.current), []);
 
   const onTransitionEnd = (e: TransitionEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget || e.propertyName !== 'transform') return;
@@ -194,6 +238,8 @@ export function CoverSwipe({ cover, radius, children }: CoverSwipeProps) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
+      onLostPointerCapture={onLostPointerCapture}
+      onPointerLeave={onPointerLeave}
       onTransitionEnd={onTransitionEnd}
       onDragStart={(e) => e.preventDefault()}
       onClickCapture={(e) => {

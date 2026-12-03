@@ -119,8 +119,12 @@ export interface PlayerActions {
   /** Milliseconds between two `tick` calls while playing. */
   tickMs: number;
   toggle(): void;
-  next(): void;
-  prev(): void;
+  /**
+   * Skip. A player that answers later (the engine, a refill of this browser's endless queue) hands back a
+   * promise, settled once the store shows the answer; one that has done all it will do hands back nothing.
+   */
+  next(): void | Promise<unknown>;
+  prev(): void | Promise<unknown>;
   seek(seconds: number): void;
   /** Called on a timer while playing; moves the position. */
   tick(): void;

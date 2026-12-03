@@ -744,13 +744,14 @@ export function createLocalPlayer(deps: LocalDeps) {
       else controls.play();
     },
 
-    next(): void {
+    /** A promise while more tracks are asked for: it settles once the next one is chosen (or none came). */
+    next(): void | Promise<void> {
       failures = 0;
       const next = nextIndex();
       if (next >= 0) return goTo(next, 0, true);
       if (!deps.refill || refillDry) return;
       const my = gen;
-      void refill().then(() => {
+      return refill().then(() => {
         if (my === gen && nextIndex() >= 0) goTo(nextIndex(), 0, true);
       });
     },

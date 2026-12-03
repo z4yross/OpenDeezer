@@ -385,10 +385,10 @@ export const localPlayer: PlaybackActions = {
     c.toggle();
   },
 
-  next(): void {
+  next(): void | Promise<void> {
     const c = ensure();
     c.unlock();
-    c.next();
+    return c.next();
   },
 
   prev(): void {

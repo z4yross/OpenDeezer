@@ -6,10 +6,12 @@ import {
   MIN_DISTANCE_PX,
   RUBBER_PX,
   SLOP_PX,
+  coverAfterSkip,
   dragOffset,
   lockAxis,
   neighbours,
   releaseWay,
+  skipIgnored,
   skipOutcome,
   startsAtEdge,
   velocityOf,
@@ -74,6 +76,20 @@ test('velocityOf measures the last stretch only', () => {
   assert.equal(velocityOf([{ x: 5, t: 10 }, { x: 9, t: 10 }]), 0);
 });
 
+test('velocityOf: a pause before letting go is no flick once the release is a sample', () => {
+  const moves = [
+    { x: 0, t: 0 },
+    { x: -40, t: 30 },
+    { x: -80, t: 60 },
+  ];
+  assert.ok(velocityOf(moves) <= -FLICK_PX_PER_MS);
+  // Held still for 250 ms, then released where it stood.
+  assert.equal(velocityOf([...moves, { x: -80, t: 310 }]), 0);
+  // Held 60 ms: what is left of the throw is too slow to count.
+  assert.ok(Math.abs(velocityOf([...moves, { x: -80, t: 120 }])) < FLICK_PX_PER_MS);
+  assert.equal(releaseWay({ width: 340, canPrev: true, canNext: true, dx: -80, velocity: velocityOf([...moves, { x: -80, t: 310 }]) }), null);
+});
+
 const base = { width: 340, canPrev: true, canNext: true };
 
 test('releaseWay skips past the distance threshold, either way', () => {
@@ -125,16 +141,18 @@ test('neighbours: the tracks on either side of the queue', () => {
   assert.deepEqual(neighbours(view({ index: 2, currentId: 'c' })), { canPrev: true, canNext: false, prevId: 'b', nextId: '' });
 });
 
-test('neighbours: repeat all wraps around, an endless queue always has a next', () => {
+test('neighbours: repeat all wraps forwards only, an endless queue always has a next', () => {
   assert.deepEqual(neighbours(view({ index: 2, currentId: 'c', repeatMode: 'all' })), { canPrev: true, canNext: true, prevId: 'b', nextId: 'a' });
-  assert.deepEqual(neighbours(view({ index: 0, currentId: 'a', repeatMode: 'all' })), { canPrev: true, canNext: true, prevId: 'c', nextId: 'b' });
+  // The engine does not go back from the first track, even on repeat all: no swipe there.
+  assert.deepEqual(neighbours(view({ index: 0, currentId: 'a', repeatMode: 'all' })), { canPrev: false, canNext: true, prevId: '', nextId: 'b' });
   assert.deepEqual(neighbours(view({ index: 2, currentId: 'c', endless: true })), { canPrev: true, canNext: true, prevId: 'b', nextId: '' });
   // One track on repeat has nothing to wrap to.
   assert.deepEqual(neighbours(view({ queue: ['a'], index: 0, currentId: 'a', repeatMode: 'all' })), { canPrev: false, canNext: false, prevId: '', nextId: '' });
 });
 
-test('neighbours: shuffle can skip but cannot tell what comes', () => {
+test('neighbours: shuffle can skip but cannot tell what comes, and never back from the first track', () => {
   assert.deepEqual(neighbours(view({ shuffle: true, index: 2, currentId: 'c' })), { canPrev: true, canNext: true, prevId: '', nextId: '' });
+  assert.deepEqual(neighbours(view({ shuffle: true, index: 0, currentId: 'a', repeatMode: 'all' })), { canPrev: false, canNext: true, prevId: '', nextId: '' });
 });
 
 test('neighbours: nothing playing, or a track outside the queue, cannot be swiped', () => {
@@ -144,9 +162,30 @@ test('neighbours: nothing playing, or a track outside the queue, cannot be swipe
   assert.deepEqual(neighbours(view({ queue: [], index: -1 })), none);
 });
 
+const at = (currentId: string, index: number, position: number) => ({ currentId, index, position });
+
 test('skipOutcome tells a change of track from a restart and from a wait', () => {
-  assert.equal(skipOutcome({ currentId: 'b', position: 40 }, { currentId: 'a', position: 0 }), 'changed');
-  assert.equal(skipOutcome({ currentId: 'b', position: 40 }, { currentId: 'b', position: 0 }), 'restarted');
-  assert.equal(skipOutcome({ currentId: 'b', position: 2 }, { currentId: 'b', position: 2 }), 'pending');
-  assert.equal(skipOutcome({ currentId: 'b', position: 0 }, { currentId: 'b', position: 0 }), 'pending');
+  assert.equal(skipOutcome(at('b', 1, 40), at('a', 0, 0)), 'changed');
+  // The same track again further down the queue is still a skip.
+  assert.equal(skipOutcome(at('b', 1, 40), at('b', 2, 0)), 'changed');
+  assert.equal(skipOutcome(at('b', 1, 40), at('b', 1, 0)), 'restarted');
+  assert.equal(skipOutcome(at('b', 1, 2), at('b', 1, 2)), 'pending');
+  assert.equal(skipOutcome(at('b', 1, 0), at('b', 1, 0)), 'pending');
+});
+
+test('coverAfterSkip: slides for a change or an answer to come, goes back for a restart or a refusal', () => {
+  assert.equal(coverAfterSkip('changed', false), 'slide');
+  assert.equal(coverAfterSkip('changed', true), 'slide');
+  assert.equal(coverAfterSkip('restarted', true), 'back');
+  assert.equal(coverAfterSkip('restarted', false), 'back');
+  // The demo or this browser at the end of a shuffled round: nothing happened, and nothing will.
+  assert.equal(coverAfterSkip('pending', false), 'back');
+  // The engine: its answer is on its way.
+  assert.equal(coverAfterSkip('pending', true), 'slide');
+});
+
+test('skipIgnored: the answer kept the same track at the same place', () => {
+  assert.equal(skipIgnored(at('b', 1, 4), at('b', 1, 5)), true);
+  assert.equal(skipIgnored(at('b', 1, 4), at('c', 2, 0)), false);
+  assert.equal(skipIgnored(at('b', 1, 4), at('b', 3, 0)), false);
 });

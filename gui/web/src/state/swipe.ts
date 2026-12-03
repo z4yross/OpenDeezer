@@ -126,36 +126,58 @@ export interface Neighbours {
 const NONE: Neighbours = { canPrev: false, canNext: false, prevId: '', nextId: '' };
 
 /**
- * What lies on either side of the playing track, as the transport buttons would go. Nothing does when the
- * track does not come from the queue (a podcast episode) or nothing plays.
+ * What lies on either side of the playing track, as every player would go (the engine's, this browser's, the
+ * demo's): a skip is offered only where none of them would refuse it at once. Back goes one step up the queue
+ * (the engine does not wrap back from the first track, even on repeat). Forwards goes down it, wraps on repeat
+ * all and asks for more in an endless queue. Under shuffle the next track cannot be told, and the end of a
+ * shuffled round is the player's to know: the skip is offered and its answer read afterwards. Nothing does
+ * when the track does not come from the queue (a podcast episode) or nothing plays.
  */
 export function neighbours({ queue, index, currentId, shuffle, repeatMode, endless }: QueueView): Neighbours {
   const n = queue.length;
   if (!currentId || index < 0 || index >= n || queue[index] !== currentId) return NONE;
   const wrap = repeatMode === 'all' && n > 1;
-  const canPrev = index > 0 || wrap;
+  const canPrev = index > 0;
   const canNext = index + 1 < n || wrap || endless || (shuffle && n > 1);
   if (shuffle) return { canPrev, canNext, prevId: '', nextId: '' };
   return {
     canPrev,
     canNext,
-    prevId: index > 0 ? queue[index - 1] : wrap ? queue[n - 1] : '',
+    prevId: canPrev ? queue[index - 1] : '',
     nextId: index + 1 < n ? queue[index + 1] : wrap ? queue[0] : '',
   };
 }
 
 export interface PlayingAt {
   currentId: string;
+  index: number;
   /** Seconds. */
   position: number;
 }
 
+export type SkipOutcome = 'changed' | 'restarted' | 'pending';
+
 /**
  * What a skip did, read right after asking for it: the track changed, the same track went back to its start
- * (a late "previous"), or nothing yet (the engine answers later).
+ * (a late "previous"), or nothing yet.
  */
-export function skipOutcome(before: PlayingAt, after: PlayingAt): 'changed' | 'restarted' | 'pending' {
-  if (after.currentId !== before.currentId) return 'changed';
+export function skipOutcome(before: PlayingAt, after: PlayingAt): SkipOutcome {
+  if (after.currentId !== before.currentId || after.index !== before.index) return 'changed';
   if (after.position < before.position && after.position < 1) return 'restarted';
   return 'pending';
 }
+
+/**
+ * What the cover does after asking for a skip: slide out (the track changed, or the answer is still to come:
+ * `answersLater`, the player handed back a promise) or go back to the middle (a restart, or a player that
+ * answers at once and did nothing).
+ */
+export function coverAfterSkip(outcome: SkipOutcome, answersLater: boolean): 'slide' | 'back' {
+  if (outcome === 'changed') return 'slide';
+  if (outcome === 'restarted') return 'back';
+  return answersLater ? 'slide' : 'back';
+}
+
+/** Once a player that answers later has answered: true when it stayed on the same track (the skip did nothing). */
+export const skipIgnored = (before: PlayingAt, now: PlayingAt): boolean =>
+  now.currentId === before.currentId && now.index === before.index;
