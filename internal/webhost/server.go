@@ -193,6 +193,25 @@ var (
 	sseRoutes = websession.NewMatcher(
 		"GET /api/events",
 	)
+	// localOnlyRoutes are served to the computer's own UI only (local_only).
+	localOnlyRoutes = []string{
+		"GET /api/mixes",
+		"POST /api/mixes",
+		"PUT /api/mixes/{id}",
+		"DELETE /api/mixes/{id}",
+		"PATCH /api/mixes/profiles/{id}",
+		"GET /api/private",
+		"PUT /api/private",
+		"GET /api/spotify/import",
+		"POST /api/spotify/import",
+		"DELETE /api/spotify/import",
+	}
+	// implicitHostRoutes: a loopback caller is the implicit host there without
+	// the client header (websession.Options.ImplicitHostExempt). Only the
+	// redirect of the Spotify sign-in, which a browser navigation brings.
+	implicitHostRoutes = websession.NewMatcher(
+		"GET /api/spotify/callback",
+	)
 	// deviceRoutes is everything a device that joined with the link may call:
 	// the music, never the account. Anything else is 403, including every
 	// route added later until it is listed here.
@@ -330,10 +349,12 @@ func New(cfg Config) *Server {
 		Authenticate: s.authenticate,
 		// A media element on another site may play a signed stream URL.
 		CrossSiteGET: streamRoutes,
-		// No ImplicitHostExempt: an EventSource cannot send the client
-		// header, so every stream is opened with a ticket, the desktop UI's
-		// too (see localTickets). Static files never enter this middleware
-		// (see ServeHTTP).
+		// The event stream is not exempt: an EventSource cannot send the
+		// client header, so every stream is opened with a ticket, the desktop
+		// UI's too (see localTickets). Static files never enter this
+		// middleware (see ServeHTTP). The one exempt route is Spotify's
+		// redirect (implicitHostRoutes).
+		ImplicitHostExempt: implicitHostRoutes,
 	})
 	// Two tables, so anonymous addresses cannot evict the buckets of devices.
 	// A device runs the whole UI, so its allowance is the one of an
@@ -755,6 +776,19 @@ func (s *Server) routes() http.Handler {
 	}))
 	mux.Handle("GET /api/auth/profiles", localAPI)
 	mux.Handle("POST /api/auth/profile", localAPI)
+
+	// ---- varied Flow, private mode, Spotify import (the desktop UI only) ----
+	// The mixes name the owner's Family profiles and taste; private mode is
+	// about the owner's own record; the import holds Spotify tokens. Devices
+	// and integration tokens are refused here as well as by their lists.
+	for _, route := range localOnlyRoutes {
+		mux.Handle(route, localAPI)
+	}
+	// Spotify's redirect after the sign-in: a top-level navigation of the
+	// owner's browser, which cannot carry the client header, so the route is
+	// in implicitHostRoutes. It acts only on the single-use state of a
+	// sign-in the desktop UI started, and only for a loopback caller.
+	mux.Handle("GET /api/spotify/callback", localAPI)
 
 	// ---- sign out of Deezer (the desktop UI only) ----
 	// Signing out also switches joining off: the link and every joined phone

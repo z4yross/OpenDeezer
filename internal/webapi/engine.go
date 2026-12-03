@@ -103,7 +103,9 @@ type PlayerState struct {
 	// logged out.
 	BlocklistVersion uint64     `json:"blocklistVersion"`
 	Sleep            SleepState `json:"sleep"`
-	Error            string     `json:"error"` // last playback error when state == "error"
+	// Private is private mode (see PrivateState); all false without it.
+	Private PrivateState `json:"private"`
+	Error   string       `json:"error"` // last playback error when state == "error"
 }
 
 // QueueSource says where the queue came from when that origin is endless: the
@@ -119,16 +121,18 @@ type QueueSource struct {
 // PlayRequest is the body of POST /api/player/play. Exactly one source must be
 // set. Index is the start position for list sources (tracks, album, playlist).
 type PlayRequest struct {
-	TrackID     string          `json:"trackId"`
-	AlbumID     string          `json:"albumId"`
-	PlaylistID  string          `json:"playlistId"`
-	EpisodeID   string          `json:"episodeId"`
-	MixTrackID  string          `json:"mixTrackId"`
-	MixArtistID string          `json:"mixArtistId"`
-	Flow        bool            `json:"flow"`
-	Tracks      json.RawMessage `json:"tracks"` // array of wire tracks
-	Index       int             `json:"index"`
-	DurationMS  int64           `json:"durationMs"` // episodes: known duration
+	TrackID     string `json:"trackId"`
+	AlbumID     string `json:"albumId"`
+	PlaylistID  string `json:"playlistId"`
+	EpisodeID   string `json:"episodeId"`
+	MixTrackID  string `json:"mixTrackId"`
+	MixArtistID string `json:"mixArtistId"`
+	// MixID plays a saved varied Flow (GET /api/mixes).
+	MixID      string          `json:"mixId"`
+	Flow       bool            `json:"flow"`
+	Tracks     json.RawMessage `json:"tracks"` // array of wire tracks
+	Index      int             `json:"index"`
+	DurationMS int64           `json:"durationMs"` // episodes: known duration
 }
 
 // ids returns the id-valued sources by JSON name.
@@ -136,13 +140,14 @@ func (p PlayRequest) ids() map[string]string {
 	return map[string]string{
 		"trackId": p.TrackID, "albumId": p.AlbumID, "playlistId": p.PlaylistID,
 		"episodeId": p.EpisodeID, "mixTrackId": p.MixTrackID, "mixArtistId": p.MixArtistID,
+		"mixId": p.MixID,
 	}
 }
 
 // sources counts how many play sources the request names.
 func (p PlayRequest) sources() int {
 	n := 0
-	for _, s := range []string{p.TrackID, p.AlbumID, p.PlaylistID, p.EpisodeID, p.MixTrackID, p.MixArtistID} {
+	for _, s := range []string{p.TrackID, p.AlbumID, p.PlaylistID, p.EpisodeID, p.MixTrackID, p.MixArtistID, p.MixID} {
 		if s != "" {
 			n++
 		}
