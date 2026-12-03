@@ -935,6 +935,31 @@ The audio device list, EQ and the player-level settings exist only once the
 player has been created, which happens on the first login attempt; before
 that they answer `401`.
 
+#### Discord Rich Presence
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/api/discord` | | `{"enabled","configured"}` |
+| PATCH | `/api/discord` | `{"enabled":bool}` (required) | `{"enabled","configured"}` |
+
+While on, the engine shows the playing track on the owner's Discord profile
+("Listening to …", album cover, an "Open in Deezer" button for Deezer
+tracks) through the Discord client running on the same computer.
+
+- `enabled` is the owner's switch. It is persisted in `discord.json` in the
+  engine's config dir and is on when the file is missing. Off clears the
+  presence within a second; on publishes the current track again.
+- `configured` says whether a Discord application id is known: from
+  `OPENDEEZER_DISCORD_APP_ID`, `discord-app-id.txt` in the config dir, or the
+  id built into the engine. Without one nothing is published, whatever
+  `enabled` says. The engine reads the id once, at its first login; a
+  changed id applies from the next launch.
+
+`PATCH` without `enabled` (or with a non-boolean) is a `400`. Both routes
+work before login. They are for the desktop UI only: a joined device and an
+integration token get `403`. An engine built without the presence answers
+`501`.
+
 ### Misc
 
 | Method | Path | Response |

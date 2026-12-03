@@ -587,6 +587,9 @@ var apiRoutes = []struct {
 	{"GET", "/api/audio/devices", false, false},
 	{"GET", "/api/eq", false, false},
 	{"PATCH", "/api/eq", false, false},
+	// Discord Rich Presence is the owner's profile: the host's alone.
+	{"GET", "/api/discord", false, false},
+	{"PATCH", "/api/discord", false, false},
 	{"GET", "/api/version", true, false},
 	{"GET", "/api/update", false, false},
 	// engine: Connect (the owner's other devices) is the host's alone: no
