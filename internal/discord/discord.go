@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	odlog "github.com/Cycl0o0/OpenDeezer/v3/internal/log"
 )
@@ -49,6 +50,10 @@ type Presence interface {
 	Update(State)
 	Close()
 }
+
+// statusDisplayDetails makes Discord's short status line use the activity's
+// details field (the song title) instead of the application name.
+const statusDisplayDetails = 2
 
 // IPC opcodes.
 const (
@@ -326,11 +331,20 @@ func (r *richPresence) activityFrame(s State) []byte {
 	r.lastStart = 0
 	act := map[string]any{
 		"type":    2, // Listening
-		"details": pad2(trim(s.Title, 128)),
+		"details": pad2(titleWithPlatform(s.Title)),
+		// Show the song title, not the app name, in the short status line
+		// (member list, profile): "Listening to <title>".
+		"status_display_type": statusDisplayDetails,
 		"assets": map[string]any{
 			"large_image": largeImage(s.CoverURL),
 			"large_text":  pad2(trim(firstNonEmpty(s.Album, "OpenDeezer"), 128)),
 		},
+	}
+	// With a cover as the large image, keep the platform visible as a small
+	// OpenDeezer badge on it, since the status line now names the song.
+	if assets := act["assets"].(map[string]any); assets["large_image"] != defaultLargeImage {
+		assets["small_image"] = defaultLargeImage
+		assets["small_text"] = "OpenDeezer"
 	}
 	if b := buttons(s.TrackID); b != nil {
 		act["buttons"] = b
@@ -449,6 +463,27 @@ func trim(s string, n int) string {
 		return s
 	}
 	return s[:n]
+}
+
+// platformSuffix is appended to the song title so the short status line,
+// which shows only the details field, names both: "Listening to <title> ·
+// OpenDeezer".
+const platformSuffix = " · OpenDeezer"
+
+// titleWithPlatform returns "<title> · OpenDeezer" within Discord's 128-byte
+// limit, cutting the title on a rune boundary; an empty title is "OpenDeezer".
+func titleWithPlatform(title string) string {
+	if title == "" {
+		return "OpenDeezer"
+	}
+	max := 128 - len(platformSuffix)
+	if len(title) > max {
+		title = title[:max]
+		for !utf8.ValidString(title) {
+			title = title[:len(title)-1]
+		}
+	}
+	return title + platformSuffix
 }
 
 // pad2 ensures a Discord string field is at least 2 chars (Discord rejects a

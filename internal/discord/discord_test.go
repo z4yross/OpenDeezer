@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestFrameRoundTrip(t *testing.T) {
@@ -35,6 +36,7 @@ func TestActivityFramePlaying(t *testing.T) {
 			PID      int `json:"pid"`
 			Activity struct {
 				Type       int            `json:"type"`
+				StatusDisp int            `json:"status_display_type"`
 				Details    string         `json:"details"`
 				State      string         `json:"state"`
 				Timestamps map[string]any `json:"timestamps"`
@@ -49,7 +51,7 @@ func TestActivityFramePlaying(t *testing.T) {
 		t.Fatalf("cmd/pid wrong: %+v", p)
 	}
 	a := p.Args.Activity
-	if a.Type != 2 || a.Details != "Song" || a.State != "by Artist" {
+	if a.Type != 2 || a.Details != "Song · OpenDeezer" || a.State != "by Artist" || a.StatusDisp != statusDisplayDetails {
 		t.Fatalf("activity wrong: %+v", a)
 	}
 	if a.Timestamps["start"] == nil || a.Timestamps["end"] == nil {
@@ -84,6 +86,9 @@ func TestActivityFrameCoverAndButton(t *testing.T) {
 	assets, _ := a["assets"].(map[string]any)
 	if assets["large_image"] != cover || assets["large_text"] != "Album" {
 		t.Fatalf("assets = %v", assets)
+	}
+	if assets["small_image"] != "opendeezer" || assets["small_text"] != "OpenDeezer" {
+		t.Fatalf("want the OpenDeezer badge over a cover, assets = %v", assets)
 	}
 	bs, _ := a["buttons"].([]any)
 	if len(bs) != 1 {
@@ -123,6 +128,9 @@ func TestActivityFrameFallbacks(t *testing.T) {
 		}
 		if assets["large_text"] != "OpenDeezer" {
 			t.Errorf("%s: large_text = %v, want OpenDeezer without an album", tc.name, assets["large_text"])
+		}
+		if _, ok := assets["small_image"]; ok {
+			t.Errorf("%s: unexpected badge %v over the app asset", tc.name, assets["small_image"])
 		}
 		if _, ok := a["buttons"]; ok {
 			t.Errorf("%s: unexpected buttons %v", tc.name, a["buttons"])
@@ -187,5 +195,16 @@ func TestB19CloseBounded(t *testing.T) {
 	}
 	if elapsed > 100*time.Millisecond {
 		t.Errorf("Close took too long: %v, want close to %v", elapsed, closeTimeout)
+	}
+}
+
+func TestTitleWithPlatform(t *testing.T) {
+	if got := titleWithPlatform(""); got != "OpenDeezer" {
+		t.Fatalf("empty title = %q", got)
+	}
+	long := strings.Repeat("é", 100) // 200 bytes
+	got := titleWithPlatform(long)
+	if len(got) > 128 || !utf8.ValidString(got) || !strings.HasSuffix(got, platformSuffix) {
+		t.Fatalf("long title = %q (%d bytes)", got, len(got))
 	}
 }
