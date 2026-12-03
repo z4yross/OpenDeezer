@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MOCK_DELAY_MAX_MS, parseMockDelay, waitFor } from './mockDelay.ts';
+import { MOCK_DELAY_MAX_MS, mockDelayFrom, parseMockDelay, waitFor } from './mockDelay.ts';
 
 test('parseMockDelay reads a wait in milliseconds', () => {
   assert.equal(parseMockDelay('1500'), 1500);
@@ -13,6 +13,16 @@ test('parseMockDelay is 0 for nothing, nonsense and negative numbers', () => {
 
 test('parseMockDelay is capped', () => {
   assert.equal(parseMockDelay('99999999'), MOCK_DELAY_MAX_MS);
+});
+
+test('mockDelayFrom needs an explicit mock=1', () => {
+  assert.equal(mockDelayFrom('?mock=1&mockDelay=2000'), 2000);
+  assert.equal(mockDelayFrom('?mockDelay=2000&mock=1'), 2000);
+  // The dev server falls back to the demo data without mock=1; that must not wait.
+  assert.equal(mockDelayFrom('?mockDelay=2000'), 0);
+  assert.equal(mockDelayFrom('?mock=0&mockDelay=2000'), 0);
+  assert.equal(mockDelayFrom('?mock=1'), 0);
+  assert.equal(mockDelayFrom(''), 0);
 });
 
 test('waitFor resolves after the wait', async () => {
