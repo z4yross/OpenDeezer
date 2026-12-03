@@ -5,11 +5,13 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -18,6 +20,8 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebViewRenderProcess
+import android.webkit.WebViewRenderProcessClient
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.core.view.ViewCompat
@@ -73,6 +77,24 @@ class MainActivity : Activity() {
 
     /** Over the web view only when the window had to draw before the page did (see [pageLate]). */
     private var cover: View? = null
+
+    /** A main-frame load is under way: the page has not drawn yet. */
+    private var loading = false
+
+    /** Set by [onStop]: the next [onStart] is a return from the background, see [checkPage]. */
+    private var wasStopped = false
+
+    /** A [checkPage] waits for the page's answer. */
+    private var checking = false
+
+    /** The page did not answer [checkPage] in time: its renderer is stuck. */
+    private val pageSilent = Runnable {
+        // A page in the middle of a load may drop the answer: ask again rather than end a healthy renderer.
+        if (loading) checkPage() else endRenderer()
+    }
+
+    /** Unresponsive reports in a row from the renderer, reset when it answers again. */
+    private var unresponsive = 0
 
     /**
      * Sets the --shell-inset-* custom properties of the page to the current
@@ -208,7 +230,12 @@ class MainActivity : Activity() {
                 showPage()
             }
 
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                loading = true
+            }
+
             override fun onPageFinished(view: WebView, url: String?) {
+                loading = false
                 if (insetScript.isNotEmpty()) view.evaluateJavascript(insetScript, null)
             }
 
@@ -220,10 +247,91 @@ class MainActivity : Activity() {
                 view.destroy()
                 webView = null
                 main.removeCallbacks(pageLate)
+                stopCheck()
                 recreate()
                 return true
             }
         }
+        if (Build.VERSION.SDK_INT >= 29) {
+            // A renderer that stops answering input is ended, which lands in onRenderProcessGone above.
+            setWebViewRenderProcessClient(
+                mainExecutor,
+                object : WebViewRenderProcessClient() {
+                    override fun onRenderProcessUnresponsive(view: WebView, renderer: WebViewRenderProcess?) {
+                        // WebView also reports a slow first load as unresponsive: only a renderer that stays
+                        // stuck across several reports is ended, and only within the restart budget.
+                        if (++unresponsive >= UNRESPONSIVE_LIMIT && mayRestart()) {
+                            unresponsive = 0
+                            renderer?.terminate()
+                        }
+                    }
+
+                    override fun onRenderProcessResponsive(view: WebView, renderer: WebViewRenderProcess?) {
+                        unresponsive = 0
+                    }
+                },
+            )
+        }
+    }
+
+    /**
+     * Back from the background: makes sure the page is still there (ticket
+     * o86). A renderer that is stuck when the app comes back draws nothing,
+     * and once the system has reclaimed the window's last frame in the
+     * background, the web view shows only its background colour, for good:
+     * nothing short of a restart of the app brought the UI back. So the page
+     * must answer within [PAGE_CHECK_MS] that its UI is drawn. No answer: the
+     * renderer is ended, and onRenderProcessGone starts the page again on a
+     * fresh one (a new web view alone would get the same stuck renderer). An
+     * answer without a UI: the page starts again on a fresh web view. The
+     * engine keeps playing either way: it runs in this process.
+     */
+    private fun checkPage() {
+        val view = webView ?: return
+        stopCheck()
+        checking = true
+        main.postDelayed(pageSilent, PAGE_CHECK_MS)
+        view.evaluateJavascript(PAGE_ALIVE_SCRIPT) { answer ->
+            if (!checking || webView !== view) return@evaluateJavascript
+            stopCheck()
+            // A page still loading has not drawn yet; that it answered is enough.
+            if (answer != "true" && !loading) restartPage()
+        }
+    }
+
+    private fun stopCheck() {
+        checking = false
+        main.removeCallbacks(pageSilent)
+    }
+
+    /** Ends a renderer that does not answer; where that is not possible, starts the page again. */
+    private fun endRenderer() {
+        stopCheck()
+        if (!mayRestart()) return
+        val renderer = if (Build.VERSION.SDK_INT >= 29) webView?.webViewRenderProcess else null
+        if (renderer?.terminate() != true) restartPage()
+    }
+
+    /**
+     * Whether another automatic restart of the page is allowed: at most
+     * [RESTART_LIMIT] within [RESTART_WINDOW_MS], counted across activity
+     * instances, so a page that keeps failing on a slow device cannot reload
+     * forever.
+     */
+    private fun mayRestart(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        restarts.removeAll { now - it > RESTART_WINDOW_MS }
+        if (restarts.size >= RESTART_LIMIT) return false
+        restarts.add(now)
+        return true
+    }
+
+    /** A fresh web view on the page, the same way back as from a renderer crash. */
+    private fun restartPage() {
+        stopCheck()
+        if (isFinishing || isDestroyed) return
+        main.removeCallbacks(pageLate)
+        recreate()
     }
 
     /** Keeps the system splash (or the window background) up until [showPage]. */
@@ -287,6 +395,10 @@ class MainActivity : Activity() {
         app.multicast("screen", true)
         if (Engine.info != null) PlayerMonitor.add(app.playbackStarter)
         webView?.onResume()
+        if (wasStopped) {
+            wasStopped = false
+            checkPage()
+        }
     }
 
     override fun onStop() {
@@ -294,6 +406,8 @@ class MainActivity : Activity() {
         // engine write the queue and position now (session resume).
         Engine.command("flush")
         webView?.onPause()
+        wasStopped = true
+        stopCheck()
         PlayerMonitor.remove(app.playbackStarter)
         if (app.mainActivity?.get() === this) app.mainActivity = null
         app.multicast("screen", false)
@@ -317,6 +431,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         main.removeCallbacks(pageLate)
+        stopCheck()
         webView?.let {
             (it.parent as? ViewGroup)?.removeView(it)
             it.destroy()
@@ -329,5 +444,23 @@ class MainActivity : Activity() {
         const val PREF_ASKED_NOTIFICATIONS = "asked_notifications"
         const val SPLASH_FADE_MS = 220L
         const val SPLASH_MAX_MS = 5_000L
+
+        /** Unresponsive reports in a row before the renderer is ended. */
+        const val UNRESPONSIVE_LIMIT = 3
+
+        /** At most this many automatic page restarts within [RESTART_WINDOW_MS]. */
+        const val RESTART_LIMIT = 2
+        const val RESTART_WINDOW_MS = 60_000L
+
+        /** Times of recent automatic restarts; outlives the activity across recreate(). */
+        val restarts = ArrayDeque<Long>()
+
+        /** How long the page has to answer [PAGE_ALIVE_SCRIPT] after a return from the background. */
+        const val PAGE_CHECK_MS = 5_000L
+
+        /** "true" when the page is the engine's UI and React has drawn into #root. */
+        const val PAGE_ALIVE_SCRIPT =
+            "(function(){var r=document.getElementById('root');" +
+                "return location.hostname==='127.0.0.1'&&!!r&&r.childElementCount>0})()"
     }
 }
