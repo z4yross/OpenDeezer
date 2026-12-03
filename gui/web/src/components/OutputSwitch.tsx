@@ -8,10 +8,10 @@ import type { OutputMode } from '../state/player';
 import { useSession } from '../state/session';
 import { Icon } from './Icon';
 
-/** "This phone" on a paired device (and in the demo, which shows the phone's view); a desktop browser otherwise. */
+/** "This phone" on a joined device (and in the demo, which shows the phone's view); a desktop browser otherwise. */
 export function useLocalName(): string {
-  const paired = useSession((s) => s.paired);
-  return paired || isMock ? 'This phone' : 'This browser';
+  const device = useSession((s) => s.device);
+  return device || isMock ? 'This phone' : 'This browser';
 }
 
 /** One line under the switch: who is playing, or what the browser player is waiting for. */
@@ -27,14 +27,14 @@ function useOutputLine(local: string): string {
 }
 
 /**
- * The switch is for a device that is not the computer: a paired phone or tablet (and the demo, which shows
+ * The switch is for a device that is not the computer: a phone or tablet that joined (and the demo, which shows
  * the phone's view). In the computer's own window "this browser" is the same speakers, so there is nothing
  * to choose; it only stays if that window was somehow left in browser mode, as the way back.
  */
 export function useCanSwitchOutput(): boolean {
-  const paired = useSession((s) => s.paired);
+  const device = useSession((s) => s.device);
   const mode = useOutputMode();
-  return paired || isMock || mode === 'local';
+  return device || isMock || mode === 'local';
 }
 
 export function OutputSwitch({ className }: { className?: string }) {

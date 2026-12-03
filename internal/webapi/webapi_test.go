@@ -1077,3 +1077,111 @@ func TestEventStreamsAreCapped(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// ---- blocklist ----
+
+func (f *fakeEngine) blocklist(name string, args ...any) (Blocklist, error) {
+	if err := f.act(name, args...); err != nil {
+		return Blocklist{}, err
+	}
+	return Blocklist{Version: 7, Entries: []BlockEntry{{Kind: "genre", ID: "116", Name: "Rap/Hip Hop", Enabled: true}}}, nil
+}
+func (f *fakeEngine) Blocklist() (Blocklist, error) { return f.blocklist("Blocklist") }
+func (f *fakeEngine) BlocklistAdd(r BlockAddRequest) (Blocklist, error) {
+	return f.blocklist("BlocklistAdd", r.Kind, r.ID, r.Name)
+}
+func (f *fakeEngine) BlocklistRemove(kind, id string) (Blocklist, error) {
+	return f.blocklist("BlocklistRemove", kind, id)
+}
+func (f *fakeEngine) BlocklistSetEnabled(kind, id string, on bool) (Blocklist, error) {
+	return f.blocklist("BlocklistSetEnabled", kind, id, on)
+}
+func (f *fakeEngine) BlocklistSetAllEnabled(kind string, on bool) (Blocklist, error) {
+	return f.blocklist("BlocklistSetAllEnabled", kind, on)
+}
+func (f *fakeEngine) BlocklistOptions(id string) (BlockOptions, error) {
+	if err := f.act("BlocklistOptions", id); err != nil {
+		return BlockOptions{}, err
+	}
+	return BlockOptions{Track: BlockChoice{ID: id, Name: "T"}, Artists: []BlockChoice{}, Genres: []BlockChoice{}}, nil
+}
+func (f *fakeEngine) BlocklistCheck(ids []string) ([]string, error) {
+	return nil, f.act("BlocklistCheck", strings.Join(ids, ","))
+}
+
+func TestBlocklistRoutes(t *testing.T) {
+	for _, tc := range []struct{ method, path, body, call string }{
+		{"GET", "/api/blocklist", "", "Blocklist"},
+		{"POST", "/api/blocklist", `{"kind":"artist","id":"27","name":" Daft Punk "}`, "BlocklistAdd artist 27 Daft Punk"},
+		{"POST", "/api/blocklist", `{"kind":"track","id":"-12"}`, "BlocklistAdd track -12"},
+		{"DELETE", "/api/blocklist/genre/116", "", "BlocklistRemove genre 116"},
+		{"PATCH", "/api/blocklist/genre/116", `{"enabled":false}`, "BlocklistSetEnabled genre 116 false"},
+		{"PATCH", "/api/blocklist", `{"kind":"genre","enabled":true}`, "BlocklistSetAllEnabled genre true"},
+		{"PATCH", "/api/blocklist", `{"enabled":false}`, "BlocklistSetAllEnabled false"},
+	} {
+		f := &fakeEngine{}
+		code, body, raw := do(t, f, tc.method, tc.path, tc.body)
+		entries, _ := body["entries"].([]any)
+		if code != 200 || len(entries) != 1 || body["version"] != float64(7) {
+			t.Errorf("%s %s: status %d body %s", tc.method, tc.path, code, raw)
+			continue
+		}
+		if _, ok := body["skipped"]; !ok {
+			t.Errorf("%s %s: body has no skipped field: %s", tc.method, tc.path, raw)
+		}
+		if got := f.lastCall(); got != strings.TrimSpace(tc.call) {
+			t.Errorf("%s %s: engine call %q, want %q", tc.method, tc.path, got, tc.call)
+		}
+	}
+
+	f := &fakeEngine{}
+	code, body, raw := do(t, f, "GET", "/api/blocklist/options/3135556", "")
+	if tr, _ := body["track"].(map[string]any); code != 200 || tr["id"] != "3135556" || body["genresKnown"] != false ||
+		f.lastCall() != "BlocklistOptions 3135556" {
+		t.Errorf("options: status %d body %s call %q", code, raw, f.lastCall())
+	}
+	code, body, raw = do(t, f, "POST", "/api/blocklist/check", `{"trackIds":["1","2"]}`)
+	if blocked, ok := body["blocked"].([]any); code != 200 || !ok || len(blocked) != 0 || f.lastCall() != "BlocklistCheck 1,2" {
+		t.Errorf("check: status %d body %s call %q (blocked must be an array, never null)", code, raw, f.lastCall())
+	}
+
+	longName := strings.Repeat("x", MaxBlockNameLen+1)
+	tooMany := `{"trackIds":[` + strings.TrimSuffix(strings.Repeat(`"1",`, MaxBlockCheckIDs+1), ",") + `]}`
+	for _, tc := range []struct{ method, path, body string }{
+		{"POST", "/api/blocklist", ``},
+		{"POST", "/api/blocklist", `{"kind":"album","id":"1"}`},
+		{"POST", "/api/blocklist", `{"kind":"genre"}`},
+		{"POST", "/api/blocklist", `{"kind":"genre","id":"1 2"}`},
+		{"POST", "/api/blocklist", `{"kind":"genre","id":"1","name":"` + longName + `"}`},
+		{"DELETE", "/api/blocklist/album/1", ""},
+		{"DELETE", "/api/blocklist/genre/a%20b", ""},
+		{"PATCH", "/api/blocklist/genre/1", `{}`},
+		{"PATCH", "/api/blocklist/album/1", `{"enabled":true}`},
+		{"PATCH", "/api/blocklist", `{"kind":"genre"}`},
+		{"PATCH", "/api/blocklist", `{"kind":"album","enabled":true}`},
+		{"GET", "/api/blocklist/options/a%20b", ""},
+		{"POST", "/api/blocklist/check", `{"trackIds":["ok","no way"]}`},
+		{"POST", "/api/blocklist/check", tooMany},
+	} {
+		f := &fakeEngine{}
+		if code, _, raw := do(t, f, tc.method, tc.path, tc.body); code != 400 || f.lastCall() != "" {
+			t.Errorf("%s %s %.40s: status %d (%s), engine call %q; want 400 and no call", tc.method, tc.path, tc.body, code, raw, f.lastCall())
+		}
+	}
+
+	// Logged out: 401 on every route.
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/api/blocklist", ""},
+		{"POST", "/api/blocklist", `{"kind":"genre","id":"1"}`},
+		{"DELETE", "/api/blocklist/genre/1", ""},
+		{"PATCH", "/api/blocklist/genre/1", `{"enabled":true}`},
+		{"PATCH", "/api/blocklist", `{"enabled":true}`},
+		{"GET", "/api/blocklist/options/1", ""},
+		{"POST", "/api/blocklist/check", `{"trackIds":["1"]}`},
+	} {
+		f := &fakeEngine{err: ErrNotLoggedIn}
+		if code, _, _ := do(t, f, tc.method, tc.path, tc.body); code != 401 {
+			t.Errorf("%s %s logged out: status %d, want 401", tc.method, tc.path, code)
+		}
+	}
+}

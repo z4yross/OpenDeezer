@@ -803,14 +803,27 @@ func engineAccount() control.Account {
 // remote's queue.
 func engineCommands() control.Commands {
 	return control.Commands{
-		PlayPause: func() { withPlayerNotify(func(p *audio.Player) { p.TogglePause() }) },
-		Next:      engineNext,
-		Prev:      enginePrev,
+		PlayPause: func() {
+			if engineResumePending() { // a queue restored after a restart: start it
+				return
+			}
+			withPlayerNotify(func(p *audio.Player) { p.TogglePause() })
+		},
+		Next: engineNext,
+		Prev: enginePrev,
 		// Record the in-progress listen before halting: the next Play sees the
 		// player Stopped and skips recording, so this is the only chance.
-		Stop:         func() { withPlayerNotify(func(p *audio.Player) { noteTrackTransition(p); p.Stop() }) },
-		Restart:      func() { withPlayerNotify(func(p *audio.Player) { p.SeekMS(0) }) },
-		Seek:         func(ms int64) { withPlayerNotify(func(p *audio.Player) { p.SeekMS(ms) }) },
+		Stop: func() { withPlayerNotify(func(p *audio.Player) { noteTrackTransition(p); p.Stop() }) },
+		Restart: func() {
+			if !engineSeekPending(0) {
+				withPlayerNotify(func(p *audio.Player) { p.SeekMS(0) })
+			}
+		},
+		Seek: func(ms int64) {
+			if !engineSeekPending(ms) {
+				withPlayerNotify(func(p *audio.Player) { p.SeekMS(ms) })
+			}
+		},
 		SetVolume:    func(v float64) { withPlayerNotify(func(p *audio.Player) { p.SetVolume(v) }) },
 		PlayTrack:    enginePlayTrack,
 		PlayPlaylist: enginePlayPlaylist,

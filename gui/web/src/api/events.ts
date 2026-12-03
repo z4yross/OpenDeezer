@@ -8,8 +8,7 @@
 import { ApiError, api, http, isAbort } from './client';
 import { backoffDelay, createSseParser, queueChanged, retryDelay } from './sse';
 import type { SseEvent } from './sse';
-import { endReasonOf, isFinalStatus } from '../party/merge';
-import type { ApiPlayerState, ApiQueue, ApiSnapshot, AuthStatus, PartyEndReason, PartySnapshot } from './types';
+import type { ApiPlayerState, ApiQueue, ApiSnapshot, AuthStatus } from './types';
 
 /** stream: events are arriving. polling: the fallback is working. down: neither answers. */
 export type Link = 'stream' | 'polling' | 'down';
@@ -128,81 +127,6 @@ function parseJson(data: string): unknown {
   } catch {
     return undefined;
   }
-}
-
-export interface PartyHandlers {
-  onParty(snapshot: PartySnapshot): void;
-  /**
-   * It is over for this caller; the stream is not reopened. `reason` is what
-   * the host said, "" when it gave none (an older engine, or a refusal).
-   */
-  onEnd(reason: PartyEndReason | ''): void;
-}
-
-/**
- * Follow a party: `event: party` carries a snapshot, `event: end` is final.
- * A refusal that cannot change by trying again (401, 403, 404, 410) is final
- * too. Any other close reconnects with backoff (and a fresh ticket). Where the
- * host cannot stream, the snapshot is polled instead. Returns the stop function.
- */
-export function followParty(handlers: PartyHandlers): () => void {
-  const stop = new AbortController();
-  void (async () => {
-    let failures = 0;
-    let ended = false;
-    let reason: PartyEndReason | '' = '';
-    const final = (error: unknown): boolean => {
-      if (!(error instanceof ApiError) || !isFinalStatus(error.status)) return false;
-      ended = true;
-      if (error.status === 410) reason = 'ended';
-      return true;
-    };
-    while (!stop.signal.aborted && !ended) {
-      let delivered = false;
-      let retryAfter = 0;
-      let result: 'ended' | 'unsupported' | 'failed' = 'failed';
-      try {
-        result = await readStream('/party/events', '/party/snapshot', stop.signal, ({ event, data }) => {
-          if (event === 'end') {
-            ended = true;
-            reason = endReasonOf(data);
-            return;
-          }
-          const body = event === 'party' ? parseJson(data) : undefined;
-          if (body === undefined) return;
-          delivered = true;
-          handlers.onParty(body as PartySnapshot);
-        });
-      } catch (error) {
-        // The ticket or the stream was refused for good; anything else is counted below.
-        final(error);
-        // Too many streams for this device (503): wait at least as long as the host asks.
-        if (error instanceof ApiError) retryAfter = error.retryAfter;
-      }
-      if (stop.signal.aborted) return;
-      if (ended) break;
-      if (result === 'unsupported') {
-        try {
-          const snapshot = await api.partySnapshot(stop.signal);
-          handlers.onParty(snapshot);
-          if (snapshot.ended) {
-            reason = 'ended';
-            break;
-          }
-          failures = 0;
-        } catch (error) {
-          if (final(error)) break;
-          failures += 1;
-        }
-        await sleep(failures ? backoffDelay(failures) : POLL_MS * 2, stop.signal);
-        continue;
-      }
-      failures = delivered ? 1 : failures + 1;
-      await sleep(retryDelay(failures, retryAfter), stop.signal);
-    }
-    if (!stop.signal.aborted) handlers.onEnd(reason);
-  })();
-  return () => stop.abort();
 }
 
 /** Start following the engine. Returns the function that stops it. */

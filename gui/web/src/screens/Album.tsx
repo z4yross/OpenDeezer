@@ -9,6 +9,7 @@ import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import { Empty, Loaded } from '../components/states';
 import { startDownload } from '../state/downloads';
+import { useIsDevice } from '../state/session';
 import { player, shuffled, usePlayer } from '../state/player';
 
 export function NotFound({ what }: { what: string }) {
@@ -36,6 +37,8 @@ export function Album({ id, kind = 'album' }: { id: string; kind?: 'album' | 'pl
 
 function AlbumView({ album }: { album: AlbumData }) {
   const mobile = useBreakpoint() === 'mobile';
+  // Downloads go to the computer's disk and are the computer's to start.
+  const device = useIsDevice();
   const { tracks } = album;
   const ids = tracks.map((t) => t.id);
   const kept = usePlayer((s) => ids.filter((id) => s.kept.has(id)).length);
@@ -73,14 +76,16 @@ function AlbumView({ album }: { album: AlbumData }) {
             {album.kept ? 'Album kept' : 'Keep album'}
           </button>
         ))}
-      <button
-        type="button"
-        className="pill is-icon"
-        aria-label={`Download ${noun}`}
-        onClick={() => startDownload({ kind: noun, id: album.id, title: album.title, cover: album.cover })}
-      >
-        <Icon name="download" />
-      </button>
+      {!device && (
+        <button
+          type="button"
+          className="pill is-icon"
+          aria-label={`Download ${noun}`}
+          onClick={() => startDownload({ kind: noun, id: album.id, title: album.title, cover: album.cover })}
+        >
+          <Icon name="download" />
+        </button>
+      )}
       {!mobile && (
         <button type="button" className="pill is-icon" aria-label={`Add ${noun} to a playlist`}>
           <Icon name="plus" />

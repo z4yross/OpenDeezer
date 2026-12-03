@@ -37,7 +37,7 @@ use `io.github.z4yross.opendeezer.debug` and sit next to a release install.
   creates a random secret at each start and answers 403 to any request that
   does not carry it in a cookie; only this app's WebView has the cookie.
   Cleartext HTTP is allowed to `127.0.0.1` only (`network_security_config`).
-  The LAN listener (phone remote, party) stays off until it is turned on in
+  The LAN listener (phones joining with the link) stays off until it is turned on in
   the UI, as on desktop.
 - **Playback in the background**: `PlaybackService` is a foreground
   `mediaPlayback` service with a media session and notification, audio focus,
@@ -106,5 +106,5 @@ needs a key of its own.
   as far as the app start, the UI and the sign-in screen opening on an
   emulator.
 - The UI texts are the desktop ones ("this computer").
-- Phone remote and party mode need the device's network address; whether the
+- Letting phones join needs the device's network address; whether the
   engine can read it on Android has not been verified on a real device.

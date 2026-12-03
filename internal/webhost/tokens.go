@@ -22,7 +22,7 @@ import (
 )
 
 // Integration tokens: long-lived credentials for a program that talks to the
-// player on the owner's behalf (a Home Assistant integration). Unlike a paired
+// player on the owner's behalf (a Home Assistant integration). Unlike a device
 // session a token survives a restart and never expires; it ends when the owner
 // revokes it. To keep that from being a second host, a token has scopes and
 // reaches nothing its scopes do not list (see tokenRoutes).
@@ -525,7 +525,7 @@ func (ts *tokenStore) redeemTicket(value, ip string) (TokenInfo, error) {
 
 // signature is the HMAC-SHA256 of everything a signed stream URL grants: the
 // track, the quality, the expiry and who asked for it (the token, or the
-// paired session; both empty for the desktop UI). The host name is not part of
+// device session; both empty for the desktop UI). The host name is not part of
 // it: the URL may be rewritten to another origin that reaches this server.
 func (ts *tokenStore) signature(trackID, quality string, exp int64, tokenID, sessionID string) string {
 	ts.mu.Lock()
@@ -655,6 +655,12 @@ var (
 		"POST /api/queue/move",
 		"POST /api/queue/jump",
 		"POST /api/queue/more",
+		// "not for me" list: read it, ask what a track offers, add to it. Taking
+		// entries off or switching them stays with the host (see docs/web-api.md).
+		"GET /api/blocklist",
+		"POST /api/blocklist",
+		"GET /api/blocklist/options/{trackId}",
+		"POST /api/blocklist/check",
 		// search and browse
 		"GET /api/search",
 		"GET /api/search/podcasts",
@@ -723,10 +729,10 @@ func (s *Server) authenticate(r *http.Request, remoteIP string) (websession.Iden
 			session := q.Get("s")
 			err := s.tokens.verifySigned(track, q.Get("q"), q.Get("exp"), q.Get("t"), session, q.Get("sig"), remoteIP)
 			if err == nil && session != "" {
-				// Signed by a paired device: good for as long as that device
+				// Signed by a joined device: good for as long as that device
 				// is. The session id also makes the stream end with it and
 				// count against its allowance.
-				if sess, ok := s.sessions.Get(session); !ok || sess.Role != websession.RoleHost {
+				if sess, ok := s.sessions.Get(session); !ok || sess.Role != websession.RoleDevice {
 					err = errInvalidSignature
 				}
 			}
@@ -765,11 +771,24 @@ func tokenAllowed(id websession.Identity, r *http.Request) bool {
 }
 
 // scopeGate keeps integration credentials inside their scopes (default deny)
-// and limits their request rate. Hosts, guests and anonymous callers pass
+// and limits their request rate. The host, devices and anonymous callers pass
 // through to the gates that already apply to them.
 func (s *Server) scopeGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, _ := websession.FromContext(r.Context())
+		if id.Role == websession.RoleDevice {
+			// A device is kept to its routes by the allowlist in front of this
+			// gate; its bodies get the bound of a token.
+			if r.ContentLength > tokenMaxBody {
+				writeError(w, http.StatusRequestEntityTooLarge, "body_too_large")
+				return
+			}
+			if r.Body != nil {
+				r.Body = http.MaxBytesReader(w, r.Body, tokenMaxBody)
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		if id.Role != websession.RoleIntegration {
 			next.ServeHTTP(w, r)
 			return
@@ -795,9 +814,9 @@ func (s *Server) scopeGate(next http.Handler) http.Handler {
 	})
 }
 
-// localOnly refuses everybody but the desktop UI itself: a paired phone is a
-// host, but it must not mint credentials that outlive it or make the LAN
-// exposure permanent.
+// localOnly refuses everybody but the desktop UI itself. The host role is the
+// desktop UI already; this is a second lock on the routes that mint
+// credentials or make the LAN exposure permanent.
 func localOnly(id websession.Identity) error {
 	if !id.Local {
 		return &apiErr{status: http.StatusForbidden, code: "local_only"}

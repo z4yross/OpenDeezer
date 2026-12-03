@@ -1,52 +1,36 @@
 // Package websession authenticates LAN clients of the local web API: the
-// host's own phone (remote control) and party guests.
+// devices that joined through the owner's link (a phone used as a remote, or
+// many of them).
 //
-// It provides an in-memory session store, host pairing with a short
-// single-use code, party joining with a multi-use join code, single-use
-// tickets for EventSource connections, a net/http middleware that resolves
-// the caller and enforces the Host/Origin rules, and a reusable token-bucket
-// rate limiter.
+// It provides an in-memory session store, joining with the long random key
+// the owner's link carries, single-use tickets for EventSource connections, a
+// net/http middleware that resolves the caller and enforces the Host/Origin
+// rules, and a reusable token-bucket rate limiter.
 //
 // Security properties:
 //
 //   - Session tokens carry 256 bits from crypto/rand. Only their SHA-256 is
-//     kept; a token is returned exactly once, by Pair or Join.
-//   - Secrets (pairing code, join code, tokens, tickets) are compared in
-//     constant time and are never logged: the package does no logging at all
-//     and no error value contains a secret.
+//     kept; a token is returned exactly once, by Join.
+//   - The join key is chosen by the web layer (256 random bits). The Manager
+//     keeps its SHA-256 only and compares hashes in constant time.
+//   - Secrets (join key, tokens, tickets) are never logged: the package does
+//     no logging at all and no error value contains a secret.
 //   - Secrets travel in headers or request bodies only. The one credential
 //     accepted in a URL is the SSE ticket, which is single-use and
 //     short-lived.
-//   - Guessing a code is rate limited per source address, with a lockout.
-//     IPv6 addresses are grouped by /64 (Config.IPv6GroupBits) for lockouts,
-//     join throttling, bans and anonymous rate limiting, since one host owns
-//     a whole /64. Pairing additionally has a global budget: when it is
-//     exhausted the pairing code is burned and pairing is locked for every
-//     non-loopback caller. Joining has no global lockout (a join code has
-//     31^10 values; a global budget would only let one device lock the
-//     party's door).
-//
-// Residual risk, by design: a device on the LAN can keep the owner from
-// pairing a new device by burning each pairing code with
-// Config.PairMaxFailuresGlobal wrong guesses. It gains nothing else: the
-// owner sees pairing fail, existing sessions and the desktop app (loopback,
-// never locked out) keep working, and StartPairing lifts the lockout.
+//   - Wrong keys are counted per source address, with a lockout. IPv6
+//     addresses are grouped by /64 (Config.IPv6GroupBits) for lockouts, join
+//     throttling and anonymous rate limiting, since one host owns a whole
+//     /64. There is no global lockout: the key cannot be guessed, and a
+//     global budget would only let one device lock the door for everybody.
 //
 // # Integration contract
 //
 //   - The web layer learns that a session ended through Config.OnSessionEnd
 //     and through Watch. Both fire synchronously, before the call that ended
-//     the session returns, for Revoke*, Kick, Ban, CloseParty and for a
-//     session evicted by Join (Config.MaxGuestsPerIP). Expiry is noticed on
-//     the next Manager call; call Reap from a ticker (or from the SSE
-//     heartbeat) to bound the delay.
-//   - On every ended guest session the web layer must remove the guest from
-//     the party (party.Leave or party.Kick, which close its party
-//     subscriptions) and cancel its open SSE streams; Watch gives each
-//     stream a channel to select on.
-//   - Session ids identify a guest inside the process. Do not send another
-//     guest's session id to a guest; the party package maps them to public
-//     ids.
+//     the session returns, for Revoke* and for a session evicted by Join
+//     (Config.MaxDevicesPerIP). Expiry is noticed on the next Manager call;
+//     call Reap from a ticker (or from the SSE heartbeat) to bound the delay.
 //
 // The package has no dependency outside the standard library.
 package websession
@@ -56,7 +40,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -71,15 +54,16 @@ import (
 type Role string
 
 const (
-	// RoleHost is the owner of the player: the desktop app itself or a
-	// paired device.
+	// RoleHost is the owner of the player: the desktop app itself, on a
+	// loopback socket. No session ever has this role.
 	RoleHost Role = "host"
-	// RoleGuest is a party guest. Guests are denied by default and may only
-	// reach routes on the guest allowlist.
-	RoleGuest Role = "guest"
+	// RoleDevice is a device that joined with the owner's link. Devices are
+	// denied by default and may only reach routes on the device allowlist:
+	// the music, never the account.
+	RoleDevice Role = "device"
 	// RoleIntegration is a caller holding a credential the session store does
 	// not know (Options.Authenticate): a long-lived integration token or a
-	// signed URL. It is neither host nor guest, so every RequireRole gate that
+	// signed URL. It is neither host nor device, so every RequireRole gate that
 	// does not name it stays closed; the web layer decides what its scopes
 	// reach.
 	RoleIntegration Role = "integration"
@@ -87,23 +71,16 @@ const (
 
 // Errors returned by Manager. None of them carries a secret.
 var (
-	// ErrInvalidCode means the pairing or join code is wrong, expired,
-	// already used, or that no such code is active. The cases are
-	// deliberately not distinguished.
-	ErrInvalidCode = errors.New("websession: invalid code")
+	// ErrInvalidKey means the join key is wrong or that joining is switched
+	// off. The cases are deliberately not distinguished.
+	ErrInvalidKey = errors.New("websession: invalid key")
 	// ErrRateLimited means the caller is locked out. Errors of this kind are
 	// *RateLimitError values carrying the remaining wait.
 	ErrRateLimited = errors.New("websession: too many attempts")
-	// ErrTooManySessions means the session cap for the role is reached.
+	// ErrTooManySessions means the session cap is reached.
 	ErrTooManySessions = errors.New("websession: too many sessions")
-	// ErrNotFound means the session or party does not exist (any more).
+	// ErrNotFound means the session does not exist (any more).
 	ErrNotFound = errors.New("websession: not found")
-	// ErrBanned means the caller's address was banned from the party.
-	ErrBanned = errors.New("websession: banned")
-	// ErrInvalidNick means the nickname failed validation.
-	ErrInvalidNick = errors.New("websession: invalid nickname")
-	// ErrPartyExists means OpenParty was called twice for one party id.
-	ErrPartyExists = errors.New("websession: party already open")
 )
 
 // RateLimitError is the concrete error for a lockout. It matches
@@ -121,8 +98,6 @@ func (e *RateLimitError) Is(target error) bool { return target == ErrRateLimited
 type Session struct {
 	ID        string    `json:"id"`
 	Role      Role      `json:"role"`
-	Nick      string    `json:"nick,omitempty"`
-	PartyID   string    `json:"partyId,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	ExpiresAt time.Time `json:"expiresAt"`
 	LastSeen  time.Time `json:"lastSeen"`
@@ -134,25 +109,19 @@ type Session struct {
 type Config struct {
 	// Clock returns the current time. Default time.Now.
 	Clock func() time.Time
-	// HostSessionTTL is the lifetime of a paired host session. Default 12h.
-	HostSessionTTL time.Duration
-	// GuestSessionTTL caps the lifetime of a guest session; it also ends
-	// when its party is closed. Default 24h.
-	GuestSessionTTL time.Duration
-	// PairingCodeTTL is the lifetime of a pairing code. Default 5m.
-	PairingCodeTTL time.Duration
+	// DeviceSessionTTL is the lifetime of a device session. Default 7 days.
+	// Sessions live in memory, so a restart ends them earlier.
+	DeviceSessionTTL time.Duration
 	// TicketTTL is the lifetime of an SSE ticket. Default 30s.
 	TicketTTL time.Duration
-	// MaxHostSessions caps concurrent host sessions. Default 16.
-	MaxHostSessions int
-	// MaxGuestsPerParty caps concurrent guest sessions per party. Default 64.
-	MaxGuestsPerParty int
-	// MaxGuestsPerIP caps the live guest sessions one address may hold in
-	// one party. A further Join from that address ends its oldest session
-	// in that party instead of adding one, so a single device cannot fill
-	// the party or multiply its votes. Default 2. The exact address is
-	// compared (not the /64 group: a whole LAN shares one IPv6 /64).
-	MaxGuestsPerIP int
+	// MaxDevices caps concurrent device sessions. Default 32.
+	MaxDevices int
+	// MaxDevicesPerIP caps the live sessions one address may hold. A further
+	// Join from that address ends its oldest session instead of adding one,
+	// so a phone that scans the link again and again does not fill the list.
+	// Default 4. The exact address is compared (not the /64 group: a whole
+	// LAN shares one IPv6 /64).
+	MaxDevicesPerIP int
 	// JoinBurstPerIP and JoinInterval throttle successful joins per source
 	// address (IPv6 by group): an address may join JoinBurstPerIP times in
 	// a row and then once per JoinInterval. A throttled Join fails with a
@@ -160,33 +129,23 @@ type Config struct {
 	JoinBurstPerIP int
 	JoinInterval   time.Duration
 	// IPv6GroupBits is the prefix length IPv6 addresses are grouped by for
-	// lockouts, join throttling and bans. Default 64; 128 treats every
-	// address on its own. IPv4 addresses are never grouped.
+	// lockouts and join throttling. Default 64; 128 treats every address on
+	// its own. IPv4 addresses are never grouped.
 	IPv6GroupBits int
-	// PairMaxFailuresPerIP is the number of wrong pairing codes one address
+	// JoinMaxFailuresPerIP is the number of wrong join keys one address
 	// (IPv6: one group) may send per window before it is locked out.
-	// Default 5. Loopback callers are never locked out and their failures
-	// are not counted: the desktop app must always be able to pair.
-	PairMaxFailuresPerIP int
-	// PairMaxFailuresGlobal is the number of wrong pairing codes, from any
-	// non-loopback address, per window before pairing is locked for every
-	// non-loopback caller and the current code is burned. Default 20. See
-	// the package comment for the denial of service this leaves open.
-	PairMaxFailuresGlobal int
-	// JoinMaxFailuresPerIP is the number of wrong join codes one address
-	// (IPv6: one group) may send per window before it is locked out.
-	// Default 10. There is no global join budget.
+	// Default 10.
 	JoinMaxFailuresPerIP int
 	// AttemptWindow is the window failures are counted in. Default 5m.
 	AttemptWindow time.Duration
 	// Lockout is how long a lockout lasts. Default 5m.
 	Lockout time.Duration
 	// OnSessionEnd, when set, is called once for every session that ends
-	// for any reason (revoked, kicked, banned, party closed, evicted by a
-	// newer Join from the same address, expired). It runs on the goroutine
-	// that ended the session, after the Manager lock is released and before
-	// the Manager method returns, so it may call back into the Manager.
-	// Expiry is noticed lazily, on the next Manager call or Reap.
+	// for any reason (revoked, evicted by a newer Join from the same
+	// address, expired). It runs on the goroutine that ended the session,
+	// after the Manager lock is released and before the Manager method
+	// returns, so it may call back into the Manager. Expiry is noticed
+	// lazily, on the next Manager call or Reap.
 	OnSessionEnd func(Session)
 }
 
@@ -204,18 +163,13 @@ func (c *Config) applyDefaults() {
 			*n = v
 		}
 	}
-	def(&c.HostSessionTTL, 12*time.Hour)
-	def(&c.GuestSessionTTL, 24*time.Hour)
-	def(&c.PairingCodeTTL, 5*time.Minute)
+	def(&c.DeviceSessionTTL, 7*24*time.Hour)
 	def(&c.TicketTTL, 30*time.Second)
 	def(&c.AttemptWindow, 5*time.Minute)
 	def(&c.Lockout, 5*time.Minute)
-	defInt(&c.MaxHostSessions, 16)
-	defInt(&c.MaxGuestsPerParty, 64)
-	defInt(&c.PairMaxFailuresPerIP, 5)
-	defInt(&c.PairMaxFailuresGlobal, 20)
+	defInt(&c.MaxDevices, 32)
+	defInt(&c.MaxDevicesPerIP, 4)
 	defInt(&c.JoinMaxFailuresPerIP, 10)
-	defInt(&c.MaxGuestsPerIP, 2)
 	defInt(&c.JoinBurstPerIP, 5)
 	def(&c.JoinInterval, 30*time.Second)
 	if c.IPv6GroupBits <= 0 || c.IPv6GroupBits > 128 {
@@ -226,9 +180,10 @@ func (c *Config) applyDefaults() {
 const (
 	tokenBytes      = 32 // 256 bits
 	maxTokenLen     = 128
-	joinCodeLen     = 10
-	joinAlphabet    = "ABCDEFGHJKMNPQRSTUVWXYZ23456789" // no I, L, O, 0, 1
 	maxTicketsPerID = 8
+	// MinJoinKeyLen is the shortest join key SetJoinKey accepts: 22 base64url
+	// characters hold 128 bits.
+	MinJoinKeyLen = 22
 	// defaultIPv6GroupBits is the default of Config.IPv6GroupBits.
 	defaultIPv6GroupBits = 64
 )
@@ -239,56 +194,46 @@ type session struct {
 	seq  uint64 // creation order, breaks CreatedAt ties
 }
 
-type partyState struct {
-	joinCode string
-	// bannedIPs is keyed by address group (see IPGroup).
-	bannedIPs map[string]bool
-}
-
 type ticket struct {
 	sessionID string
 	expires   time.Time
 }
 
-// Manager is the session store plus the pairing, join and ticket logic. It
-// is safe for concurrent use. All state lives in memory: restarting the
-// process signs every device out.
+// Manager is the session store plus the join and ticket logic. It is safe
+// for concurrent use. All state lives in memory: restarting the process signs
+// every device out.
 type Manager struct {
 	cfg Config
 
-	mu          sync.Mutex
-	sessions    map[string]*session
-	byHash      map[[sha256.Size]byte]*session
-	pairCode    string
-	pairExpires time.Time
-	pairFails   *failTracker
-	joinFails   *failTracker
-	joinRate    *Limiter // successful joins per address group
-	parties     map[string]*partyState
-	tickets     map[[sha256.Size]byte]ticket
-	watchers    map[string]map[uint64]chan struct{}
-	watchSeq    uint64
-	sessionSeq  uint64
+	mu         sync.Mutex
+	sessions   map[string]*session
+	byHash     map[[sha256.Size]byte]*session
+	joinOpen   bool
+	joinHash   [sha256.Size]byte // SHA-256 of the join key while joinOpen
+	joinFails  *failTracker
+	joinRate   *Limiter // successful joins per address group
+	tickets    map[[sha256.Size]byte]ticket
+	watchers   map[string]map[uint64]chan struct{}
+	watchSeq   uint64
+	sessionSeq uint64
 }
 
-// New returns an empty Manager.
+// New returns an empty Manager. Nobody can join until SetJoinKey.
 func New(cfg Config) *Manager {
 	cfg.applyDefaults()
 	return &Manager{
 		cfg:       cfg,
 		sessions:  map[string]*session{},
 		byHash:    map[[sha256.Size]byte]*session{},
-		pairFails: newFailTracker(cfg.PairMaxFailuresPerIP, cfg.PairMaxFailuresGlobal, cfg.AttemptWindow, cfg.Lockout),
 		joinFails: newFailTracker(cfg.JoinMaxFailuresPerIP, 0, cfg.AttemptWindow, cfg.Lockout),
 		joinRate:  NewLimiter(1/cfg.JoinInterval.Seconds(), cfg.JoinBurstPerIP, cfg.Clock),
-		parties:   map[string]*partyState{},
 		tickets:   map[[sha256.Size]byte]ticket{},
 		watchers:  map[string]map[uint64]chan struct{}{},
 	}
 }
 
-// group returns the key an address is accounted under for lockouts, join
-// throttling and bans.
+// group returns the key an address is accounted under for lockouts and join
+// throttling.
 func (m *Manager) group(ip string) string { return IPGroup(ip, m.cfg.IPv6GroupBits) }
 
 // ---- sessions ----
@@ -329,22 +274,27 @@ func (m *Manager) Get(id string) (Session, bool) {
 	return out, ok
 }
 
-// Sessions lists the live sessions, oldest first.
+// Sessions lists the live sessions, oldest first. Sessions created in the same
+// instant are listed in creation order, the order Join evicts them in.
 func (m *Manager) Sessions() []Session {
 	m.mu.Lock()
 	ended := m.reapLocked(m.cfg.Clock())
-	out := make([]Session, 0, len(m.sessions))
+	live := make([]*session, 0, len(m.sessions))
 	for _, s := range m.sessions {
-		out = append(out, s.Session)
+		live = append(live, s)
+	}
+	sort.Slice(live, func(i, j int) bool {
+		if !live[i].CreatedAt.Equal(live[j].CreatedAt) {
+			return live[i].CreatedAt.Before(live[j].CreatedAt)
+		}
+		return live[i].seq < live[j].seq
+	})
+	out := make([]Session, len(live))
+	for i, s := range live {
+		out[i] = s.Session
 	}
 	m.mu.Unlock()
 	m.notify(ended)
-	sort.Slice(out, func(i, j int) bool {
-		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
-			return out[i].CreatedAt.Before(out[j].CreatedAt)
-		}
-		return out[i].ID < out[j].ID
-	})
 	return out
 }
 
@@ -368,7 +318,7 @@ func (m *Manager) Reap() []Session {
 //	select { case <-done: return; case snap := <-snapshots: ... }
 //
 // The channel is closed before the Manager method that ended the session
-// returns (Revoke*, Kick, Ban, CloseParty, a Join that evicts the session);
+// returns (Revoke*, a Join that evicts the session);
 // an expiry closes it on the next Manager call or Reap. When the session is
 // not alive the channel is already closed. cancel releases the watch and is
 // idempotent; call it when the handler returns.
@@ -434,148 +384,50 @@ func (m *Manager) revokeWhere(match func(*session) bool) []Session {
 	return revoked
 }
 
-// ---- host pairing ----
+// ---- joining ----
 
-// StartPairing issues a fresh 6-digit pairing code, replacing any previous
-// one, and clears pairing lockouts. The code is valid for PairingCodeTTL and
-// for a single successful Pair. Show it to the user; never log it.
-func (m *Manager) StartPairing() (code string, expires time.Time, err error) {
-	code, err = randomDigits(6)
-	if err != nil {
-		return "", time.Time{}, err
-	}
+// SetJoinKey sets the key Join accepts, replacing any previous one; "" closes
+// the door. The key is the caller's to generate (crypto/rand, at least 128
+// bits) and to show to the owner; only its SHA-256 is kept here. A key shorter
+// than MinJoinKeyLen is refused and leaves joining closed. Existing sessions
+// are not touched: the web layer decides whether a new key also signs
+// devices out.
+func (m *Manager) SetJoinKey(key string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.pairCode = code
-	m.pairExpires = m.cfg.Clock().Add(m.cfg.PairingCodeTTL)
-	m.pairFails.reset()
-	return code, m.pairExpires, nil
+	m.joinOpen = false
+	m.joinHash = [sha256.Size]byte{}
+	if key == "" {
+		return nil
+	}
+	if len(key) < MinJoinKeyLen || len(key) > maxTokenLen {
+		return errors.New("websession: join key must hold at least 128 bits")
+	}
+	m.joinOpen, m.joinHash = true, sha256.Sum256([]byte(key))
+	m.joinFails.reset() // lockouts earned against the old key say nothing about this one
+	return nil
 }
 
-// StopPairing invalidates the current pairing code, if any.
-func (m *Manager) StopPairing() {
-	m.mu.Lock()
-	m.pairCode = ""
-	m.mu.Unlock()
-}
-
-// PairingActive reports whether a pairing code is currently valid.
-func (m *Manager) PairingActive() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.pairCode != "" && m.cfg.Clock().Before(m.pairExpires)
-}
-
-// Pair exchanges the pairing code for a host session. remoteIP is the
-// caller's address as seen on the socket (see RemoteIP). The returned token
-// is the only copy: hand it to the client and forget it.
-func (m *Manager) Pair(code, remoteIP string) (token string, s Session, err error) {
-	code = strings.TrimSpace(code)
-	m.mu.Lock()
-	now := m.cfg.Clock()
-	ended := m.reapLocked(now)
-	defer func() {
-		m.mu.Unlock()
-		m.notify(ended)
-	}()
-	// Loopback is the owner's own machine: it is never locked out, not even
-	// by the global budget, and its failures are not counted.
-	loopback := IsLoopbackIP(remoteIP)
-	key := m.group(remoteIP)
-	if wait := m.pairFails.blocked(key, now); wait > 0 && !loopback {
-		return "", Session{}, &RateLimitError{RetryAfter: wait}
-	}
-	active := m.pairCode != "" && now.Before(m.pairExpires)
-	// Compare even when inactive so both cases take the same path.
-	match := subtle.ConstantTimeCompare([]byte(code), []byte(m.pairCode)) == 1
-	if !active || !match {
-		if !loopback && m.pairFails.fail(key, now) {
-			m.pairCode = "" // burned: the host has to issue a new one
-		}
-		return "", Session{}, ErrInvalidCode
-	}
-	if m.countLocked(func(x *session) bool { return x.Role == RoleHost }) >= m.cfg.MaxHostSessions {
-		return "", Session{}, ErrTooManySessions
-	}
-	token, s, err = m.createLocked(Session{Role: RoleHost, RemoteIP: remoteIP, ExpiresAt: now.Add(m.cfg.HostSessionTTL)}, now)
-	if err != nil {
-		return "", Session{}, err
-	}
-	m.pairCode = "" // single use
-	m.pairFails.succeed(key)
-	return token, s, nil
-}
-
-// ---- party join ----
-
-// OpenParty registers a party and returns its multi-use join code. The code
-// stays valid until CloseParty or RotateJoinCode.
-func (m *Manager) OpenParty(partyID string) (joinCode string, err error) {
-	if partyID == "" {
-		return "", ErrNotFound
-	}
-	code, err := randomJoinCode()
-	if err != nil {
-		return "", err
-	}
+// JoinOpen reports whether a join key is set.
+func (m *Manager) JoinOpen() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.parties[partyID]; ok {
-		return "", ErrPartyExists
-	}
-	m.parties[partyID] = &partyState{joinCode: code, bannedIPs: map[string]bool{}}
-	return code, nil
+	return m.joinOpen
 }
 
-// JoinCode returns the current join code of an open party, for the host to
-// display again.
-func (m *Manager) JoinCode(partyID string) (string, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	p, ok := m.parties[partyID]
-	if !ok {
-		return "", false
-	}
-	return p.joinCode, true
-}
-
-// RotateJoinCode replaces the join code of an open party. Existing guests
-// keep their sessions.
-func (m *Manager) RotateJoinCode(partyID string) (string, error) {
-	code, err := randomJoinCode()
-	if err != nil {
-		return "", err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	p, ok := m.parties[partyID]
-	if !ok {
-		return "", ErrNotFound
-	}
-	p.joinCode = code
-	return code, nil
-}
-
-// CloseParty ends a party: its join code and bans are dropped and every
-// guest session of the party is ended. It returns the ended sessions.
-func (m *Manager) CloseParty(partyID string) []Session {
-	m.mu.Lock()
-	delete(m.parties, partyID)
-	m.mu.Unlock()
-	return m.revokeWhere(func(s *session) bool { return s.Role == RoleGuest && s.PartyID == partyID })
-}
-
-// Join exchanges a party join code and a nickname for a guest session. The
-// nickname is validated with NormalizeNick and made unique within the party
-// ("Juli", "Juli (2)", ...); the final nickname is in the returned Session.
+// Join exchanges the join key for a device session. remoteIP is the caller's
+// address as seen on the socket (see RemoteIP). The returned token is the only
+// copy: hand it to the client and forget it.
 //
-// Limits, all per source address: wrong codes lock the address out
+// Limits, all per source address: wrong keys lock the address out
 // (JoinMaxFailuresPerIP); successful joins are throttled (JoinBurstPerIP,
-// JoinInterval); and an address holds at most MaxGuestsPerIP sessions in a
-// party, a further join ending its oldest one there (reported through
-// OnSessionEnd and Watch before Join returns).
-func (m *Manager) Join(joinCode, nick, remoteIP string) (token string, s Session, err error) {
-	joinCode = normalizeJoinCode(joinCode)
+// JoinInterval); and an address holds at most MaxDevicesPerIP sessions, a
+// further join ending its oldest one (reported through OnSessionEnd and Watch
+// before Join returns). A locked-out address is refused before its key is
+// looked at.
+func (m *Manager) Join(key, remoteIP string) (token string, s Session, err error) {
+	// Hashing first makes the comparison independent of the key's length.
+	sum := sha256.Sum256([]byte(key))
 	m.mu.Lock()
 	now := m.cfg.Clock()
 	ended := m.reapLocked(now)
@@ -583,33 +435,21 @@ func (m *Manager) Join(joinCode, nick, remoteIP string) (token string, s Session
 		m.mu.Unlock()
 		m.notify(ended)
 	}()
-	key := m.group(remoteIP)
-	if wait := m.joinFails.blocked(key, now); wait > 0 {
+	group := m.group(remoteIP)
+	if wait := m.joinFails.blocked(group, now); wait > 0 {
 		return "", Session{}, &RateLimitError{RetryAfter: wait}
 	}
-	partyID, party := "", (*partyState)(nil)
-	for id, p := range m.parties { // no early exit: compare against every party
-		if subtle.ConstantTimeCompare([]byte(joinCode), []byte(p.joinCode)) == 1 {
-			partyID, party = id, p
-		}
+	// Compare even when closed so both cases take the same path.
+	match := subtle.ConstantTimeCompare(sum[:], m.joinHash[:]) == 1
+	if !m.joinOpen || !match || len(key) > maxTokenLen {
+		m.joinFails.fail(group, now)
+		return "", Session{}, ErrInvalidKey
 	}
-	if party == nil {
-		m.joinFails.fail(key, now)
-		return "", Session{}, ErrInvalidCode
-	}
-	if party.bannedIPs[key] {
-		return "", Session{}, ErrBanned
-	}
-	nick, err = NormalizeNick(nick)
-	if err != nil {
-		return "", Session{}, err
-	}
-	inParty := func(x *session) bool { return x.Role == RoleGuest && x.PartyID == partyID }
-	// Sessions this address already holds in the party, oldest first; the
-	// ones beyond the per-address cap make room for the new one.
+	// Sessions this address already holds, oldest first; the ones beyond the
+	// per-address cap make room for the new one.
 	var own []*session
 	for _, x := range m.sessions {
-		if inParty(x) && x.RemoteIP == remoteIP {
+		if x.RemoteIP == remoteIP {
 			own = append(own, x)
 		}
 	}
@@ -619,107 +459,26 @@ func (m *Manager) Join(joinCode, nick, remoteIP string) (token string, s Session
 		}
 		return own[i].seq < own[j].seq
 	})
-	evict := len(own) - (m.cfg.MaxGuestsPerIP - 1)
+	evict := len(own) - (m.cfg.MaxDevicesPerIP - 1)
 	if evict < 0 {
 		evict = 0
 	}
-	if m.countLocked(inParty)-evict >= m.cfg.MaxGuestsPerParty {
+	if len(m.sessions)-evict >= m.cfg.MaxDevices {
 		return "", Session{}, ErrTooManySessions
 	}
-	if !m.joinRate.Allow(key) {
-		return "", Session{}, &RateLimitError{RetryAfter: m.joinRate.RetryAfter(key)}
+	if !m.joinRate.Allow(group) {
+		return "", Session{}, &RateLimitError{RetryAfter: m.joinRate.RetryAfter(group)}
 	}
 	for _, x := range own[:evict] {
 		m.dropLocked(x)
 		ended = append(ended, x.Session)
 	}
-	nick = dedupeNick(nick, func(candidate string) bool {
-		for _, x := range m.sessions {
-			if inParty(x) && strings.EqualFold(x.Nick, candidate) {
-				return true
-			}
-		}
-		return false
-	})
-	token, s, err = m.createLocked(Session{Role: RoleGuest, Nick: nick, PartyID: partyID, RemoteIP: remoteIP, ExpiresAt: now.Add(m.cfg.GuestSessionTTL)}, now)
+	token, s, err = m.createLocked(Session{Role: RoleDevice, RemoteIP: remoteIP, ExpiresAt: now.Add(m.cfg.DeviceSessionTTL)}, now)
 	if err != nil {
 		return "", Session{}, err
 	}
-	m.joinFails.succeed(key)
+	m.joinFails.succeed(group)
 	return token, s, nil
-}
-
-// Kick ends one guest session. The guest may join again with the join code;
-// use Ban to keep them out. Host sessions are not affected (ErrNotFound).
-func (m *Manager) Kick(sessionID string) (Session, error) {
-	revoked := m.revokeWhere(func(s *session) bool { return s.ID == sessionID && s.Role == RoleGuest })
-	if len(revoked) == 0 {
-		return Session{}, ErrNotFound
-	}
-	return revoked[0], nil
-}
-
-// Ban ends a guest session and bans its address from the party for the
-// party's lifetime. An IPv6 address is banned with its whole group (/64 by
-// default, Config.IPv6GroupBits), since a host can pick any address in it;
-// on a LAN that is reached over IPv6 this is every IPv6 guest. Every other
-// guest session of that party from the banned address or group is ended
-// too; all ended sessions are returned. Loopback addresses are never banned
-// (that would lock out the host machine), the session is only kicked.
-func (m *Manager) Ban(sessionID string) ([]Session, error) {
-	m.mu.Lock()
-	s, ok := m.sessions[sessionID]
-	if !ok || s.Role != RoleGuest {
-		m.mu.Unlock()
-		return nil, ErrNotFound
-	}
-	partyID, ip := s.PartyID, s.RemoteIP
-	byIP := ip != "" && !IsLoopbackIP(ip)
-	key := m.group(ip)
-	if p := m.parties[partyID]; p != nil && byIP {
-		p.bannedIPs[key] = true
-	}
-	m.mu.Unlock()
-	return m.revokeWhere(func(x *session) bool {
-		if x.ID == sessionID {
-			return true
-		}
-		return byIP && x.Role == RoleGuest && x.PartyID == partyID && m.group(x.RemoteIP) == key
-	}), nil
-}
-
-// Bans lists what is banned from a party, sorted: IPv4 addresses and IPv6
-// prefixes in CIDR form ("fd00:1:2:3::/64").
-func (m *Manager) Bans(partyID string) []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	p := m.parties[partyID]
-	if p == nil {
-		return nil
-	}
-	out := make([]string, 0, len(p.bannedIPs))
-	for ip := range p.bannedIPs {
-		out = append(out, ip)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// Unban lifts a ban. ip is an entry of Bans or any address covered by one.
-// It reports whether there was a ban.
-func (m *Manager) Unban(partyID, ip string) bool {
-	if pfx, err := netip.ParsePrefix(ip); err == nil {
-		ip = pfx.Addr().String()
-	}
-	key := m.group(ip)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	p := m.parties[partyID]
-	if p == nil || !p.bannedIPs[key] {
-		return false
-	}
-	delete(p.bannedIPs, key)
-	return true
 }
 
 // ---- SSE tickets ----
@@ -828,16 +587,6 @@ func (m *Manager) dropLocked(s *session) {
 	delete(m.watchers, s.ID)
 }
 
-func (m *Manager) countLocked(match func(*session) bool) int {
-	n := 0
-	for _, s := range m.sessions {
-		if match(s) {
-			n++
-		}
-	}
-	return n
-}
-
 // reapLocked drops expired sessions and returns them.
 func (m *Manager) reapLocked(now time.Time) []Session {
 	var ended []Session
@@ -865,55 +614,6 @@ func randomToken() (string, error) {
 		return "", fmt.Errorf("websession: random source: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(b[:]), nil
-}
-
-// randomBelow returns a uniform integer in [0, n) by rejection sampling.
-func randomBelow(n uint32) (uint32, error) {
-	limit := (^uint32(0) / n) * n
-	var b [4]byte
-	for {
-		if _, err := rand.Read(b[:]); err != nil {
-			return 0, fmt.Errorf("websession: random source: %w", err)
-		}
-		if v := binary.BigEndian.Uint32(b[:]); v < limit {
-			return v % n, nil
-		}
-	}
-}
-
-func randomDigits(n int) (string, error) {
-	out := make([]byte, n)
-	for i := range out {
-		d, err := randomBelow(10)
-		if err != nil {
-			return "", err
-		}
-		out[i] = byte('0' + d)
-	}
-	return string(out), nil
-}
-
-func randomJoinCode() (string, error) {
-	out := make([]byte, joinCodeLen)
-	for i := range out {
-		d, err := randomBelow(uint32(len(joinAlphabet)))
-		if err != nil {
-			return "", err
-		}
-		out[i] = joinAlphabet[d]
-	}
-	return string(out), nil
-}
-
-// normalizeJoinCode upper-cases a typed join code and drops separators.
-func normalizeJoinCode(code string) string {
-	code = strings.ToUpper(code)
-	return strings.Map(func(r rune) rune {
-		if r == ' ' || r == '-' || r == '\t' || r == '\n' || r == '\r' {
-			return -1
-		}
-		return r
-	}, code)
 }
 
 // RemoteIP extracts the IP from an http.Request.RemoteAddr value ("ip:port")

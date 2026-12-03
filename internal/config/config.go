@@ -400,6 +400,28 @@ func LoadAdsDisabled() bool {
 	return v == "1" || strings.EqualFold(v, "on") || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes")
 }
 
+// LoadProfile returns the Deezer Family profile to enter after login, from
+// <config dir>/profile.txt: the user id the ARL signs in as (owner) and the
+// profile's user id. Both are empty when no profile is selected. The owner is
+// stored so that a selection made under one account is never applied to
+// another. The file holds two user ids and no credential.
+func LoadProfile() (owner, id string) {
+	f := strings.Fields(readFile("profile.txt"))
+	if len(f) != 2 {
+		return "", ""
+	}
+	return f[0], f[1]
+}
+
+// SaveProfile persists the selected Family profile; empty values clear it.
+func SaveProfile(owner, id string) error {
+	owner, id = strings.TrimSpace(owner), strings.TrimSpace(id)
+	if owner == "" || id == "" {
+		return writeFile("profile.txt", "")
+	}
+	return writeFile("profile.txt", owner+" "+id)
+}
+
 // SaveAdsDisabled persists the free-tier ads opt-out.
 func SaveAdsDisabled(disabled bool) error {
 	v := "0"

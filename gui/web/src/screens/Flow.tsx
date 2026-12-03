@@ -5,11 +5,13 @@ import { Link } from '../router';
 import { AlbumLink, ArtistLink } from '../components/bits';
 import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
+import { NotForMe, TunedOutStrip } from '../components/NotForMe';
 import { OutputSwitch, useLocalName } from '../components/OutputSwitch';
 import { lyricsBadge, useCurrentLyric, useLyrics } from '../components/panels';
 import { MoodChips, useShell } from '../components/shell';
 import { Seek, Transport, VolumeSlider } from '../components/Transport';
 import { startDownload } from '../state/downloads';
+import { useIsDevice } from '../state/session';
 import { player, useCurrentTrack, useEqPreset, useIsKept, useOutput, useOutputMode, usePlayer } from '../state/player';
 
 function KeepIt({ withIcon = false }: { withIcon?: boolean }) {
@@ -40,11 +42,13 @@ function useTrackActions() {
   const track = useCurrentTrack();
   const idle = track.id === '';
   const episode = track.kind === 'episode';
+  // Downloads go to the computer's disk and are the computer's to start.
+  const device = useIsDevice();
   return {
     idle,
     /** Song radio from this track. */
     moreLikeThis: idle || episode ? undefined : () => player.play({ kind: 'trackMix', id: track.id, label: `${track.title} mix` }),
-    download: idle || episode ? undefined : () => startDownload({ kind: 'track', id: track.id, title: track.title, cover: track.cover }),
+    download: idle || episode || device ? undefined : () => startDownload({ kind: 'track', id: track.id, title: track.title, cover: track.cover }),
     startFlow: () => player.play({ kind: 'flow', id: '', label: 'Flow' }),
   };
 }
@@ -119,9 +123,7 @@ function FlowDesktop() {
                   More like this
                 </button>
               )}
-              <button type="button" className="pill" onClick={player.next}>
-                Not this
-              </button>
+              <NotForMe variant="pill" withSkip />
               <button type="button" className="pill is-icon" aria-label="Add to a playlist">
                 <Icon name="plus" />
               </button>
@@ -141,6 +143,7 @@ function FlowDesktop() {
         <Transport size={60} />
         <Seek />
       </div>
+      <TunedOutStrip />
       {bp !== 'large' && <LyricStrip />}
     </div>
   );
@@ -158,6 +161,9 @@ function FlowMobile() {
   // Playing on this device: the computer's output device and equalizer do not apply, so the row stops offering them.
   const onThisDevice = useOutputMode() === 'local';
   const localName = useLocalName();
+  // A joined device does not choose the computer's output device or its equalizer either.
+  const device = useIsDevice();
+  const plainSound = onThisDevice || device;
   return (
     <div className="flow-mobile">
       <div className="mobile-header">
@@ -198,9 +204,7 @@ function FlowMobile() {
               More like this
             </button>
           )}
-          <button type="button" className="pill" onClick={player.next}>
-            Not this
-          </button>
+          <NotForMe variant="pill" withSkip />
         </div>
       )}
       <Seek />
@@ -217,6 +221,11 @@ function FlowMobile() {
             <Icon name="phone" />
             {localName}
           </button>
+        ) : device ? (
+          <button type="button" onClick={() => openPanel('sound')} aria-label="Playing on the computer. Open Sound">
+            <Icon name="device" />
+            Computer
+          </button>
         ) : (
           <button type="button" onClick={player.cycleOutput} aria-label={`Computer output: ${output.name}. Switch output`}>
             <Icon name="device" />
@@ -229,11 +238,12 @@ function FlowMobile() {
         <button type="button" onClick={() => openPanel('queue')}>
           Up next · {upNext}
         </button>
-        <button type="button" onClick={() => openPanel('sound')} aria-label={onThisDevice ? 'Sound' : `Equalizer: ${preset.name}`}>
+        <button type="button" onClick={() => openPanel('sound')} aria-label={plainSound ? 'Sound' : `Equalizer: ${preset.name}`}>
           <Icon name="eq" />
-          {onThisDevice ? 'Sound' : preset.name}
+          {plainSound ? 'Sound' : preset.name}
         </button>
       </div>
+      <TunedOutStrip />
     </div>
   );
 }

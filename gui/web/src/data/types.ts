@@ -185,27 +185,6 @@ export interface DownloadItem {
   link?: string;
 }
 
-export interface PartyGuest {
-  id: string;
-  name: string;
-  colour: string;
-  added: number;
-}
-
-export interface PartyAdd {
-  trackId: string;
-  guestId: string;
-  votes: number;
-  status: string;
-}
-
-export interface PartyRule {
-  id: string;
-  title: string;
-  note: string;
-  on: boolean;
-}
-
 export interface OutputDevice {
   id: string;
   name: string;

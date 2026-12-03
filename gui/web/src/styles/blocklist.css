@@ -1,0 +1,272 @@
+/*
+ * "Not for me": the control on the playing track, the "Tuned out" strip on
+ * Flow and the list screen. Tokens only. Surfaces are told apart by fill and
+ * glass, not by strokes (PRODUCT.md); the menu itself is `.chip-menu`.
+ */
+
+/* ---------- the control and its menu ---------- */
+
+/* Quiet: it is there for the rare track that is wrong, not an invitation. */
+.nfm-quiet {
+  color: var(--text-dim);
+}
+
+.nfm-quiet.is-open {
+  background: var(--fill-2);
+  color: var(--text);
+}
+
+/*
+ * The menu is drawn on the page, not in the sheet its button is in (a sheet
+ * clips what leaves it), and placed by the component: under the button when
+ * there is room, else above, always inside the window.
+ */
+.nfm-menu {
+  position: fixed;
+  top: auto;
+  right: auto;
+  z-index: 60;
+  max-width: none;
+  overflow-y: auto;
+  font-size: var(--fs-body);
+  font-weight: 400;
+  text-align: left;
+  color: var(--text);
+}
+
+.nfm-menu b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nfm-menu small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nfm-head {
+  padding-top: 8px;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.nfm-wait {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+}
+
+/* A dot that breathes while the genre is looked up. */
+.nfm-wait i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: nfm-wait 1.1s ease-in-out infinite alternate;
+}
+
+@keyframes nfm-wait {
+  from {
+    opacity: 0.25;
+  }
+  to {
+    opacity: 0.9;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nfm-wait i {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+/* ---------- the strip on Flow ---------- */
+
+.tuned {
+  display: flex;
+  align-items: baseline;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+  margin-top: 22px;
+}
+
+.tuned h2 {
+  flex: none;
+  font-size: var(--fs-note);
+  font-weight: 700;
+  color: var(--text-dim);
+}
+
+.tuned-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Set aside: the genre plays again, so the chip steps back. Tuned out: it is lit. */
+.tuned-chip {
+  padding: 6px 11px 6px 9px;
+  font-size: var(--fs-note);
+  gap: 5px;
+  background: var(--fill-hover);
+  color: var(--text-dim);
+}
+
+.tuned-chip:hover {
+  background: var(--fill-1);
+}
+
+.tuned-chip.is-out {
+  background: var(--fill-2);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.tuned-chip.is-out:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.tuned-more {
+  font-size: var(--fs-note);
+  color: var(--text-dim);
+  gap: 3px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+/* On a phone: one line under the player's last row, scrolled sideways when it is long. */
+.flow-mobile .tuned {
+  flex-wrap: nowrap;
+  align-items: center;
+  margin-top: 14px;
+  text-align: left;
+}
+
+.flow-mobile .tuned-chips {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* Room for the focus ring, which the scroll box would clip. */
+  padding: 3px;
+  margin: -3px;
+}
+
+.flow-mobile .tuned-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.flow-mobile .tuned-chip,
+.flow-mobile .tuned-more {
+  flex: none;
+}
+
+/* ---------- the list screen ---------- */
+
+.tuned-screen {
+  max-width: 720px;
+}
+
+.tuned-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.tuned-top h1 {
+  font-size: 30px;
+}
+
+.tuned-lead {
+  max-width: 62ch;
+  margin: 10px 0 6px;
+  color: var(--text-dim);
+}
+
+.tuned-group {
+  margin-top: 26px;
+}
+
+.tuned-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.tuned-group-head h2 {
+  font-size: var(--fs-h2);
+}
+
+.tuned-group-head span {
+  color: var(--text-dim);
+  font-size: var(--fs-note);
+}
+
+.tuned-group-head .text-btn {
+  margin-left: auto;
+}
+
+.tuned-note {
+  margin: 2px 0 8px;
+  color: var(--text-dim);
+  font-size: var(--fs-note);
+}
+
+.tuned-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+/* Rows are cards of fill; no rules between them. */
+.tuned-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 14px;
+  border-radius: var(--radius-row);
+  background: var(--fill-1);
+}
+
+.tuned-row b,
+.tuned-row small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tuned-row small {
+  color: var(--text-dim);
+}
+
+.tuned-row.is-off {
+  background: var(--fill-hover);
+}
+
+.tuned-row.is-off b {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.tuned-remove {
+  color: var(--text-dim);
+}
+
+/* The mini now-playing row of the side panel gains a fourth cell while the control is there. */
+.mini:has(.nfm) {
+  grid-template-columns: 72px minmax(0, 1fr) auto auto;
+  gap: 12px;
+}

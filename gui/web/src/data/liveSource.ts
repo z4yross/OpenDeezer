@@ -6,6 +6,7 @@
 import { ApiError, api } from '../api/client';
 import type { ApiEpisodeProgress, ApiHistoryEntry, ApiHistoryStats } from '../api/types';
 import { player } from '../state/player';
+import { isDevice } from '../state/role';
 import { findAlbum, findPlaylist, putAlbum, putPlaylist, putTrack } from './catalog';
 import { formatAgo, formatMinutes, plural } from './format';
 import { toAlbum, toArtist, toEpisode, toPlaylist, toShow, toTracks } from './map';
@@ -163,7 +164,8 @@ async function episodeProgressById(signal: AbortSignal): Promise<Map<string, Api
 export const liveSource: DataSource = {
   async home(signal) {
     // /api/home also carries global charts; Home only shows what is the listener's own.
-    const [home, recent] = await Promise.all([api.home(signal), optional(api.history(40, signal))]);
+    // The listening history stays with the computer: a joined device does not ask for it.
+    const [home, recent] = await Promise.all([api.home(signal), isDevice() ? null : optional(api.history(40, signal))]);
     const now = Date.now();
     const seen = new Set<string>();
     const lately = (recent ?? [])
@@ -221,7 +223,7 @@ export const liveSource: DataSource = {
   playlist: (id, signal) => collection('playlist', id, signal),
 
   async artist(id, signal) {
-    const [page, stats] = await Promise.all([api.artist(id, signal), optional(api.historyStats(0, signal))]);
+    const [page, stats] = await Promise.all([api.artist(id, signal), isDevice() ? null : optional(api.historyStats(0, signal))]);
     const artist = toArtist(page.artist);
     const top = toTracks(page.top ?? []);
     const ids = top.map((t) => t.id);
@@ -247,7 +249,8 @@ export const liveSource: DataSource = {
       tabs: [
         { id: 'liked', label: `Liked songs · ${liked.length}` },
         { id: 'playlists', label: `Playlists · ${playlists.length}` },
-        { id: 'downloads', label: 'Downloads' },
+        // Downloads are made by the computer's own window.
+        ...(isDevice() ? [] : [{ id: 'downloads' as const, label: 'Downloads' }]),
       ],
       defaultTab: 'liked',
       liked: toTracks(liked),
@@ -259,7 +262,7 @@ export const liveSource: DataSource = {
   },
 
   async charts(_tab, signal) {
-    const [charts, stats] = await Promise.all([api.charts(signal), optional(api.historyStats(0, signal))]);
+    const [charts, stats] = await Promise.all([api.charts(signal), isDevice() ? null : optional(api.historyStats(0, signal))]);
     const plays = playsByTrack(stats);
     const { kept } = player.getState();
     return {

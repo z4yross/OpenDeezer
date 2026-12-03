@@ -312,6 +312,21 @@ export function leaveLocal(): void {
   setEngineMuted(false);
 }
 
+/**
+ * The "Not for me" list changed while this browser plays Flow: take the
+ * tracks the engine calls blocked out of what is still to come and, with
+ * `skip`, move on when the playing one is among them. A queue the listener
+ * picked (an album, a playlist, the local copy of a mix) is left alone.
+ */
+export function pruneLocal(blocked: ReadonlySet<string>, skip: boolean): { skipped: boolean; removed: number } {
+  if (!active || !flowSource || !core || blocked.size === 0) return { skipped: false, removed: 0 };
+  const playing = core.getState().queue[core.getState().index] ?? '';
+  const removed = core.dropUpcoming(blocked);
+  const skipped = skip && blocked.has(playing);
+  if (skipped) core.next();
+  return { skipped, removed };
+}
+
 /* ---------- controls ---------- */
 
 function failed(error: unknown): void {

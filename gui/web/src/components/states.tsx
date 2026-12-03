@@ -1,7 +1,7 @@
 /** Loading, empty and error states, shared by every screen that loads data. */
 import type { ReactNode } from 'react';
 import type { Resource } from '../data/useResource';
-import { dismissNotice, useNotice } from '../state/notice';
+import { dismissNotice, useNotice, useNoticeAction } from '../state/notice';
 import { Icon } from './Icon';
 
 /** Placeholder rows while a list loads. Announced once, politely. */
@@ -63,10 +63,23 @@ export function Loaded<T>({ resource, label, rows, children }: LoadedProps<T>) {
 /** The one-line message at the bottom of the window. */
 export function Notice() {
   const message = useNotice();
+  const action = useNoticeAction();
   if (!message) return null;
   return (
     <div className="notice" role="status" aria-live="polite">
       <span>{message}</span>
+      {action && (
+        <button
+          type="button"
+          className="notice-action"
+          onClick={() => {
+            dismissNotice();
+            action.run();
+          }}
+        >
+          {action.label}
+        </button>
+      )}
       <button type="button" className="icon-btn" aria-label="Dismiss" onClick={dismissNotice}>
         <Icon name="close" size={18} />
       </button>

@@ -20,19 +20,19 @@ integration tokens (the routes `/api/remote/tokens` and `/api/stream-url`).
 ### 1. On the PC, in OpenDeezer
 
 1. Sign in to Deezer as usual.
-2. Open **Phone & party** (the chip at the right of the top bar, or
-   **Settings** → **Phone & party**; on a phone, **More** → **Phone & party**)
-   and choose the tab **Phone & home**.
-3. Switch **Network access** on. If the PC is on more than one network, pick
-   the address your Home Assistant can reach.
+2. Open **Remote** (the chip at the right of the top bar, or **Settings** →
+   **Remote**; on a phone, **More** → **Remote**).
+3. If the PC is on more than one network, pick the address your Home Assistant
+   can reach. Then, in the section **Other apps**, switch **Keep network
+   access on** on.
 4. In the section **Other apps**, press **Connect Home Assistant**. A dialog
    shows three values, once: **Token**, **IP address** and **Port**. Copy all
    three now; the token cannot be shown again (remove the connection and make
    a new one if you lose it).
-5. Switch **Keep it on after a restart** on. Without it, network access goes
-   off when the app closes and Home Assistant loses the connection until you
-   switch it on again. With it, network access comes back on the same address
-   every time the app starts.
+5. Leave **Keep network access on** switched on. Without it, network access
+   goes off when the app closes and Home Assistant loses the connection until
+   you switch it on again. With it, network access comes back on the same
+   address every time the app starts.
 
 If your build has no **Connect Home Assistant** button, run this on the PC
 itself and use the `token` of the answer (network access still has to be on
@@ -134,7 +134,7 @@ OpenDeezer).
   Use it on a network you trust, never on a public or shared one.
 - **Stream links expire after 6 hours** and stop working earlier when
   OpenDeezer restarts, when network access is switched off, when the token is
-  removed, or when all paired phones are signed out at once. The integration
+  removed, or when all joined devices are removed at once. The integration
   makes a new link for every play and never reuses one. A link is made when a track is handed to
   the speaker, not when the speaker starts it. A queue that takes longer than
   6 hours to reach its last tracks stops there; that is why `play_on` has a

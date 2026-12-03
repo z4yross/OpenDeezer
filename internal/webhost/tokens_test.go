@@ -188,14 +188,6 @@ func mintToken(t *testing.T, s *Server, label string, scopes ...string) (id, sec
 	return r.str("id"), r.str("token")
 }
 
-func pairPhone(t *testing.T, s *Server, ip string) string {
-	t.Helper()
-	code := exec(t, s, local("POST", "/api/remote/pairing", "")).body["pairing"].(map[string]any)["code"].(string)
-	r := exec(t, s, phone(ip, "", "POST", "/api/pair", `{"code":"`+code+`"}`))
-	want(t, r, 200, "pair")
-	return r.str("token")
-}
-
 func TestTokenLifecycle(t *testing.T) {
 	s, _ := newStreamServer(t, nil)
 
@@ -249,17 +241,15 @@ func TestTokenLifecycle(t *testing.T) {
 		t.Fatal("lastSeen was not recorded")
 	}
 
-	// Only the desktop UI manages tokens: not a paired phone, not a guest,
-	// not a stranger, not a token.
-	host := pairPhone(t, s, lanPhone)
-	guest := joinParty(t, s, "192.168.1.60", startParty(t, s, ""), "Ana")
+	// Only the desktop UI manages tokens: not a joined device, not a stranger,
+	// not a token.
+	device := joinDevice(t, s, lanPhone)
 	_, both := mintToken(t, s, "all", ScopeControl, ScopeStream)
 	for _, c := range []struct {
 		who, token, errCode string
 		code                int
 	}{
-		{"a paired phone", host, "local_only", 403},
-		{"a guest", guest, "forbidden_for_guests", 403},
+		{"a joined device", device, "forbidden_for_devices", 403},
 		{"nobody", "", "session_required", 401},
 		{"a token", both, "forbidden_scope", 403},
 	} {
@@ -272,7 +262,15 @@ func TestTokenLifecycle(t *testing.T) {
 			if r.code != c.code || r.str("error") != c.errCode {
 				t.Fatalf("%s %s as %s: %d %s", rt.method, rt.path, c.who, r.code, r.raw)
 			}
+			if strings.Contains(r.raw, TokenPrefix) {
+				t.Fatalf("%s %s as %s: a token in a refusal", rt.method, rt.path, c.who)
+			}
 		}
+	}
+	// The same device over a loopback socket, with the header the desktop UI
+	// sends, is still a device.
+	for _, rt := range [][2]string{{"GET", "/api/remote/tokens"}, {"POST", "/api/remote/tokens"}, {"DELETE", "/api/remote/tokens/" + id}} {
+		refusedForDevices(t, exec(t, s, call{method: rt[0], path: rt[1], token: device, client: true}), rt[0]+" "+rt[1]+" as a device on loopback")
 	}
 	if n := len(exec(t, s, local("GET", "/api/remote/tokens", "")).body["tokens"].([]any)); n != 2 {
 		t.Fatalf("%d tokens after the refused attempts", n)
@@ -312,6 +310,9 @@ func TestTokensSurviveARestart(t *testing.T) {
 
 	s1, _ := newStreamServer(t, cfg)
 	id, token := mintToken(t, s1, "HA", ScopeControl, ScopeStream)
+	joinKey := syncOn(t, s1)
+	device := joinDevice(t, s1, "192.168.1.51")
+	want(t, exec(t, s1, phone("192.168.1.51", device, "GET", "/api/player", "")), 200, "a device before the restart")
 	gone, goneToken := mintToken(t, s1, "old")
 	instance := exec(t, s1, phone(lanPhone, token, "GET", "/api/session", "")).str("instanceId")
 	want(t, exec(t, s1, local("DELETE", "/api/remote/tokens/"+gone, "")), 200, "revoke")
@@ -325,6 +326,10 @@ func TestTokensSurviveARestart(t *testing.T) {
 	if strings.Contains(string(raw), token) || strings.Contains(string(raw), token[len(TokenPrefix):]) ||
 		!strings.Contains(string(raw), `"hash"`) || strings.Contains(string(raw), gone) {
 		t.Fatalf("state file: %s", raw)
+	}
+	// Neither the join key nor a device session is ever written.
+	if strings.Contains(string(raw), joinKey) || strings.Contains(string(raw), device) || strings.Contains(string(raw), "192.168.1.51") {
+		t.Fatal("the state file holds the join key or a device session")
 	}
 	entries, _ := os.ReadDir(dir)
 	if len(entries) != 1 {
@@ -346,10 +351,12 @@ func TestTokensSurviveARestart(t *testing.T) {
 	if row["lastSeen"] == nil || row["label"] != "HA" {
 		t.Fatalf("token row after a restart: %v", row)
 	}
-	// Paired sessions do not come back, only tokens do.
-	if len(s2.Sessions().Sessions()) != 0 {
-		t.Fatal("a session survived the restart")
+	// Device sessions and the link do not come back, only tokens do.
+	if len(s2.Sessions().Sessions()) != 0 || s2.Sessions().JoinOpen() || currentKey(t, s2) != "" {
+		t.Fatal("a session or the join key survived the restart")
 	}
+	want(t, exec(t, s2, phone("192.168.1.51", device, "GET", "/api/player", "")), 401, "a device token after a restart")
+	want(t, exec(t, s2, phone("192.168.1.51", "", "POST", "/api/sync/join", joinBody(joinKey))), 401, "the old link after a restart")
 	s2.Close()
 
 	// An unreadable file means no tokens, not a crash.
@@ -381,12 +388,14 @@ func TestKeepLANSurvivesARestart(t *testing.T) {
 	if lanOf(s1)["keep"] != false {
 		t.Fatal("keep was set by a plain enable")
 	}
-	// A paired phone is a host, but it cannot make the exposure permanent.
-	host := pairPhone(t, s1, lanPhone)
-	r := exec(t, s1, phone(lanPhone, host, "POST", "/api/remote/lan", `{"enabled":true,"keep":true}`))
-	if r.code != 403 || r.str("error") != "local_only" {
-		t.Fatalf("keep from a phone: %d %s", r.code, r.raw)
+	// A joined device cannot make the exposure permanent (nor touch LAN access
+	// at all).
+	device := joinDevice(t, s1, lanPhone)
+	refusedForDevices(t, exec(t, s1, phone(lanPhone, device, "POST", "/api/remote/lan", `{"enabled":true,"keep":true}`)), "keep from a device")
+	if lanOf(s1)["keep"] != false {
+		t.Fatal("keep was set by a device")
 	}
+	var r reply
 	want(t, exec(t, s1, local("POST", "/api/remote/lan", `{"enabled":false,"keep":true}`)), 400, "keep without enabled")
 	r = exec(t, s1, local("POST", "/api/remote/lan", `{"enabled":true,"keep":true}`))
 	want(t, r, 200, "enable and keep")
@@ -413,9 +422,19 @@ func TestKeepLANSurvivesARestart(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("token on the restored LAN listener: %d", resp.StatusCode)
 	}
-	// Turning LAN access off (a phone may) clears the setting. Tokens stay.
-	host = pairPhone(t, s2, lanPhone)
-	want(t, exec(t, s2, phone(lanPhone, host, "POST", "/api/remote/lan", `{"enabled":false}`)), 200, "disable")
+	// A device may not turn LAN access off either; with "keep" on, switching
+	// joining off leaves the listener to the integrations.
+	device = joinDevice(t, s2, lanPhone)
+	refusedForDevices(t, exec(t, s2, phone(lanPhone, device, "POST", "/api/remote/lan", `{"enabled":false}`)), "disable from a device")
+	r = exec(t, s2, local("POST", "/api/remote/sync", `{"enabled":false}`))
+	want(t, r, 200, "switch joining off")
+	if lan := r.body["lan"].(map[string]any); lan["enabled"] != true || lan["keep"] != true || r.body["sync"].(map[string]any)["enabled"] != false {
+		t.Fatalf("after switching joining off with keep on: %s", r.raw)
+	}
+	want(t, exec(t, s2, phone(lanPhone, device, "GET", "/api/player", "")), 401, "the device after joining was switched off")
+	want(t, exec(t, s2, phone(lanPhone, token, "GET", "/api/player", "")), 200, "the token after joining was switched off")
+	// The desktop UI turning LAN access off clears the setting. Tokens stay.
+	want(t, exec(t, s2, local("POST", "/api/remote/lan", `{"enabled":false}`)), 200, "disable")
 	if lan := lanOf(s2); lan["enabled"] != false || lan["keep"] != false {
 		t.Fatalf("after disabling: %v", lan)
 	}
@@ -471,6 +490,8 @@ var apiRoutes = []struct {
 	{"GET", "/api/auth/status", true, false},
 	{"POST", "/api/auth/login", false, false},
 	{"POST", "/api/auth/logout", false, false},
+	{"GET", "/api/auth/profiles", false, false},
+	{"POST", "/api/auth/profile", false, false},
 	{"GET", "/api/auth/web-login", false, false},
 	{"POST", "/api/auth/web-login", false, false},
 	{"DELETE", "/api/auth/web-login", false, false},
@@ -541,6 +562,16 @@ var apiRoutes = []struct {
 	{"POST", "/api/queue/move", true, false},
 	{"POST", "/api/queue/jump", true, false},
 	{"POST", "/api/queue/more", true, false},
+	// engine: the "not for me" list. A control token may read it and add to
+	// it (a button that says "not this artist"); it may not take entries off
+	// or switch them, which would undo what the listener decided.
+	{"GET", "/api/blocklist", true, false},
+	{"POST", "/api/blocklist", true, false},
+	{"GET", "/api/blocklist/options/1", true, false},
+	{"POST", "/api/blocklist/check", true, false},
+	{"PATCH", "/api/blocklist", false, false},
+	{"PATCH", "/api/blocklist/genre/1", false, false},
+	{"DELETE", "/api/blocklist/genre/1", false, false},
 	// engine: settings and the rest
 	{"GET", "/api/settings", true, false},
 	{"PATCH", "/api/settings", false, false},
@@ -551,41 +582,21 @@ var apiRoutes = []struct {
 	{"GET", "/api/update", false, false},
 	{"GET", "/api/no-such-route", false, false},
 	// sessions
-	{"POST", "/api/pair", false, false},
+	{"POST", "/api/sync/join", false, false},
 	{"GET", "/api/session", true, true},
 	{"DELETE", "/api/session", false, false},
 	{"POST", "/api/sse-ticket", true, false},
 	// remote control administration
 	{"GET", "/api/remote", false, false},
 	{"POST", "/api/remote/lan", false, false},
-	{"POST", "/api/remote/pairing", false, false},
-	{"DELETE", "/api/remote/pairing", false, false},
+	{"POST", "/api/remote/sync", false, false},
+	{"POST", "/api/remote/sync/regenerate", false, false},
 	{"GET", "/api/remote/sessions", false, false},
 	{"DELETE", "/api/remote/sessions", false, false},
 	{"DELETE", "/api/remote/sessions/abc", false, false},
 	{"GET", "/api/remote/tokens", false, false},
 	{"POST", "/api/remote/tokens", false, false},
 	{"DELETE", "/api/remote/tokens/abc", false, false},
-	// party
-	{"GET", "/api/party", false, false},
-	{"POST", "/api/party", false, false},
-	{"DELETE", "/api/party", false, false},
-	{"GET", "/api/party/rules", false, false},
-	{"PATCH", "/api/party/rules", false, false},
-	{"DELETE", "/api/party/bans/abc", false, false},
-	{"POST", "/api/party/guests/g1/kick", false, false},
-	{"POST", "/api/party/guests/g1/ban", false, false},
-	{"DELETE", "/api/party/entries/e1", false, false},
-	{"POST", "/api/party/entries/e1/move", false, false},
-	{"POST", "/api/party/entries/e1/promote", false, false},
-	{"POST", "/api/party/entries/e1/vote", false, false},
-	{"POST", "/api/party/join", false, false},
-	{"GET", "/api/party/snapshot", false, false},
-	{"GET", "/api/party/events", false, false},
-	{"GET", "/api/party/search?q=x", false, false},
-	{"POST", "/api/party/proposals", false, false},
-	{"DELETE", "/api/party/proposals/e1", false, false},
-	{"POST", "/api/party/skip", false, false},
 	// audio
 	{"GET", "/api/stream/1", false, true},
 	{"HEAD", "/api/stream/1", false, true},
@@ -628,7 +639,7 @@ func outcome(t *testing.T, s *Server, method, target, token string) (code int, e
 	_ = json.Unmarshal(rr.Body.Bytes(), &m)
 	errCode, _ = m["error"].(string)
 	switch errCode {
-	case "forbidden_scope", "forbidden_role", "forbidden_for_guests", "session_required", "invalid_token",
+	case "forbidden_scope", "forbidden_role", "forbidden_for_devices", "session_required", "invalid_token",
 		"invalid_signature", "invalid_session", "client_header_required":
 		return rr.Code, errCode, false
 	}
@@ -692,7 +703,7 @@ func TestTokenScopesRouteByRoute(t *testing.T) {
 			t.Errorf("signed URL on %s %s: %d %q reached=%v; without it: %d %q reached=%v",
 				rt.method, rt.path, code, errCode, reached, aCode, aErr, aReached)
 		}
-		if reached && rt.path != "/api/pair" && rt.path != "/api/party/join" {
+		if reached && rt.path != "/api/sync/join" { // the one public route: 401 invalid_key from its handler
 			t.Errorf("signed URL reached %s %s", rt.method, rt.path)
 		}
 	}
@@ -856,12 +867,8 @@ func TestTokenEventStream(t *testing.T) {
 	// A ticket opens event streams and nothing else.
 	r2 := postJSON(t, ts.URL+"/api/sse-ticket", token, "")
 	want(t, exec(t, s, phone(lanPhone, "", "GET", "/api/player?ticket="+r2.str("ticket"), "")), 401, "a ticket on another route")
-	// The party stream is not in any scope.
-	startParty(t, s, "")
-	rr := exec(t, s, phone(lanPhone, "", "GET", "/api/party/events?ticket="+r2.str("ticket"), ""))
-	if rr.code != 403 || rr.str("error") != "forbidden_scope" {
-		t.Fatalf("party stream with a token ticket: %d %s", rr.code, rr.raw)
-	}
+	// Nor is it a local ticket, whatever prefix is put in front of it.
+	want(t, exec(t, s, call{method: "GET", path: "/api/events?ticket=" + localTicketPrefix + r2.str("ticket")}), 401, "a token ticket dressed as a local one")
 	// A token without the control scope gets neither.
 	want(t, postJSON(t, ts.URL+"/api/sse-ticket", streamOnly, ""), 403, "ticket for a stream-only token")
 	resp3, _ := openStream(t, context.Background(), ts.URL+"/api/events", streamOnly)

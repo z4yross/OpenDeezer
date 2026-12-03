@@ -6,10 +6,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ApiError, CLIENT_HEADER, SESSION_HEADER, createHttp } from './http.ts';
-import { TOKEN_KEYS, clearToken, getToken, loadToken, saveToken, useTokenStores } from './token.ts';
+import { TOKEN_KEY, clearToken, getToken, loadToken, saveToken, useTokenStore } from './token.ts';
 import type { TokenStore } from './token.ts';
 import { DRIFT_TOLERANCE_MS, nextAnchor, positionAt, sleepLabel, viewOf } from './reduce.ts';
-import { MORE_WAIT_MAX_MS, afterMore, backoffDelay, createSseParser, queueChanged, retryDelay } from './sse.ts';
+import { MORE_WAIT_MAX_MS, acceptQueue, acceptQueueAnswer, afterMore, backoffDelay, createSseParser, queueChanged, retryDelay } from './sse.ts';
 import type { SseEvent } from './sse.ts';
 import type { ApiPlayerState } from './types.ts';
 
@@ -276,10 +276,10 @@ test('the session token is sent when there is one, and only then', async () => {
   assert.equal(seen[1][CLIENT_HEADER], '1');
 });
 
-test('a refusal carries its reason and Retry-After; a lost web session is told from a missing Deezer session', async () => {
+test('a refusal carries its Retry-After; a lost web session is told from a missing Deezer session', async () => {
   const answers: Response[] = [
-    json(429, { error: 'skip_cooldown' }, { 'Retry-After': '17' }),
-    json(403, { error: 'not_allowed', reason: 'not_enough_guests' }),
+    json(429, { error: 'rate_limited' }, { 'Retry-After': '17' }),
+    json(403, { error: 'forbidden_for_devices' }),
     json(401, { error: 'invalid_session' }),
     json(401, { error: 'not logged in' }),
     json(503, { error: 'search_unavailable' }),
@@ -293,10 +293,10 @@ test('a refusal carries its reason and Retry-After; a lost web session is told f
     }
     throw new Error('expected a failure');
   };
-  const cooldown = await fail();
-  assert.deepEqual([cooldown.status, cooldown.message, cooldown.retryAfter], [429, 'skip_cooldown', 17]);
-  const alone = await fail();
-  assert.deepEqual([alone.status, alone.reason, alone.retryAfter], [403, 'not_enough_guests', 0]);
+  const limited = await fail();
+  assert.deepEqual([limited.status, limited.message, limited.retryAfter], [429, 'rate_limited', 17]);
+  const denied = await fail();
+  assert.deepEqual([denied.status, denied.message, denied.retryAfter, denied.sessionLost], [403, 'forbidden_for_devices', 0, false]);
   assert.equal((await fail()).sessionLost, true);
   const deezer = await fail();
   assert.deepEqual([deezer.unauthorized, deezer.sessionLost], [true, false]);
@@ -304,36 +304,44 @@ test('a refusal carries its reason and Retry-After; a lost web session is told f
   assert.deepEqual([search.status, search.unreachable, search.message], [503, false, 'search_unavailable']);
 });
 
-test('a paired phone keeps its token in one store, a guest in the other, and clearing removes it', () => {
-  const memory = (): TokenStore & { data: Map<string, string> } => {
-    const data = new Map<string, string>();
-    return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) };
-  };
-  const local = memory();
-  const tab = memory();
-  useTokenStores({ host: local, guest: tab });
+test('a joined device keeps its token in the store, and clearing removes it', () => {
+  const data = new Map<string, string>();
+  const local: TokenStore = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) };
+  useTokenStore(local);
 
-  assert.equal(loadToken('host'), '');
-  saveToken('host', 'phone-token');
-  assert.equal(local.data.get(TOKEN_KEYS.host), 'phone-token');
-  assert.equal(tab.data.size, 0);
+  assert.equal(loadToken(), '');
+  saveToken('phone-token');
+  assert.equal(data.get(TOKEN_KEY), 'phone-token');
+  assert.equal(getToken(), 'phone-token');
 
-  // The guest page loads its own kind and never sees the paired-device token.
-  assert.equal(loadToken('guest'), '');
-  saveToken('guest', 'guest-token');
-  assert.equal(tab.data.get(TOKEN_KEYS.guest), 'guest-token');
-  assert.equal(getToken(), 'guest-token');
+  // A reload reads it back.
+  useTokenStore(local);
+  assert.equal(getToken(), '');
+  assert.equal(loadToken(), 'phone-token');
   clearToken();
   assert.equal(getToken(), '');
-  assert.equal(tab.data.size, 0);
-  assert.equal(local.data.get(TOKEN_KEYS.host), 'phone-token');
-
-  assert.equal(loadToken('host'), 'phone-token');
-  clearToken();
-  assert.equal(local.data.size, 0);
+  assert.equal(data.size, 0);
 
   // Storage that is blocked: the token still works for this page.
-  useTokenStores({ host: null, guest: null });
-  saveToken('host', 'memory-only');
+  useTokenStore(null);
+  saveToken('memory-only');
   assert.equal(getToken(), 'memory-only');
+});
+
+test('a reported queue is taken unless it is older; the first after a reconnect always is', () => {
+  assert.equal(acceptQueue(null, 3, false), true);
+  assert.equal(acceptQueue(5, 5, false), true);
+  assert.equal(acceptQueue(5, 6, false), true);
+  assert.equal(acceptQueue(5, 4, false), false);
+  // The engine restarted and counts from zero.
+  assert.equal(acceptQueue(5, 0, true), true);
+});
+
+test('the queue a command answered with loses to a newer report', () => {
+  assert.equal(acceptQueueAnswer(null, 1, false), true);
+  assert.equal(acceptQueueAnswer(5, 6, true), true);
+  assert.equal(acceptQueueAnswer(5, 4, false), false);
+  // Same version: only the cursor can differ, and the report that came in meanwhile is the newer word.
+  assert.equal(acceptQueueAnswer(5, 5, false), true);
+  assert.equal(acceptQueueAnswer(5, 5, true), false);
 });

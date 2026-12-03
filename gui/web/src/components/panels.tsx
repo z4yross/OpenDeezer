@@ -9,9 +9,11 @@ import { source, useResource } from '../data/useResource';
 import type { Resource } from '../data/useResource';
 import { Link } from '../router';
 import { player, useCurrentTrack, useEqPreset, useOutput, useOutputMode, usePlayer } from '../state/player';
+import { useIsDevice } from '../state/session';
 import { AlbumLink, ArtistLink, KeepToggle, MoreButton, NewBadge, Tabs, TrackRow } from './bits';
 import { Cover } from './Cover';
 import { Icon } from './Icon';
+import { NotForMe } from './NotForMe';
 import { OutputSwitch, useCanSwitchOutput, useLocalName } from './OutputSwitch';
 import { Empty, ErrorState, Loading } from './states';
 import { Seek, Transport, VolumeSlider } from './Transport';
@@ -313,6 +315,7 @@ function SoundPanel() {
   const canSwitch = useCanSwitchOutput();
   const localName = useLocalName();
   const onThisDevice = useOutputMode() === 'local';
+  const device = useIsDevice();
   return (
     <div className="panel-scroll sound-panel">
       {canSwitch && <h2>Play on</h2>}
@@ -328,8 +331,13 @@ function SoundPanel() {
       {onThisDevice ? (
         // The equalizer, the output device and the sleep timer are the computer's: they do nothing to what this device plays.
         <p className="panel-note">
-          {localName} plays the music as it is. The equalizer, the output device and the sleep timer belong to the computer; switch back to
-          Computer to use them.
+          {device
+            ? `${localName} plays the music as it is. The equalizer and the output device are set on the computer; the sleep timer works again once you switch back to Computer.`
+            : `${localName} plays the music as it is. The equalizer, the output device and the sleep timer belong to the computer; switch back to Computer to use them.`}
+        </p>
+      ) : device ? (
+        <p className="panel-note">
+          The equalizer and the output device are set on the computer.{note && ` Now: ${note}.`}
         </p>
       ) : (
         <>
@@ -342,7 +350,7 @@ function SoundPanel() {
       )}
       <Link className="chip" to="/settings">
         <Icon name="eq" />
-        All sound settings
+        {device ? 'Sleep timer and settings' : 'All sound settings'}
       </Link>
     </div>
   );
@@ -353,15 +361,19 @@ export function SoundMini() {
   const output = useOutput();
   const line = useStreamLine();
   const sleep = usePlayer((s) => s.sleep);
+  // The equalizer and the output device are the computer's own.
+  const device = useIsDevice();
   return (
     <section className="sheet sound-mini" aria-label="Sound">
       <OutputSwitch />
-      <PresetChips limit={4} />
-      <button type="button" className="sound-mini-line" onClick={player.cycleOutput} aria-label={`Output: ${output.name}. Switch output`}>
-        <Icon name="device" />
-        {output.name}
-        <span>{line}</span>
-      </button>
+      {!device && <PresetChips limit={4} />}
+      {!device && (
+        <button type="button" className="sound-mini-line" onClick={player.cycleOutput} aria-label={`Output: ${output.name}. Switch output`}>
+          <Icon name="device" />
+          {output.name}
+          <span>{line}</span>
+        </button>
+      )}
       <Link className="sound-mini-line" to="/settings">
         <Icon name="moon" />
         Sleep timer
@@ -446,6 +458,7 @@ export function SidePanel({ tab, onTab, tabs, showNowPlaying, onClose }: SidePan
               </Link>
               <ArtistLink track={track} />
             </div>
+            <NotForMe variant="icon" />
             <KeepToggle track={track} />
           </div>
           <Transport size={54} />

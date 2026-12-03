@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanLabel, lanAddress, lanTarget, pickScopes, restoreText, scopeWords } from './tokens.ts';
+import { cleanLabel, deviceText, lanAddress, lanTarget, pickScopes, restoreText, scopeWords } from './tokens.ts';
 
 test('scopeWords: plain words in a fixed order', () => {
   assert.deepEqual(scopeWords(['stream', 'control']), ['See and control', 'Play audio elsewhere']);
@@ -67,4 +67,10 @@ test('cleanLabel: trimmed, collapsed, cut to 40', () => {
   assert.equal(cleanLabel('  Home   Assistant \n'), 'Home Assistant');
   assert.equal(cleanLabel('x'.repeat(60)).length, 40);
   assert.equal(cleanLabel('   '), '');
+});
+
+test('deviceText: the label first, the address second', () => {
+  assert.deepEqual(deviceText({ label: 'Chrome on Android', remoteIp: '192.168.1.34' }), { title: 'Chrome on Android', note: '192.168.1.34' });
+  assert.deepEqual(deviceText({ label: '  ', remoteIp: '192.168.1.34' }), { title: '192.168.1.34', note: '' });
+  assert.deepEqual(deviceText({ remoteIp: '' }), { title: 'A device', note: '' });
 });

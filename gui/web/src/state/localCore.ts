@@ -30,7 +30,7 @@ export interface AudioLike {
 /**
  * Why playback is not running, "" when it is fine.
  * - signed_out:  the computer has no Deezer session
- * - session:     this device is not paired any more
+ * - session:     this device is not connected to the computer any more
  * - budget:      too many new tracks in a short time (429); waiting
  * - busy:        too many streams at once (503); waiting
  * - unavailable: tracks could not be streamed
@@ -148,7 +148,7 @@ export function localMessage(kind: LocalErrorKind, device: string, waitSeconds =
     case 'signed_out':
       return `The computer is signed out of Deezer. Sign in there to play on ${device}.`;
     case 'session':
-      return `${device.charAt(0).toUpperCase()}${device.slice(1)} is not paired with the computer any more.`;
+      return `${device.charAt(0).toUpperCase()}${device.slice(1)} is not connected to the computer any more.`;
     case 'budget':
       return `Too many new tracks in a short time. Playback continues ${soon}.`;
     case 'busy':
@@ -638,6 +638,31 @@ export function createLocalPlayer(deps: LocalDeps) {
       const before = state.queue.length;
       await refill();
       return epoch === queueEpoch && state.queue.length > before;
+    },
+
+    /**
+     * Take the given tracks out of what is still to come: the rows after the
+     * playing one, or under shuffle every row not played yet. The playing row
+     * and rows already played stay. Returns how many rows went.
+     */
+    dropUpcoming(ids: ReadonlySet<string>): number {
+      if (state.index < 0 || ids.size === 0) return 0;
+      const upcoming = (at: number): boolean => (state.shuffle ? at !== state.index && !played.has(at) : at > state.index);
+      // Old row to new row; -1 for a row that goes.
+      const moved: number[] = [];
+      const queue: string[] = [];
+      state.queue.forEach((id, at) => {
+        const gone = upcoming(at) && ids.has(id);
+        moved.push(gone ? -1 : queue.length);
+        if (!gone) queue.push(id);
+      });
+      const removed = state.queue.length - queue.length;
+      if (removed === 0) return 0;
+      played = new Set([...played].map((at) => moved[at]).filter((at) => at >= 0));
+      back = back.map((at) => moved[at]).filter((at) => at >= 0);
+      replan();
+      set({ queue, index: moved[state.index] });
+      return removed;
     },
 
     /** Drop everything after the playing track. */

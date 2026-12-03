@@ -2,17 +2,13 @@
  * The web session token of this browser, when it has one. No imports, so it
  * runs under `node --test` as it is.
  *
- * - host:  a paired phone. Kept in localStorage, so the phone stays paired
- *          across tabs and restarts until it is revoked or disconnects.
- * - guest: a party guest. Kept in sessionStorage: it survives a reload, and
- *          is gone when the tab is closed, like the guest's place at the party.
+ * A device that joined through the link on the computer gets a token. It is
+ * kept in localStorage, so the device stays connected across tabs and
+ * restarts until it is removed on the computer or disconnects itself.
  *
  * The desktop UI on loopback has no token and is recognised by its client
- * header alone. Only one kind is active per page: the guest page loads the
- * guest token, every other page the host token.
+ * header alone.
  */
-
-export type TokenKind = 'host' | 'guest';
 
 /** The part of Web Storage this module needs. */
 export interface TokenStore {
@@ -21,64 +17,52 @@ export interface TokenStore {
   removeItem(key: string): void;
 }
 
-export const TOKEN_KEYS: Record<TokenKind, string> = {
-  host: 'opendeezer.remote.session',
-  guest: 'opendeezer.party.session',
-};
+export const TOKEN_KEY = 'opendeezer.remote.session';
 
-type Stores = Record<TokenKind, TokenStore | null>;
-
-function browserStores(): Stores {
-  const pick = (name: 'localStorage' | 'sessionStorage'): TokenStore | null => {
-    try {
-      return typeof window === 'undefined' ? null : window[name];
-    } catch {
-      // Storage is blocked (private mode, a strict policy): the token lives in memory only.
-      return null;
-    }
-  };
-  return { host: pick('localStorage'), guest: pick('sessionStorage') };
+function browserStore(): TokenStore | null {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage;
+  } catch {
+    // Storage is blocked (private mode, a strict policy): the token lives in memory only.
+    return null;
+  }
 }
 
-let stores: Stores = browserStores();
-let active: TokenKind = 'host';
+let store: TokenStore | null = browserStore();
 let token = '';
 
-/** Tests only: swap the two stores. */
-export function useTokenStores(next: Stores): void {
-  stores = next;
+/** Tests only: swap the store. */
+export function useTokenStore(next: TokenStore | null): void {
+  store = next;
   token = '';
-  active = 'host';
 }
 
-/** Choose which token this page works with and read it from its store. */
-export function loadToken(kind: TokenKind): string {
-  active = kind;
+/** Read the token from its store. */
+export function loadToken(): string {
   token = '';
   try {
-    token = stores[kind]?.getItem(TOKEN_KEYS[kind]) ?? '';
+    token = store?.getItem(TOKEN_KEY) ?? '';
   } catch {
     // Unreadable storage is the same as no token.
   }
   return token;
 }
 
-/** Keep a token the engine just handed out (`/api/pair`, `/api/party/join`). */
-export function saveToken(kind: TokenKind, value: string): void {
-  active = kind;
+/** Keep the token the engine just handed out (`/api/sync/join`). */
+export function saveToken(value: string): void {
   token = value;
   try {
-    stores[kind]?.setItem(TOKEN_KEYS[kind], value);
+    store?.setItem(TOKEN_KEY, value);
   } catch {
     // Kept in memory for this page.
   }
 }
 
-/** Forget the active token, in memory and in its store. */
+/** Forget the token, in memory and in its store. */
 export function clearToken(): void {
   token = '';
   try {
-    stores[active]?.removeItem(TOKEN_KEYS[active]);
+    store?.removeItem(TOKEN_KEY);
   } catch {
     // Nothing to remove.
   }

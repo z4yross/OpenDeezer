@@ -6,7 +6,9 @@ import { source, useResource } from '../data/useResource';
 import { Link } from '../router';
 import { Tabs, Toggle } from '../components/bits';
 import { Icon } from '../components/Icon';
+import { TunedOutSetting } from '../components/NotForMe';
 import { OutputList, PresetChips } from '../components/panels';
+import { ProfileSetting } from '../components/ProfileSwitch';
 import { player, useEqPreset, usePlayer } from '../state/player';
 import { session, useSession } from '../state/session';
 
@@ -24,13 +26,37 @@ const sleepSteps = [30, 45, 60, 0];
 
 const qualityLabels = ['128', '320', 'FLAC'];
 
+function SleepSetting() {
+  const sleep = usePlayer((s) => s.sleep);
+  // Position in the cycle is kept here: the engine reports the time left, not the step that was picked.
+  const [sleepStep, setSleepStep] = useState(-1);
+  return (
+    <div className="setting">
+      <div>
+        <b>Sleep timer</b>
+        <small>{sleep === 'Off' ? 'Off' : `Stops in ${sleep}`}</small>
+      </div>
+      <button
+        type="button"
+        className="chip"
+        onClick={() => {
+          // From "off" the first press arms 30 minutes; after that it walks 45, 60, off.
+          const from = sleepStep >= 0 ? sleepStep : sleep === 'Off' ? sleepSteps.length - 1 : 0;
+          const next = (from + 1) % sleepSteps.length;
+          setSleepStep(next);
+          player.setSleep(sleepSteps[next]);
+        }}
+      >
+        Change
+      </button>
+    </div>
+  );
+}
+
 function Sound() {
   const preset = useEqPreset();
   const eq = usePlayer((s) => s.eq);
   const settings = usePlayer((s) => s.settings);
-  const sleep = usePlayer((s) => s.sleep);
-  // Position in the cycle is kept here: the engine reports the time left, not the step that was picked.
-  const [sleepStep, setSleepStep] = useState(-1);
   const flat = !eq.enabled;
   const preamp = eq.preampDb;
 
@@ -104,25 +130,8 @@ function Sound() {
           </div>
           <Toggle label="ReplayGain" on={settings.replayGain} onChange={(replayGain) => player.updateSettings({ replayGain })} />
         </div>
-        <div className="setting">
-          <div>
-            <b>Sleep timer</b>
-            <small>{sleep === 'Off' ? 'Off' : `Stops in ${sleep}`}</small>
-          </div>
-          <button
-            type="button"
-            className="chip"
-            onClick={() => {
-              // From "off" the first press arms 30 minutes; after that it walks 45, 60, off.
-              const from = sleepStep >= 0 ? sleepStep : sleep === 'Off' ? sleepSteps.length - 1 : 0;
-              const next = (from + 1) % sleepSteps.length;
-              setSleepStep(next);
-              player.setSleep(sleepSteps[next]);
-            }}
-          >
-            Change
-          </button>
-        </div>
+        <SleepSetting />
+        <TunedOutSetting />
       </div>
     </div>
   );
@@ -210,6 +219,7 @@ function Account() {
             Sign out
           </Link>
         </div>
+        <ProfileSetting />
       </div>
     );
   }
@@ -234,6 +244,7 @@ function Account() {
           {leaving ? 'Signing out' : 'Sign out'}
         </button>
       </div>
+      <ProfileSetting />
     </div>
   );
 }
@@ -251,8 +262,62 @@ function About() {
   );
 }
 
+/**
+ * Settings on a device that joined through the link. The sound settings, the
+ * downloads and the Deezer account are the computer's: the engine does not
+ * let a device change them, so they are shown as they are, not offered. What
+ * is the device's own is the sleep timer and its connection.
+ */
+function DeviceSettings() {
+  const settings = usePlayer((s) => s.settings);
+  const label = useSession((s) => s.label);
+  const [leaving, setLeaving] = useState(false);
+  const sound = [
+    `Quality ${qualityLabels[settings.quality] ?? settings.quality}`,
+    settings.gapless ? 'gapless' : 'not gapless',
+    settings.crossfade === 0 ? 'no crossfade' : `crossfade ${settings.crossfade} s`,
+    settings.replayGain ? 'ReplayGain on' : 'ReplayGain off',
+  ].join(' · ');
+  return (
+    <div className="settings">
+      <div className="settings-narrow">
+        <h2>Playback</h2>
+        <SleepSetting />
+        <TunedOutSetting />
+        <div className="setting">
+          <div>
+            <b>Sound on the computer</b>
+            <small>{sound}. The sound settings, the equalizer and the output device are changed on the computer.</small>
+          </div>
+        </div>
+        <h2 className="sound-playback">This phone</h2>
+        <div className="setting">
+          <div>
+            <b>{label || 'Connected to the computer'}</b>
+            <small>Controls the music on the computer. The account, the settings and the downloads stay there.</small>
+          </div>
+          <button
+            type="button"
+            className="chip"
+            disabled={leaving}
+            onClick={() => {
+              setLeaving(true);
+              void session.leave().finally(() => setLeaving(false));
+            }}
+          >
+            {leaving ? 'Disconnecting' : 'Disconnect this phone'}
+          </button>
+        </div>
+      </div>
+      <About />
+    </div>
+  );
+}
+
 export function Settings() {
   const [tab, setTab] = useState<SettingsTab>('sound');
+  const device = useSession((s) => s.device);
+  if (device) return <DeviceSettings />;
   return (
     <div className="settings">
       <div className="settings-top">
@@ -260,13 +325,13 @@ export function Settings() {
           <Tabs label="Settings" tabs={settingsTabs} value={tab} onChange={setTab} />
         </div>
         {/* Not a setting of this window, but this is where people look for it. */}
-        <Link className="settings-party" to="/party">
+        <Link className="settings-remote" to="/remote">
           <span className="more-icon">
-            <Icon name="party" />
+            <Icon name="phone" />
           </span>
           <span>
-            <b>Phone &amp; party</b>
-            <small>Your phone as a remote, friends adding songs, Home Assistant</small>
+            <b>Remote</b>
+            <small>Your phone as a remote for this computer, Home Assistant</small>
           </span>
           <Icon name="chevron" />
         </Link>

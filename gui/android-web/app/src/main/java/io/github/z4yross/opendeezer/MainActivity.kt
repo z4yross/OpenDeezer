@@ -213,6 +213,9 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        // In the background the process can be killed without notice: have the
+        // engine write the queue and position now (session resume).
+        Engine.command("flush")
         webView?.onPause()
         PlayerMonitor.remove(app.playbackStarter)
         if (app.mainActivity?.get() === this) app.mainActivity = null

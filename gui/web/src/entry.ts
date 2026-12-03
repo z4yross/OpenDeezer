@@ -1,43 +1,35 @@
 /**
- * Which page was opened. The engine serves the same bundle for `/`, `/remote`
- * and `/join`; the last two are the links behind the QR codes:
+ * How this page was opened. The engine serves the same bundle for `/` and for
+ * `/join`, the address behind the QR code on the computer:
  *
- *   <lan url>/remote#code=123456   pair this phone as a remote control
- *   <lan url>/join#code=ABCDEF     join the party as a guest
+ *   <lan url>/join#k=<secret>
  *
- * The code travels in the fragment, so it never reaches a server log. It is
- * read once here and taken out of the address, so it does not stay in the
- * history or get mistaken for a route by the hash router.
+ * This module runs once, before anything is drawn or sent. It reads the
+ * secret, takes it out of the address bar and the history at once, and keeps
+ * it in memory until the session has used it (state/session.ts). The secret
+ * is never logged, never stored and never put on screen.
  */
 import { loadToken } from './api/token';
+import { readLink } from './link';
 
-export type EntryPage = 'app' | 'remote' | 'join';
+const opened = readLink(window.location.pathname, window.location.search, window.location.hash);
 
-function readPage(): EntryPage {
-  const last = window.location.pathname.replace(/\/+$/, '').split('/').pop() ?? '';
-  return last === 'join' ? 'join' : last === 'remote' ? 'remote' : 'app';
+// Before anything else can look at the address: no fragment, no `/join`.
+if (opened.replaceWith !== null) window.history.replaceState(null, '', opened.replaceWith);
+
+let key: string = opened.key;
+let stale: boolean = opened.stale;
+
+/** The secret from the link that was opened; "" when there was none or it has been spent. */
+export const linkKey = (): string => key;
+
+/** True when the page was opened with a link that no longer opens anything (an old one, or one cut short). */
+export const linkWasStale = (): boolean => stale;
+
+/** The link has served its purpose, or was refused for good: never offer it again. */
+export function spendLink(): void {
+  key = '';
+  stale = false;
 }
 
-function takeCode(): string {
-  const hash = window.location.hash.replace(/^#/, '');
-  if (hash.startsWith('/')) return '';
-  const code = new URLSearchParams(hash).get('code') ?? '';
-  if (hash) window.history.replaceState(null, '', window.location.pathname + window.location.search);
-  // Codes are short and alphanumeric; anything else is not one.
-  return /^[A-Za-z0-9-]{1,32}$/.test(code) ? code : '';
-}
-
-export const entryPage: EntryPage = readPage();
-
-let code: string = entryPage === 'app' ? '' : takeCode();
-
-/** The code from the link that was opened; "" when there was none or it has been used. */
-export const linkCode = (): string => code;
-
-/** The link's code has been used, or is no longer wanted: never offer it again. */
-export function spendLinkCode(): void {
-  code = '';
-}
-
-// The guest page works with the guest token; everything else with the paired-device token.
-loadToken(entryPage === 'join' ? 'guest' : 'host');
+loadToken();

@@ -19,12 +19,12 @@ import { Home } from './screens/Home';
 import { Charts, Downloads, History, Kept, Lyrics, More } from './screens/Library';
 import { Podcasts } from './screens/Podcasts';
 import { Connecting, Login, Unreachable } from './screens/Login';
-import { Guest } from './screens/Guest';
-import { Pair } from './screens/Pair';
+import { Joining, Outside } from './screens/Join';
+import { Remote } from './screens/Remote';
 import { RemoteSignedOut } from './screens/RemoteSignedOut';
-import { Party } from './screens/Party';
 import { Search } from './screens/Search';
 import { Settings } from './screens/Settings';
+import { TunedOut } from './screens/TunedOut';
 import { player, useCurrentTrack, usePlayer } from './state/player';
 import { useSession } from './state/session';
 
@@ -34,8 +34,16 @@ const loginBackdrop: BackdropContent = {
   inks: IDLE_INKS,
 };
 
-function screenFor(route: Route): { name: string; node: ReactNode } {
-  const [head, arg] = route.segments;
+/** Screens of the computer's own window. A joined device has no use for them: the engine refuses what they ask for. */
+const computerOnly = ['history', 'downloads', 'remote', 'tuned-out'];
+
+/** The Remote screen, also under the address it had as "Phone & party". */
+const isRemoteRoute = (route: Route): boolean => route.segments[0] === 'remote' || route.segments[0] === 'party';
+
+function screenFor(route: Route, device: boolean): { name: string; node: ReactNode } {
+  const [first, arg] = route.segments;
+  const named = first === 'party' ? 'remote' : first;
+  const head = device && named !== undefined && computerOnly.includes(named) ? 'home' : named;
   switch (head) {
     case undefined:
       return { name: 'flow', node: <Flow /> };
@@ -64,8 +72,10 @@ function screenFor(route: Route): { name: string; node: ReactNode } {
       return { name: 'settings', node: <Settings /> };
     case 'lyrics':
       return { name: 'lyrics', node: <Lyrics /> };
-    case 'party':
-      return { name: 'party', node: <Party tab={arg} /> };
+    case 'tuned-out':
+      return { name: 'tuned-out', node: <TunedOut /> };
+    case 'remote':
+      return { name: 'remote', node: <Remote /> };
     case 'more':
       return { name: 'more', node: <More /> };
     default:
@@ -135,13 +145,18 @@ export function App() {
   const playing = usePlayer((s) => s.playing);
   const phase = useSession((s) => s.phase);
   const loggedIn = useSession((s) => s.auth?.loggedIn ?? false);
-  const paired = useSession((s) => s.paired);
+  const device = useSession((s) => s.device);
   const settled = useSettledInks(track);
   const [panelTab, setPanelTab] = useState<PanelTab>('queue');
   // The panel that covers the main sheet on narrow layouts is a history entry: back closes it.
   const panelOpen = usePanelEntry();
 
   useGlobalKeys(route, bp === 'mobile');
+
+  // Old addresses (#/party, #/party/phone) land on the screen that replaced them.
+  useEffect(() => {
+    if (route.segments[0] === 'party') navigate('/remote', { replace: true });
+  }, [route]);
 
   // The position runs on a timer between engine reports (in the demo, the timer is all there is).
   useEffect(() => {
@@ -172,27 +187,29 @@ export function App() {
     [settled],
   );
 
-  // Before the shell: no engine yet, no engine at all, a phone that is not paired, or no Deezer session.
+  // Before the shell: no engine yet, no engine at all, a device that is joining or is not in, or no Deezer session.
   const gate =
     phase === 'connecting' ? (
       <Connecting />
     ) : phase === 'unreachable' ? (
       <Unreachable />
-    ) : phase === 'unpaired' ? (
-      <Pair />
+    ) : phase === 'joining' ? (
+      <Joining />
+    ) : phase === 'outside' ? (
+      <Outside />
     ) : phase === 'ready' && !loggedIn ? (
-      // A paired phone never gets the ARL form: the cookie would cross the Wi-Fi unencrypted.
-      paired ? (
+      // A joined device never gets the sign-in form: the account is the computer's matter.
+      device ? (
         <RemoteSignedOut />
       ) : (
         <Login />
       )
     ) : null;
 
-  // Phone & party does not need the Deezer account: pairing a phone (which can then sign in) and
-  // setting a party up work while signed out, so the screen is reachable from the sign-in screen.
-  const signedOut = phase === 'ready' && !loggedIn;
-  if (signedOut && route.segments[0] === 'party') {
+  // Remote does not need the Deezer account: the link and the other apps can be set up while
+  // signed out, so the computer's window reaches the screen from its sign-in screen.
+  const signedOut = phase === 'ready' && !loggedIn && !device;
+  if (signedOut && isRemoteRoute(route)) {
     return (
       <>
         <Backdrop content={loginBackdrop} />
@@ -201,7 +218,7 @@ export function App() {
             <Link to="/" className="text-btn pp-back">
               Back to sign-in
             </Link>
-            <Party tab={route.segments[1]} />
+            <Remote />
           </main>
         </div>
         <Notice />
@@ -216,8 +233,8 @@ export function App() {
         <div className="solo">
           {gate ?? <Login />}
           {signedOut && (
-            <Link to="/party" className="pp-gate-link">
-              Phone &amp; party
+            <Link to="/remote" className="pp-gate-link">
+              Remote
             </Link>
           )}
         </div>
@@ -226,14 +243,12 @@ export function App() {
     );
   }
 
-  // Demo only: the guest page as a friend's phone shows it. With an engine it lives at /join.
-  if (isMock && route.path === '/party/guest') return <Guest />;
-
-  const screen = screenFor(route);
+  const screen = screenFor(route, device);
   const onFlow = screen.name === 'flow';
   const overlay = bp === 'mobile' || bp === 'compact';
   const showPanelInstead = overlay && panelOpen;
-  const allTabs: PanelTab[] = ['queue', 'lyrics', 'sound', 'history'];
+  // The listening history is kept by the computer, for its own window.
+  const allTabs: PanelTab[] = device ? ['queue', 'lyrics', 'sound'] : ['queue', 'lyrics', 'sound', 'history'];
 
   const main = (
     <main className={`sheet main-sheet screen-${screen.name}`} key="main">
@@ -261,7 +276,7 @@ export function App() {
             <SidePanel
               tab={panelTab}
               onTab={setPanelTab}
-              tabs={bp === 'large' ? ['queue', 'history'] : allTabs}
+              tabs={bp === 'large' ? (device ? ['queue'] : ['queue', 'history']) : allTabs}
               showNowPlaying={!onFlow}
             />
             {bp === 'large' && <SoundMini />}

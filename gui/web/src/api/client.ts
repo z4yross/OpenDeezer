@@ -1,6 +1,7 @@
 /** Typed client for the local engine API (docs/web-api.md). */
+import type { BlockChange, BlockKind, BlockOptions } from '../data/blocklist';
 import { apiBase } from './config';
-import { ApiError, SESSION_HEADER, createHttp } from './http';
+import { ApiError, createHttp } from './http';
 import { getToken } from './token';
 import type {
   ApiCharts,
@@ -18,11 +19,7 @@ import type {
   ApiPlayerState,
   CreatedToken,
   IntegrationToken,
-  PartyInfo,
-  PartyRules,
-  PartySkip,
-  PartySnapshot,
-  PartyTrack,
+  JoinAnswer,
   RemoteInfo,
   RemoteSession,
   SessionInfo,
@@ -30,7 +27,6 @@ import type {
   StreamQuality,
   StreamUrl,
   TokenScope,
-  WebSessionToken,
   ApiPlaylist,
   ApiPodcast,
   ApiQueue,
@@ -41,6 +37,7 @@ import type {
   ApiTrack,
   AuthStatus,
   PlayRequest,
+  Profile,
   RepeatMode,
   WebLoginStatus,
 } from './types';
@@ -71,28 +68,29 @@ export const api = {
   snapshot: (signal?: AbortSignal) => get<ApiSnapshot>('/state', signal),
   version: (signal?: AbortSignal) => get<{ version: string }>('/version', signal),
 
-  /* web session (remote devices and party guests; the desktop UI on loopback has none) */
+  /* web session (a device that joined through the link; the desktop UI on loopback has none) */
   /** Asked for before every event-stream connection, by every client. */
   sseTicket: (signal?: AbortSignal) => request<SseTicket>('/sse-ticket', { method: 'POST', signal }),
-  pair: (code: string, name?: string) => post<WebSessionToken>('/pair', name ? { code, name } : { code }),
+  /** Join with the secret from the link on the computer. The key goes into the request body and nowhere else. */
+  join: (key: string) => post<JoinAnswer>('/sync/join', { key }),
   session: (signal?: AbortSignal) => get<SessionInfo>('/session', signal),
   endSession: () => request<{ ok: boolean }>('/session', { method: 'DELETE' }),
-  /** End the session of a token this page has already let go of. */
-  endSessionOf: (token: string) => request<{ ok: boolean }>('/session', { method: 'DELETE', headers: { [SESSION_HEADER]: token } }),
 
-  /* remote control (host) */
+  /* the remote (desktop UI only; a device gets 403) */
   remote: (signal?: AbortSignal) => get<RemoteInfo>('/remote', signal),
-  /** `keep` (desktop UI only) makes access come back on after a restart; left out, the setting is not touched. */
+  /** `keep` makes access come back on after a restart; left out, the setting is not touched. */
   setLan: (enabled: boolean, addr?: string, keep?: boolean) =>
     post<RemoteInfo>('/remote/lan', { enabled, ...(addr ? { addr } : {}), ...(keep === undefined ? {} : { keep }) }),
-  startPairing: () => post<RemoteInfo>('/remote/pairing'),
-  cancelPairing: () => request<RemoteInfo>('/remote/pairing', { method: 'DELETE' }),
+  /** Switch the join link on or off. On draws a fresh link; off signs every device out. */
+  setSync: (enabled: boolean, addr?: string) => post<RemoteInfo>('/remote/sync', { enabled, ...(addr ? { addr } : {}) }),
+  /** A new link: the old one stops working and every connected device is signed out. */
+  newLink: () => post<RemoteInfo>('/remote/sync/regenerate'),
   remoteSessions: async (signal?: AbortSignal) =>
     list((await get<{ sessions: RemoteSession[] | null }>('/remote/sessions', signal)).sessions),
   revokeSession: (sessionId: string) => request<{ ok: boolean }>(`/remote/sessions/${id(sessionId)}`, { method: 'DELETE' }),
   revokeAllSessions: () => request<{ revoked: number }>('/remote/sessions', { method: 'DELETE' }),
 
-  /* integration tokens (desktop UI only; a paired device gets 403 local_only) */
+  /* integration tokens (desktop UI only) */
   remoteTokens: async (signal?: AbortSignal) =>
     list((await get<{ tokens: IntegrationToken[] | null }>('/remote/tokens', signal)).tokens),
   /** The answer carries the secret, once. Hand it to the screen and keep it nowhere. */
@@ -103,33 +101,14 @@ export const api = {
   /** A signed URL for one track, valid 6 hours, for a player that cannot send headers. */
   streamUrl: (trackId: string, q?: StreamQuality) => post<StreamUrl>('/stream-url', q ? { trackId, q } : { trackId }),
 
-  /* party: host */
-  party: (signal?: AbortSignal) => get<PartyInfo>('/party', signal),
-  createParty: (body: { name?: string; rules?: Partial<PartyRules> } = {}) => post<PartyInfo>('/party', body),
-  endParty: () => request<PartyInfo>('/party', { method: 'DELETE' }),
-  partyRules: (signal?: AbortSignal) => get<PartyRules>('/party/rules', signal),
-  patchPartyRules: (patch: Partial<PartyRules>) => request<PartyRules>('/party/rules', { method: 'PATCH', body: patch }),
-  kickGuest: (guestId: string) => post<PartySnapshot>(`/party/guests/${id(guestId)}/kick`),
-  banGuest: (guestId: string) => post<PartySnapshot>(`/party/guests/${id(guestId)}/ban`),
-  unbanGuest: (banId: string) => request<PartyInfo>(`/party/bans/${id(banId)}`, { method: 'DELETE' }),
-  removePartyEntry: (entryId: string) => request<PartySnapshot>(`/party/entries/${id(entryId)}`, { method: 'DELETE' }),
-  movePartyEntry: (entryId: string, index: number) => post<PartySnapshot>(`/party/entries/${id(entryId)}/move`, { index }),
-  promotePartyEntry: (entryId: string) => post<PartySnapshot>(`/party/entries/${id(entryId)}/promote`),
-
-  /* party: guests (the host may call these too) */
-  joinParty: (code: string, nick: string) => post<WebSessionToken & { nick: string; partyId: string; party: PartySnapshot }>('/party/join', { code, nick }),
-  partySnapshot: (signal?: AbortSignal) => get<PartySnapshot>('/party/snapshot', signal),
-  partySearch: async (q: string, signal?: AbortSignal) =>
-    list((await get<{ tracks: PartyTrack[] | null }>(`/party/search?q=${id(q)}`, signal)).tracks),
-  propose: (trackId: string) => post<{ entryId: string; party: PartySnapshot }>('/party/proposals', { trackId }),
-  withdrawProposal: (entryId: string) => request<PartySnapshot>(`/party/proposals/${id(entryId)}`, { method: 'DELETE' }),
-  votePartyEntry: (entryId: string, value: -1 | 0 | 1) => post<PartySnapshot>(`/party/entries/${id(entryId)}/vote`, { value }),
-  voteSkip: () => post<PartySkip>('/party/skip'),
-
   /* auth */
   /** The ARL goes into the request body and nowhere else. */
   login: (arl: string) => post<AuthStatus>('/auth/login', { arl }),
   logout: () => post<AuthStatus>('/auth/logout'),
+  /** Deezer Family profiles (desktop UI only); empty for an account without any. */
+  profiles: async (signal?: AbortSignal) => list((await get<{ profiles: Profile[] | null }>('/auth/profiles', signal)).profiles),
+  /** An account change on the engine: playback stops and the queue is dropped. */
+  switchProfile: (profileId: string) => post<AuthStatus>('/auth/profile', { id: profileId }),
   /** The desktop app's Deezer sign-in window; a successful sign-in arrives as an `auth` event. */
   webLogin: (signal?: AbortSignal) => get<WebLoginStatus>('/auth/web-login', signal),
   startWebLogin: () => post<WebLoginStatus>('/auth/web-login'),
@@ -205,6 +184,22 @@ export const api = {
   queueJump: (index: number) => post<ApiQueue>('/queue/jump', { index }),
   /** The next batch of an endless queue (Flow, a mix), now. Answers once the engine has fetched it. */
   queueMore: () => post<ApiQueueMore>('/queue/more'),
+
+  /* the "Not for me" list (docs/web-api.md); every change answers with the list */
+  blocklist: (signal?: AbortSignal) => get<BlockChange>('/blocklist', signal),
+  /** `skip: false` leaves the engine's playing track alone (this browser plays the music itself). */
+  blockAdd: (kind: BlockKind, entryId: string, name: string, skip: boolean) =>
+    post<BlockChange>('/blocklist', { kind, id: entryId, name, skip }),
+  blockRemove: (kind: BlockKind, entryId: string) => request<BlockChange>(`/blocklist/${kind}/${id(entryId)}`, { method: 'DELETE' }),
+  blockSetEnabled: (kind: BlockKind, entryId: string, enabled: boolean) =>
+    request<BlockChange>(`/blocklist/${kind}/${id(entryId)}`, { method: 'PATCH', body: { enabled } }),
+  /** Every entry of a kind; with "", every entry. */
+  blockSetAllEnabled: (kind: BlockKind | '', enabled: boolean) =>
+    request<BlockChange>('/blocklist', { method: 'PATCH', body: kind ? { kind, enabled } : { enabled } }),
+  /** What could be blocked for a track: itself, its artists, the genres of its album. */
+  blockOptions: (trackId: string, signal?: AbortSignal) => get<BlockOptions>(`/blocklist/options/${id(trackId)}`, signal),
+  /** Which of these tracks are blocked now. For a queue this browser keeps itself. */
+  blockCheck: async (trackIds: string[]) => list((await post<{ blocked: string[] | null }>('/blocklist/check', { trackIds })).blocked),
 
   /* audio and settings */
   devices: (signal?: AbortSignal) => get<ApiDevices>('/audio/devices', signal),

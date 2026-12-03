@@ -36,7 +36,7 @@ type lanState struct {
 	qrPNG string
 }
 
-// LANInfo describes LAN access in the remote and party info bodies.
+// LANInfo describes LAN access in the remote info body.
 type LANInfo struct {
 	Enabled bool `json:"enabled"`
 	// Addr is the bound address ("192.168.1.20:7655"), URL the base URL
@@ -228,10 +228,8 @@ func (s *Server) lanFail(err error) error {
 	return err
 }
 
-// DisableLAN stops the LAN listener, cancels pairing and signs out every
-// paired device. Guests keep their sessions (the party goes on and they can
-// reconnect if LAN access comes back), but they are unreachable meanwhile.
-// Integration tokens are kept too, and equally unreachable from the network.
+// DisableLAN stops the LAN listener, switches joining off and signs every
+// device out. Integration tokens are kept, and unreachable from the network.
 // It also clears "keep LAN access on": what the owner turned off stays off
 // after a restart.
 func (s *Server) DisableLAN() {
@@ -242,8 +240,8 @@ func (s *Server) DisableLAN() {
 	s.stopLANLocked()
 	s.lan.err, s.lan.restore = "", ""
 	s.lan.mu.Unlock()
-	s.stopPairing()
-	s.revokeHosts()
+	s.syncOff()
+	s.tokens.rotateKey() // every signed stream URL ends with LAN access
 }
 
 // stopLANLocked closes the listener at once and the connections shortly

@@ -2,12 +2,14 @@
 import { createContext, useContext } from 'react';
 import type { CSSProperties } from 'react';
 import { artistOf } from '../data/catalog';
+import { ProfileChip } from './ProfileSwitch';
 import { QualityChip } from './QualityChip';
 import { SleepChip } from './SleepChip';
 import { percent } from '../data/format';
 import { source } from '../data/useResource';
 import { Link, goBack, navigate, useCanGoBack } from '../router';
 import type { Route } from '../router';
+import { useIsDevice } from '../state/session';
 import { player, useCurrentTrack, useDuration, useEqPreset, useOutput, usePlayer } from '../state/player';
 import { KeepToggle } from './bits';
 import { Cover } from './Cover';
@@ -62,7 +64,7 @@ export function sectionOf(route: Route): string {
 /* ---------- back ---------- */
 
 /** Reached from the More list on a phone, so that is where "back" lands when there is no history. */
-const underMore = ['charts', 'podcasts', 'history', 'downloads', 'settings', 'party'];
+const underMore = ['charts', 'podcasts', 'history', 'downloads', 'settings', 'remote', 'tuned-out'];
 
 /** Where "back" goes when the app was opened straight on this route. */
 export function parentOf(route: Route, mobile: boolean): string {
@@ -166,6 +168,8 @@ export function MoodChips() {
 export function TopBar({ route }: { route: Route }) {
   const output = useOutput();
   const preset = useEqPreset();
+  // The output device, the equalizer and Remote are the computer's: a joined device is not offered them.
+  const device = useIsDevice();
   return (
     <header className="topbar">
       <Link to="/" className="wordmark">
@@ -180,25 +184,32 @@ export function TopBar({ route }: { route: Route }) {
           <Icon name="volume" />
           <VolumeSlider />
         </span>
-        <button type="button" className="chip" onClick={player.cycleOutput} aria-label={`Output: ${output.name}. Switch output`}>
-          <Icon name="device" />
-          {output.short}
-        </button>
+        {!device && (
+          <button type="button" className="chip" onClick={player.cycleOutput} aria-label={`Output: ${output.name}. Switch output`}>
+            <Icon name="device" />
+            {output.short}
+          </button>
+        )}
         <SleepChip />
-        <Link className="chip" to="/settings" aria-label={`Equalizer: ${preset.name}`}>
-          <Icon name="eq" />
-          {preset.name}
-        </Link>
+        {!device && (
+          <Link className="chip" to="/settings" aria-label={`Equalizer: ${preset.name}`}>
+            <Icon name="eq" />
+            {preset.name}
+          </Link>
+        )}
         <QualityChip />
-        <Link
-          className={`chip is-icon${route.segments[0] === 'party' ? ' is-on' : ''}`}
-          to="/party"
-          aria-label="Phone & party"
-          title="Phone & party: your phone as a remote, a party, other apps"
-        >
-          <Icon name="party" />
-          <span className="chip-text">Phone &amp; party</span>
-        </Link>
+        {!device && (
+          <Link
+            className={`chip is-icon${route.segments[0] === 'remote' ? ' is-on' : ''}`}
+            to="/remote"
+            aria-label="Remote"
+            title="Remote: your phone as a remote for this computer, other apps"
+          >
+            <Icon name="phone" />
+            <span className="chip-text">Remote</span>
+          </Link>
+        )}
+        <ProfileChip />
       </div>
     </header>
   );
@@ -206,11 +217,16 @@ export function TopBar({ route }: { route: Route }) {
 
 /* ---------- dock (desktop) ---------- */
 
+/** Sections that only exist in the computer's own window: what they show is not handed to a joined device. */
+const computerSections = ['history', 'downloads'];
+
 export function Dock({ route }: { route: Route }) {
   const active = sectionOf(route);
+  const device = useIsDevice();
+  const shown = device ? sections.filter((s) => !computerSections.includes(s.id)) : sections;
   return (
     <nav className="sheet dock" aria-label="Sections">
-      {sections.map((s) => (
+      {shown.map((s) => (
         <Link key={s.id} to={s.to} className={s.id === active ? 'is-on' : undefined} aria-current={s.id === active ? 'page' : undefined}>
           <span>
             <Icon name={s.icon} size={22} />

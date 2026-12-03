@@ -78,21 +78,23 @@ func TestStreamServesTheFile(t *testing.T) {
 		}
 	}
 
-	// Who may: the desktop UI, a paired device, a stream token. Nobody else.
+	// Who may: the desktop UI, a joined device (play on this phone), a stream
+	// token. Nobody else.
 	if rr := fetch(s, "GET", "/api/stream/1", "", map[string]string{websession.DefaultClientHeader: "1"}); rr.Code != 200 {
 		t.Fatalf("desktop UI: %d", rr.Code)
 	}
-	if rr := fetch(s, "GET", "/api/stream/1", lanPhone, withToken(pairPhone(t, s, lanPhone))); rr.Code != 200 {
-		t.Fatalf("paired device: %d", rr.Code)
+	if rr := fetch(s, "GET", "/api/stream/1", lanPhone, withToken(joinDevice(t, s, lanPhone))); rr.Code != 200 || !bytes.Equal(rr.Body.Bytes(), eng.data) {
+		t.Fatalf("joined device: %d", rr.Code)
 	}
 	_, control := mintToken(t, s, "control only", ScopeControl)
-	guest := joinParty(t, s, "192.168.1.60", startParty(t, s, ""), "Ana")
+	gone := joinDevice(t, s, "192.168.1.61")
+	want(t, exec(t, s, phone("192.168.1.61", gone, "DELETE", "/api/session", "")), 200, "a device leaves")
 	for who, c := range map[string]struct {
 		headers map[string]string
 		code    int
 	}{
 		"a control token":           {withToken(control), 403},
-		"a guest":                   {withToken(guest), 403},
+		"a device that left":        {withToken(gone), 401},
 		"nobody":                    {nil, 401},
 		"loopback without a header": {nil, 403},
 	} {
@@ -385,13 +387,16 @@ func TestStreamEndsWithClientCredentialAndServer(t *testing.T) {
 		}
 	}
 
-	// A paired device that is revoked, and the server closing.
-	host := pairPhone(t, s, lanPhone)
-	g3 := startGet(ts, "/api/stream/1", host)
-	waitFor(t, "the host transfer", func() bool { return eng.active.Load() == 1 })
-	s.Sessions().RevokeRole(websession.RoleHost)
+	// A joined device that is signed out, and the server closing.
+	device := joinDevice(t, s, lanPhone)
+	g3 := startGet(ts, "/api/stream/1", device)
+	waitFor(t, "the device transfer", func() bool { return eng.active.Load() == 1 })
+	s.Sessions().RevokeRole(websession.RoleDevice)
 	idle("the transfer to stop with its session", 4)
 	g3.wait(t)
+	if g3.err == nil && len(g3.body) == len(eng.data) {
+		t.Fatal("a stream of a signed-out device ran to its end")
+	}
 
 	req, _ := http.NewRequest("GET", ts.URL+"/api/stream/1", nil)
 	req.Header.Set(websession.DefaultClientHeader, "1")

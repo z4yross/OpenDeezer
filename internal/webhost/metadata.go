@@ -210,7 +210,7 @@ func (s *Server) handleHeader(kind string) endpoint {
 // download directory (a path, with the user name in it) and the audio device.
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	id, _ := websession.FromContext(r.Context())
-	if id.Role != websession.RoleIntegration {
+	if id.Role == websession.RoleHost {
 		s.api.ServeHTTP(w, r)
 		return
 	}

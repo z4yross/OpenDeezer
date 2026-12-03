@@ -37,8 +37,7 @@ import (
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/webhost"
 )
 
-// webHandler is the live web server; notifyWebState pokes its SSE clients and
-// its party coordinator.
+// webHandler is the live web server; notifyWebState pokes its SSE clients.
 var webHandler atomic.Pointer[webhost.Server]
 
 // notifyWebState is called by notifyControlState on every engine state change
@@ -51,9 +50,10 @@ func notifyWebState() {
 	// armed preload and then notify: re-arm for the (possibly new) next track.
 	kickPreload()
 	kickEndless() // an endless source tops the queue up when it runs low
+	kickResume()  // the session is saved for the next start (webapp_resume.go)
 }
 
-// newWebHandler builds the web server (API, sessions, party, static bundle)
+// newWebHandler builds the web server (API, sessions, static bundle)
 // around the engine with default settings; allow holds --allow-origin entries.
 func newWebHandler(allow []string) (*webhost.Server, *webEngine) {
 	hosts, origins := webhost.SplitAllow(allow)
@@ -81,6 +81,7 @@ func newWebServer(cfg webhost.Config) (*webhost.Server, *webEngine) {
 	}
 	startPreloader()
 	startEndless()
+	startResume()
 	return h, eng
 }
 
@@ -291,6 +292,10 @@ func (e *webEngine) login(arl string, persist bool) error {
 	if c := curClient(); c != nil {
 		e.resumeControl(c)
 	}
+	// An empty engine gets this user's saved queue back, paused where it was
+	// (webapp_resume.go). Before the deferred notify, so the first state the UI
+	// reads after the login already shows it.
+	resumeAdopt(curClient())
 	if persist {
 		if err := saveStoredARL(arl); err != nil {
 			odlog.Warn("web api: could not persist the session: %v", err)
@@ -313,6 +318,7 @@ func failedLoginStatus(kind string, sessionActive bool) string {
 
 // resetPlayback stops audio and empties the queue and now-playing.
 func resetPlayback() {
+	resumeRelease() // first: the saved session keeps the position, not this reset
 	playSeq.Add(1)
 	DZStop()
 	queueMu.Lock()
@@ -331,14 +337,20 @@ func resetPlayback() {
 func (e *webEngine) Logout() error {
 	e.loginMu.Lock()
 	defer e.loginMu.Unlock()
+	uid := ""
+	if c := curClient(); c != nil {
+		uid = resumeUserID(c)
+	}
 	DZDisconnectDevice() // before resetPlayback: DZStop forwards to a routed device
 	resetPlayback()
+	resumeForget(uid) // an explicit logout does not come back with its queue
 	e.suspendControl()
 	mu.Lock()
 	client = nil
 	mu.Unlock()
 	e.loginErr.Store("")
 	notifyWebState()
+	_ = config.SaveProfile("", "") // the next sign-in starts on the account's own user
 	return clearStoredARL()
 }
 
@@ -396,8 +408,14 @@ func (e *webEngine) resumeControl(c *deezer.Client) {
 // ---- browse ----
 
 func (e *webEngine) Home() (any, error)   { return goJSON(DZHomeJSON()) }
-func (e *webEngine) Flow() (any, error)   { return goJSON(DZFlowJSON()) }
 func (e *webEngine) Charts() (any, error) { return goJSON(DZChartsJSON()) }
+
+// Flow and the two mixes are what Deezer recommends: the listener's "not for
+// me" list is applied to them (webapp_blocklist.go). The body is the one
+// DZFlowJSON builds, {"tracks":[...]}.
+func (e *webEngine) Flow() (any, error) {
+	return recommended(queue.Source{Kind: queue.SourceFlow})
+}
 
 func (e *webEngine) Search(q string) (any, error) {
 	return cJSON(q, func(c *C.char) *C.char { return DZSearchJSON(c) })
@@ -423,12 +441,13 @@ func (e *webEngine) ArtistTop(id string) (any, error) {
 	return cJSON(id, func(c *C.char) *C.char { return DZArtistTopJSON(c) })
 }
 
+// TrackMix keeps its seed track whatever is blocked: the listener picked it.
 func (e *webEngine) TrackMix(id string) (any, error) {
-	return cJSON(id, func(c *C.char) *C.char { return DZTrackMixJSON(c) })
+	return recommended(queue.Source{Kind: queue.SourceMixTrack, ID: id})
 }
 
 func (e *webEngine) ArtistMix(id string) (any, error) {
-	return cJSON(id, func(c *C.char) *C.char { return DZArtistMixJSON(c) })
+	return recommended(queue.Source{Kind: queue.SourceMixArtist, ID: id})
 }
 
 func (e *webEngine) PodcastEpisodes(id string) (any, error) {
@@ -564,6 +583,7 @@ func (e *webEngine) PlayerState() webapi.PlayerState {
 	st.QueueIndex, st.QueueLength, st.QueueVersion = engineQ.Index(), engineQ.Len(), engineQ.Version()
 	st.QueueSource = queueSource(engineQ.Source())
 	queueMu.Unlock()
+	st.BlocklistVersion = blockVersion()
 
 	if cur, kind := currentTrackSnapshot(); cur.ID != "" {
 		t := bridge.FromTrack(cur)
@@ -573,11 +593,19 @@ func (e *webEngine) PlayerState() webapi.PlayerState {
 			st.Kind = "episode"
 		}
 	}
+	// A queue restored after a restart is shown paused at its saved position;
+	// the stream is opened by the first play (webapp_resume.go).
+	restored, isRestored := pendingResume()
+	if isRestored && routedRemote() == nil {
+		st.State, st.PositionMS, st.DurationMS = "paused", restored.pos, restored.track.DurationMS
+	}
 	p := curPlayer()
 	if p == nil {
 		return st
 	}
-	st.PositionMS, st.DurationMS = p.PositionMS(), p.DurationMS()
+	if !isRestored {
+		st.PositionMS, st.DurationMS = p.PositionMS(), p.DurationMS()
+	}
 	st.Volume, st.Format = p.Volume(), p.Format()
 	st.FormatLabel = deezer.FormatLabel(st.Format)
 	st.IsPreview = p.IsPreview()
@@ -594,6 +622,9 @@ func (e *webEngine) PlayerState() webapi.PlayerState {
 	case audio.Errored:
 		st.State = "error"
 		st.Error = webapi.Redact(p.LastError()) // may quote a stream URL
+	}
+	if isRestored && routedRemote() == nil && st.State == "stopped" {
+		st.State = "paused"
 	}
 	return st
 }
@@ -641,8 +672,11 @@ func (e *webEngine) Play(req webapi.PlayRequest) error {
 	}
 	// Flow and the mixes are endless: the source is remembered on the queue
 	// and the refiller keeps it topped up (webapp_endless.go).
+	// What the listener blocked is filtered out before the queue is built
+	// (webapp_blocklist.go). When a whole batch is blocked the source is asked
+	// again a few times: Flow answers with a new batch each time.
 	if src.Endless() {
-		ts, err = endlessFetch(c, src, "")
+		ts, err = endlessStart(c, src)
 	}
 	if err != nil {
 		return err
@@ -675,7 +709,12 @@ func withAudio(fn func()) error {
 func (e *webEngine) Pause() error       { return withAudio(func() { DZPause() }) }
 func (e *webEngine) Resume() error      { return withAudio(func() { DZResume() }) }
 func (e *webEngine) TogglePause() error { return withAudio(func() { DZTogglePause() }) }
-func (e *webEngine) Stop() error        { return withAudio(func() { DZStop() }) }
+func (e *webEngine) Stop() error {
+	return withAudio(func() {
+		dropPendingResume() // stop also ends "paused where I left off"
+		DZStop()
+	})
+}
 
 // Next and Prev resolve a stream, so they need the session as well as the
 // player; without either they would move the queue cursor and play nothing.
@@ -826,6 +865,7 @@ func (e *webEngine) QueueClear() error {
 			audible = true
 		}
 	}
+	restored := dropPendingResume() // a queue restored after a restart, not started
 	queueMu.Lock()
 	cur, ok := engineQ.Current()
 	if audible && ok && cur.ID != "" && cur.ID == currentTrack().ID {
@@ -834,6 +874,10 @@ func (e *webEngine) QueueClear() error {
 		engineQ.Set(nil, 0)
 	}
 	queueMu.Unlock()
+	if restored {
+		// The restored item was only waiting in the cleared queue.
+		setCurrentTrack(deezer.Track{})
+	}
 	clearEnginePreload()
 	notifyControlState()
 	return nil
@@ -1027,21 +1071,13 @@ func engineTrackStarted(t deezer.Track) {
 	if c := curClient(); c != nil && t.ID != "" {
 		go reportPlay(c, t.ID) // best-effort, off the play path (like DZPlay)
 	}
-	if h := webHandler.Load(); h != nil && t.ID != "" {
-		h.TrackStarted(partyTrack(t)) // party now-playing; only records the event
-	}
 	kickPreload()
 }
 
 // engineTrackFailed is called by the engine queue when it could not start a
-// track (no stream, or the player refused it). The party coordinator drops the
-// entry it queued for that track instead of waiting for a start that will
-// never come.
-func engineTrackFailed(t deezer.Track) {
-	if h := webHandler.Load(); h != nil && t.ID != "" {
-		h.TrackFailed(t.ID) // only records the event
-	}
-}
+// track (no stream, or the player refused it). Nothing in this build needs to
+// know.
+func engineTrackFailed(deezer.Track) {}
 
 var (
 	preloadKick = make(chan struct{}, 1)

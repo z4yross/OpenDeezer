@@ -22,6 +22,8 @@
 
 :root {
   /* Colour */
+  --backdrop-wash: 85%; /* how much of each ink the gradient behind the letters carries */
+  --backdrop-grain: 0.55; /* film grain over the backdrop, as in the logo */
   --ground-base: #06060c; /* neutral near-black the ground is mixed from */
   --ground: color-mix(in oklab, var(--ink-3) 16%, var(--ground-base)); /* behind everything; takes its hue from the cover */
   --on-light: #0b0a24; /* text on white or yellow */

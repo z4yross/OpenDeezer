@@ -12,7 +12,7 @@ package main
 // loopback HTTP server as `--serve` (webapp_main.go) and the asset server only
 // answers with a page that sends the webview to it. The UI then runs on
 // http://127.0.0.1:<port>, exactly like in a browser: same origin, same Host
-// and Origin rules, and the phone remote and party mode find the listeners
+// and Origin rules, and the phones that join find the listeners
 // they need. The Wails IPC stays bound to the asset server's own origin, so the
 // UI has no access to it (and needs none).
 
@@ -259,6 +259,9 @@ func listenLoopback(port int) (net.Listener, error) {
 // (OnShutdown) and again, as a no-op, when wails.Run returns.
 func (a *desktopApp) stop() {
 	a.stopOnce.Do(func() {
+		// First, while the player still holds the position: the queue comes
+		// back paused there at the next start (webapp_resume.go).
+		resumeShutdown()
 		a.mu.Lock()
 		srv, handler := a.srv, a.handler
 		a.mu.Unlock()
@@ -270,7 +273,7 @@ func (a *desktopApp) stop() {
 			}
 		}
 		if handler != nil {
-			handler.Close() // LAN listener, party, sessions, sign-in window
+			handler.Close() // LAN listener, sessions, sign-in window
 		}
 		// Nothing of a Deezer web session may outlive the app. What is still
 		// locked by an exiting browser process is swept at the next start.

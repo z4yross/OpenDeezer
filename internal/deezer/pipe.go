@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -83,9 +84,30 @@ func (c *Client) pipeToken(op string, fresh bool) (string, error) {
 	}
 	c.pipeJWT = ""
 	authURL, _ := c.pipeEndpoints()
-	req, err := http.NewRequest(http.MethodPost, authURL, nil)
+	// A Family profile has no ARL of its own: it signs in with the admin's ARL
+	// plus its id (i=p), as deezer-python-gql does, and the token must then name
+	// that profile. Without the check a refused sign-in would quietly read and
+	// write the admin's library.
+	profile := c.actingProfile()
+	var reqBody io.Reader
+	if profile != "" {
+		u, perr := url.Parse(authURL)
+		if perr != nil {
+			return "", pipeFail(op, "auth", "", perr)
+		}
+		q := u.Query()
+		q.Set("i", "p")
+		u.RawQuery = q.Encode()
+		authURL = u.String()
+		b, _ := json.Marshal(map[string]string{"arl": c.arl, "account_id": profile})
+		reqBody = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(http.MethodPost, authURL, reqBody)
 	if err != nil {
 		return "", pipeFail(op, "auth", "", err)
+	}
+	if profile != "" {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Cookie", "arl="+c.arl) // auth.deezer.com only; never the pipe host
 	req.Header.Set("User-Agent", userAgent)
@@ -104,6 +126,9 @@ func (c *Client) pipeToken(op string, fresh bool) (string, error) {
 	}
 	if json.Unmarshal(body, &r) != nil || r.JWT == "" { // text/plain holding JSON
 		return "", pipeFail(op, "auth", "sign-in returned no token", nil)
+	}
+	if profile != "" && jwtUserID(r.JWT) != profile {
+		return "", pipeFail(op, "auth", "sign-in did not return the family profile", nil)
 	}
 	c.pipeJWT, c.pipeExp = r.JWT, jwtExpiry(r.JWT, time.Now().Add(pipeJWTDefault))
 	return c.pipeJWT, nil
@@ -130,6 +155,25 @@ func jwtExpiry(jwt string, def time.Time) time.Time {
 		return def
 	}
 	return time.Unix(int64(exp), 0)
+}
+
+// jwtUserID reads the userId claim of a JWT ("" when there is none).
+func jwtUserID(jwt string) string {
+	parts := strings.Split(jwt, ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		UserID json.Number `json:"userId"`
+	}
+	if json.Unmarshal(raw, &claims) != nil {
+		return ""
+	}
+	return claims.UserID.String()
 }
 
 // pipe runs one GraphQL operation and decodes its "data" into out (which may

@@ -1,5 +1,5 @@
 /**
- * Pure rules of the "other apps" section (integration tokens). No imports, so
+ * Pure rules of the Remote screen (network access, connected devices, integration tokens). No imports, so
  * they run under `node --test` as they are.
  */
 
@@ -109,3 +109,9 @@ export function cleanLabel(label: string): string {
 
 /** The most connections the engine keeps (`409 too_many_tokens` beyond). */
 export const MAX_TOKENS = 16;
+
+/** A connected device as the owner reads it: its label first, the address second. */
+export function deviceText(device: { label?: string; remoteIp: string }): { title: string; note: string } {
+  const label = (device.label ?? '').trim();
+  return { title: label || device.remoteIp || 'A device', note: label ? device.remoteIp : '' };
+}

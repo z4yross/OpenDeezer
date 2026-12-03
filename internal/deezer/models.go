@@ -27,6 +27,38 @@ type Track struct {
 	// track/album release_date when present. Empty means unknown and the
 	// tagger skips the ID3 TYER / FLAC DATE field.
 	Year string
+
+	// AlbumID is the id of the track's album, when the source names it (full
+	// gw song objects do). Empty means unknown.
+	AlbumID string
+	// Credits lists every credited artist of the track, the main one and the
+	// featured ones, when the source names them (gw ARTISTS). Artists stays
+	// the display credit; Credits is for matching. Nil means unknown.
+	Credits []Artist
+}
+
+// CreditedArtists returns every artist known for the track: Artists followed
+// by the entries of Credits that are not in it. Entries without an id are
+// left out.
+func (t Track) CreditedArtists() []Artist {
+	out := make([]Artist, 0, len(t.Artists)+len(t.Credits))
+	seen := map[string]bool{}
+	for _, list := range [][]Artist{t.Artists, t.Credits} {
+		for _, a := range list {
+			if a.ID == "" || a.ID == "0" || seen[a.ID] {
+				continue
+			}
+			seen[a.ID] = true
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// Genre is a Deezer genre (an album carries one or more).
+type Genre struct {
+	ID   string
+	Name string
 }
 
 // ArtistLine joins artist names: "Artist A, Artist B".

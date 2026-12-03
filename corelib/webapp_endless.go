@@ -20,10 +20,6 @@ package main
 //   - queue.Set clears the source, so anything that replaces or clears the
 //     queue (album, playlist, single track, explicit list, PUT/DELETE
 //     /api/queue, logout, an account switch) ends the refills.
-//   - A party takes the queue over: its first queued entry or Flow fill
-//     clears the source, and the refiller does nothing while a party is
-//     active. AppendFlow (the party's fill) shares the lock and the append
-//     path, so the two never append at the same time.
 //   - Tracks already in the queue, and tracks recently trimmed from it, are
 //     skipped. After endlessStaleAfter batches in a row with nothing new the
 //     memory is dropped and only the playing and upcoming rows are excluded,
@@ -32,10 +28,15 @@ package main
 //     repeat: one replays the track and needs no refill until it is turned
 //     off. Under shuffle the new tracks join the unplayed part of the cycle.
 //   - Rows added by the user stay where they are; batches go to the end.
+//   - Tracks, artists and genres on the listener's "not for me" list are
+//     dropped from every batch before it is appended (webapp_blocklist.go).
+//     A batch that is dropped whole counts as one that brought nothing new.
 //   - Failures back off (5 s doubling to 2 min) and are retried only while
 //     the queue is still low. Nothing is fetched while logged out or while
 //     playback is routed to a Connect device.
-//   - The state is in memory: after a restart the queue is empty anyway.
+//   - The refiller's memory is not saved. A queue restored after a restart
+//     (webapp_resume.go) keeps its source and is a new generation here: its
+//     rows are excluded from the first batch like any queued row.
 
 import (
 	"sync"
@@ -123,8 +124,7 @@ func (s *endlessState) remember(ids []string) {
 }
 
 var (
-	// endlessMu serialises every refill (the refiller and the party's
-	// AppendFlow) and guards endless. It is held across the fetch; nothing on
+	// endlessMu serialises every refill and guards endless. It is held across the fetch; nothing on
 	// the audio or request path takes it.
 	endlessMu sync.Mutex
 	endless   endlessState
@@ -159,11 +159,6 @@ func startEndless() {
 			}
 		}()
 	})
-}
-
-func partyActive() bool {
-	h := webHandler.Load()
-	return h != nil && h.PartyActive()
 }
 
 // clearEndlessSource makes the queue finite again. It reports whether there
@@ -222,12 +217,6 @@ func endlessRefill(requested bool) endlessOutcome {
 	if !src.Endless() {
 		return endlessOutcome{reason: webapi.MoreNotEndless}
 	}
-	if partyActive() {
-		if clearEndlessSource() {
-			notifyControlState()
-		}
-		return endlessOutcome{reason: webapi.MoreNotEndless}
-	}
 	if c == nil || routedRemote() != nil {
 		return endlessOutcome{reason: webapi.MoreUnavailable}
 	}
@@ -255,6 +244,10 @@ func endlessRefill(requested bool) endlessOutcome {
 	ts, err := endlessFetch(c, src, seed)
 	added := 0
 	if err == nil {
+		// The listener's "not for me" list (webapp_blocklist.go). A batch
+		// that is blocked whole adds nothing and is handled like a batch
+		// with nothing new: the same back-off, then the next fetch.
+		ts = blockFilter(c, ts, "")
 		if relaxed {
 			endless.seen, endless.order = nil, nil
 		}
@@ -294,7 +287,7 @@ func endlessRefill(requested bool) endlessOutcome {
 // endlessAppend appends the tracks of a batch that are new to the queue and
 // returns them. ok is false when the batch no longer belongs: the queue was
 // replaced (gen), lost its source, or the session changed. gen 0 skips that
-// check (the party's fill). relaxed excludes only the playing and upcoming
+// check. relaxed excludes only the playing and upcoming
 // rows instead of every row and everything remembered. Callers hold
 // endlessMu.
 func endlessAppend(c *deezer.Client, gen uint64, batch []deezer.Track, relaxed bool) (fresh []deezer.Track, ok bool) {

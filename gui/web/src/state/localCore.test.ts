@@ -641,7 +641,7 @@ test('messages are plain sentences and name the device', () => {
   assert.equal(localMessage('', 'this phone'), '');
   assert.match(localMessage('signed_out', 'this phone'), /signed out of Deezer.*this phone/);
   assert.match(localMessage('budget', 'this phone', 3.2), /continues in 4 s\./);
-  assert.match(localMessage('session', 'this phone'), /^This phone is not paired/);
+  assert.match(localMessage('session', 'this phone'), /^This phone is not connected/);
   assert.equal(streamFormatLabel('MP3_320', false), 'MP3 · 320 kbps');
   assert.equal(streamFormatLabel('FLAC', true), 'FLAC · lossless · preview');
   assert.equal(streamFormatLabel('', true), '');

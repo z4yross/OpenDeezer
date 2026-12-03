@@ -2,8 +2,9 @@
 
 A local JSON + SSE HTTP API over the OpenDeezer engine, consumed by the web UI
 (`gui/web`). The engine routes live in `internal/webapi`. `internal/webhost`
-puts the session layer (`internal/websession`) in front of them and adds remote
-control, party mode (`internal/party`) and the static web bundle. The engine
+puts the session layer (`internal/websession`) in front of them and adds the
+join link for phones, integration tokens, the audio stream and the static web
+bundle. The engine
 adapter and the standalone entry point live in `corelib` behind the `webapp`
 build tag, so the default c-archive / c-shared library build is unaffected.
 
@@ -26,17 +27,17 @@ go build -tags webapp -o opendeezer-web ./corelib
 | `--no-auto-login` | off | Do not restore the stored session at startup. |
 
 The process always listens on `127.0.0.1`. LAN access is off at startup and
-there is no flag to turn it on: the owner enables it at runtime
-(`POST /api/remote/lan`), which opens a second listener on the LAN address.
-Nothing about sessions or parties is stored: a restart signs every device out
-and ends the party. Two things are stored, in
+there is no flag to turn it on: the owner enables it at runtime, by switching
+the join link on (`POST /api/remote/sync`) or, for integrations,
+`POST /api/remote/lan`, which opens a second listener on the LAN address.
+Nothing about sessions or the join link is stored: a restart signs every
+device out and switches the link off. Two things are stored, in
 `<config dir>/opendeezer/web-remote.json`: the integration tokens (their
 SHA-256, never the token) and the "keep LAN access on" setting, which is the
 one way LAN access comes back by itself after a restart (see Integration
 tokens).
 
-Tests: `go test ./internal/webapi ./internal/websession ./internal/party
-./internal/webhost` (fake engine, no cgo) and `go test -tags webapp ./corelib`
+Tests: `go test ./internal/webapi ./internal/websession ./internal/webhost` (fake engine, no cgo) and `go test -tags webapp ./corelib`
 (real engine, logged out).
 
 ## Security model
@@ -47,11 +48,10 @@ request, on both listeners:
 | Caller | Becomes | May call |
 | --- | --- | --- |
 | Loopback socket, local `Host`, header `X-OpenDeezer-Client: 1` | implicit host | everything |
-| Valid token of a paired device | host | everything |
-| Valid token of a party guest | guest | the guest routes only, anything else is `403` |
+| Session token of a device that joined with the link | device | the device routes only (the music, see "Joined devices"), anything else is `403 forbidden_for_devices` |
 | Integration token (`odt_...`) | integration | the routes of its scopes only, anything else is `403 forbidden_scope` |
-| Signed stream URL | integration | `GET`/`HEAD /api/stream/{trackId}` of the one track it was signed for, while whoever signed it (token, paired device) still exists |
-| No session | anonymous | `POST /api/pair`, `POST /api/party/join` |
+| Signed stream URL | integration | `GET`/`HEAD /api/stream/{trackId}` of the one track it was signed for, while whoever signed it (token, device) still exists |
+| No session | anonymous | `POST /api/sync/join` |
 
 - **Client header.** The desktop UI must send `X-OpenDeezer-Client: 1` (any
   non-empty value) on every API call. A page on another site cannot add a
@@ -60,9 +60,9 @@ request, on both listeners:
   `403 {"error":"client_header_required"}`. There is no exception for the
   event streams: `EventSource` cannot send the header, so the desktop UI opens
   them with a ticket like every other client.
-- **Session token.** A paired device or a guest sends its token in
-  `X-OpenDeezer-Session` (or `Authorization: Bearer`). Tokens are returned
-  once, by `POST /api/pair` or `POST /api/party/join`; only their hash is kept.
+- **Session token.** A joined device sends its token in
+  `X-OpenDeezer-Session` (or `Authorization: Bearer`). A token is returned
+  once, by `POST /api/sync/join`; only its hash is kept.
   An unknown token is `401 {"error":"invalid_session"}`; a missing one from a
   non-loopback caller is `401 {"error":"session_required"}`.
 - **Event stream tickets.** Every client, the desktop UI included, calls
@@ -82,16 +82,16 @@ request, on both listeners:
   loopback for every caller, so every caller would look local: this setup is
   unsupported. Do not put one in front of the API.
 - **Plain HTTP on the LAN.** LAN traffic is not encrypted: session tokens,
-  integration tokens, signed stream URLs, pairing and join codes cross the
+  integration tokens, signed stream URLs and the join key cross the
   network in clear, and so does the audio. Anyone who can capture traffic on
   the network can replay an integration token until it is revoked. Turn LAN
   access on only on a network you trust (home Wi-Fi), never on a public or
   shared one.
 - **Integration tokens are scoped, not hosts.** A token never expires and
-  survives restarts, so it gets less than a paired device: `control` drives
+  survives restarts, so it is scoped: `control` drives
   the player and reads the library, `stream` fetches audio, and neither can
   sign the Deezer account in or out, change the stored settings, start
-  downloads, pair devices, run a party, or mint, list or revoke tokens.
+  downloads, manage the join link or the devices, or mint, list or revoke tokens.
   `control` is still real control of what the owner hears: it starts and
   stops playback, replaces the queue, and sets the volume, shuffle, repeat
   and the sleep timer (`POST /api/player/volume`, `shuffle`, `repeat`,
@@ -99,14 +99,18 @@ request, on both listeners:
   folder, audio device, ...) and the equaliser. Only the desktop UI
   itself manages tokens. A token is useless from the network while LAN
   access is off; it does not turn LAN access on.
-- **Who can fetch audio.** The desktop UI, a paired device, a token with the
+- **Who can fetch audio.** The desktop UI, a joined device, a token with the
   `stream` scope, and whoever holds a signed stream URL (for that one track,
-  until it expires). Guests and anonymous callers never. Audio served this way
+  until it expires). Anonymous callers never. Audio served this way
   is the decrypted file: treat a `stream` token like the account's music.
-- **A paired device is a full host.** It can do everything the desktop UI can:
-  control playback, change settings, sign the Deezer account in or out, start
-  downloads, pair further devices. Pair only your own devices, and revoke them
-  (`DELETE /api/remote/sessions/{id}`) when they are lost.
+- **The join link is the only lock on the door.** Whoever has seen the link
+  (or its QR code) is let in at once: no code to type, no approval. What
+  keeps the rest of the Wi-Fi out is the key in the link, 256 random bits.
+  A joined device controls the music and nothing else: it cannot sign the
+  Deezer account in or out, change settings, download to the computer,
+  manage tokens, see or replace the link, or remove other devices (see
+  "Joined devices"). The owner removes a device from the list, replaces the
+  link (which signs every device out) or switches it off.
 - **`--dev` is for development.** It lets any page served from
   `localhost:5173` or `127.0.0.1:5173` act as the desktop UI. Never ship or
   run a release build with it.
@@ -134,29 +138,28 @@ request, on both listeners:
 - **Paths.** Routes are matched on the escaped path, exactly: no trailing
   slash, no percent-encoded letters. A path with an encoded slash or backslash
   is `400 {"error":"bad_path"}`.
-- **Rate limits.** Guests: 5 requests/s (burst 20) per session, and 1 search/s
-  (burst 3). Anonymous callers: 1 request/s (burst 10) per address. Integration
-  tokens: 20 requests/s (burst 60) per token, and a budget of 10 lookups that
+- **Rate limits.** Joined devices: 20 requests/s (burst 60) per session.
+  Anonymous callers: 1 request/s (burst 10) per address. Integration
+  tokens: 20 requests/s (burst 60) per token. A budget of 10 lookups that
   have to ask Deezer (a track not resolved yet on `/api/stream`, `HEAD`
   included; an uncached `/api/track/{id}` or header), refilled at one every
-  2 s, per token or paired device. Wrong pairing or join codes lock the
-  address out (see `internal/websession`), and so do wrong integration tokens
-  and tickets, and forged stream signatures, counted apart: 10 of a kind
-  within 5 minutes lock the address (IPv6: its /64) out of further guesses of
-  that kind for 5 minutes. The lockout only refuses credentials that do not
-  check out: a valid token, ticket or signed URL is accepted from a locked-out
-  address, so bad requests from the integration's address cannot take the
-  integration offline. Loopback is never locked out. Limited requests get
-  `429` with `Retry-After`. The desktop UI is never limited.
-- **Bodies.** Remote and party routes accept 16 KiB at most (`413`). The engine
-  routes accept 8 MiB from a host and 1 MiB from an integration token (a
+  2 s, per token or device. Wrong join keys lock the address out, and so do
+  wrong integration tokens and tickets, and forged stream signatures,
+  counted apart: 10 of a kind within 5 minutes lock the address (IPv6: its
+  /64) out of further tries of that kind for 5 minutes. For tokens, tickets
+  and signatures the lockout only refuses credentials that do not check out:
+  a valid token, ticket or signed URL is accepted from a locked-out address,
+  so bad requests from the integration's address cannot take the integration
+  offline, and loopback is never locked out. For the join key the lockout
+  refuses the address outright until it ends (the right key included).
+  Joining itself is throttled too: 5 joins in a row per address, then one
+  every 30 s. Limited requests get `429` with `Retry-After`. The desktop UI
+  is never limited.
+- **Bodies.** The remote and join routes accept 16 KiB at most (`413`). The engine
+  routes accept 8 MiB from the host and 1 MiB from a joined device or an integration token (a
   `control` token reaches `PUT /api/queue` and `POST /api/player/play`, which
   take track lists): over that, `413 {"error":"body_too_large"}` when
   `Content-Length` says so, `400` when only reading the body does.
-- **Guests never reach** auth, settings, library, history, downloads, the
-  queue, player control (other than the skip vote) or the engine search. They
-  never receive a session id, an address or the join code: participants are
-  identified by per-party public ids (`g3`).
 - **Static files** are public and read-only. Nothing under `/api` is ever
   served from the bundle.
 - **ARL handling.** The ARL is accepted only in the `POST /api/auth/login`
@@ -182,8 +185,8 @@ request, on both listeners:
 - Bodies are JSON. Errors are `{"error":"message"}` with a status:
   `400` invalid request, `401` no Deezer session (`"not logged in"`) or no
   valid web session (`session_required`, `invalid_session`, `invalid_token`,
-  `invalid_ticket`, `invalid_signature`, `invalid_code`), `403` guard, role,
-  guest allowlist or token scope (`forbidden_scope`), `404` unknown route or
+  `invalid_ticket`, `invalid_signature`, `invalid_key`), `403` guard, role,
+  device allowlist (`forbidden_for_devices`) or token scope (`forbidden_scope`), `404` unknown route or
   wrong method, `409` conflict, `413` body too large, `429` rate limited, `501` event streaming
   unavailable on this host, `502` the engine could not start playback (fixed
   message), `500` any other engine/Deezer failure, always with the generic
@@ -216,15 +219,17 @@ Episode  {"id","title","description","artworkUrl","durationMs","releaseDate","po
 | GET | `/api/auth/status` | | `AuthStatus` |
 | POST | `/api/auth/login` | `{"arl":"..."}` | `AuthStatus`; on failure `{"error","kind"}` with `401` (`kind:"expired"`), `503` (`"network"`) or `502` (`"other"`) |
 | GET | `/api/auth/web-login` | | `WebLoginStatus` (desktop app; see below) |
-| POST | `/api/auth/web-login` | | Opens the Deezer sign-in window. `WebLoginStatus`; `404 web_login_unavailable` when the server has no window, `403 local_only` for a paired device, `409 web_login_active` while one is open |
+| POST | `/api/auth/web-login` | | Opens the Deezer sign-in window. `WebLoginStatus`; `404 web_login_unavailable` when the server has no window, `403` for a joined device, `409 web_login_active` while one is open |
 | DELETE | `/api/auth/web-login` | | Closes the window (no-op when none is open). `WebLoginStatus`; `404` and `403` as above |
-| POST | `/api/auth/logout` | | `AuthStatus`. Stops playback, clears the queue, deletes `arl.txt`, disconnects an OpenDeezer Connect device and closes the control server (remote control, MCP, phone remote; its pairing sessions are dropped). The next login restarts the control server on the same address. Discord presence clears within a second. |
+| POST | `/api/auth/logout` | | `AuthStatus`. Stops playback, clears the queue, deletes `arl.txt` and the user's saved queue (see Session resume), forgets the Family profile (`profile.txt`), disconnects an OpenDeezer Connect device and closes the control server (remote control, MCP, phone remote; its pairing sessions are dropped). The next login restarts the control server on the same address. Discord presence clears within a second. |
+| GET | `/api/auth/profiles` | | `{"profiles":[Profile...]}`: the Deezer Family profiles the session can switch between, `[]` for an account without profiles. Desktop UI only (`403` for a joined device); see below |
+| POST | `/api/auth/profile` | `{"id":"<profile id>"}` | Switches the engine to that profile. `AuthStatus`, whose `account` is now the profile; `404` for an id `GET /api/auth/profiles` does not list, `400` for a malformed one, `{"error","kind"}` with `503` (`"network"`), `401` (`"expired"`) or `502` (`"other"`, Deezer refused) when the switch fails. Desktop UI only |
 
 ```jsonc
 AuthStatus {
   "loggedIn": true,
   "loggingIn": false,          // a login (e.g. startup auto-login) is in flight
-  "account": {"userId","name","offer","canHq","canHifi","premium","loggedIn"},  // or null
+  "account": {"userId","name","offer","canHq","canHifi","premium","loggedIn","family"},  // or null
   "loginError": ""             // kind of the last failed login: "" | expired | network | other
 }
 ```
@@ -234,6 +239,47 @@ a session is active (a re-login with a bad ARL) leaves that session untouched:
 the login call answers with its error and `kind`, and the status keeps
 reporting `loggedIn: true` with an empty `loginError`. `other` covers a
 failure before Deezer was contacted (the audio output could not be opened).
+
+#### Deezer Family profiles
+
+A Deezer Family plan has members that share the admin's login ("profiles":
+on deezer.com they are picked from the avatar, without a password). The engine
+can act as any of them.
+
+```jsonc
+Profile {
+  "id": "123",          // the member's Deezer user id
+  "name": "Ana",
+  "picture": "https://e-cdns-images.dzcdn.net/images/user/<md5>/120x120-000000-80-0-0.jpg",  // "" when none
+  "kid": false,         // a Deezer Kids profile
+  "admin": true,        // the plan's owner
+  "current": true       // the profile the engine is acting as (exactly one)
+}
+```
+
+- **Whether there are any.** `account.family` in `AuthStatus` is `true` when
+  the session can switch (the list has at least two entries). The list always
+  includes the account's own user. Members with a login of their own are not
+  listed: they sign in with their own account.
+- **Switching** is an account change, like logging in as somebody else:
+  playback stops, the queue and its endless source are dropped, an OpenDeezer
+  Connect device is disconnected and the control server is rebuilt around the
+  new user (its pairing sessions are dropped). `account` (`userId`, `name`)
+  then describes the profile, and the library, Flow, favorites and podcasts are
+  the profile's. The change arrives as an `auth` event. Switching to the
+  profile that is already active does nothing. A failed switch leaves the
+  session, the queue and playback as they were.
+- **Persistence.** The choice is kept in `<config dir>/profile.txt` (the
+  account's user id and the profile's, nothing else) and entered again at the
+  next start. It is forgotten on logout, and ignored when the stored session
+  belongs to another account or the member has left the plan: the engine then
+  starts as the account's own user.
+- **Credentials.** A profile has none. The engine keeps using the account's
+  ARL and asks Deezer to bind its session to the member (`user.loginMulti`,
+  what deezer.com's picker does), again after every token refresh. Nothing but
+  the fields above leaves the engine.
+- **Who.** Only the desktop UI itself (the implicit local host). A joined
+  device is stopped by its allowlist and no token scope lists these routes.
 
 #### Sign-in window (desktop app)
 
@@ -255,9 +301,9 @@ WebLoginStatus {
 
 - **Who.** Only the desktop UI itself (the implicit local host). The server
   has a window only in the desktop app on Windows: under `--serve` `available`
-  is `false` and `POST`/`DELETE` answer `404`. A paired phone is a host, but
-  it gets `available: false` and `403 local_only`: it cannot open a window on
-  the computer. Guests never reach the routes.
+  is `false` and `POST`/`DELETE` answer `404`. A joined phone never reaches these
+  routes (`403 forbidden_for_devices`): it cannot open a window on the
+  computer.
 - **Flow.** `POST` returns at once with `state: "open"`. A successful sign-in
   arrives like any other, as an `auth` event (`loggingIn`, then `loggedIn`).
   Anything else is read with `GET` while `state` is not `idle`: the user
@@ -286,7 +332,7 @@ WebLoginStatus {
 | Method | Path | Response |
 | --- | --- | --- |
 | GET | `/api/home` | `{"topTracks":[Track],"topAlbums":[Album],"playlists":[Playlist]}` (global charts + the user's playlists) |
-| GET | `/api/flow` | `{"tracks":[Track]}` |
+| GET | `/api/flow` | `{"tracks":[Track]}`, without what is on the [Not for me list](#not-for-me-list-blocklist) |
 | GET | `/api/charts` | `{"tracks","albums","artists","playlists"}` (global) |
 | GET | `/api/search?q=` | `{"tracks":[Track],"albums":[Album],"artists":[Artist],"playlists":[Playlist]}` |
 | GET | `/api/search/podcasts?q=` | `{"podcasts":[Podcast]}` |
@@ -294,8 +340,8 @@ WebLoginStatus {
 | GET | `/api/playlist/{id}` | `{"tracks":[Track]}` |
 | GET | `/api/artist/{id}` | `{"artist":Artist,"top":[Track],"albums":[Album],"related":[Artist]}` |
 | GET | `/api/artist/{id}/top` | `{"tracks":[Track]}` |
-| GET | `/api/mix/track/{id}` | `{"tracks":[Track]}` (song radio; the seed is first) |
-| GET | `/api/mix/artist/{id}` | `{"tracks":[Track]}` (artist radio) |
+| GET | `/api/mix/track/{id}` | `{"tracks":[Track]}` (song radio; the seed is first). Filtered by the Not for me list, except the seed |
+| GET | `/api/mix/artist/{id}` | `{"tracks":[Track]}` (artist radio). Filtered by the Not for me list |
 | GET | `/api/podcast/{id}` | `{"podcast":Podcast,"available":bool}`, one show by id (`episodeCount` is 0 here); `available` is `false` for a show Deezer has disabled |
 | GET | `/api/podcast/{id}/episodes` | `{"episodes":[Episode]}`, the whole list, newest first; `podcastName` and often `artworkUrl` are empty here, take them from the show. Empty for a disabled show |
 | GET | `/api/podcasts/popular` | `{"podcasts":[Podcast]}`, Deezer's podcast chart (up to 50; `episodeCount` is 0 here) |
@@ -464,6 +510,7 @@ PlayerState {
   "track": Track | null, "kind": "track|episode|",
   "queueIndex": -1, "queueLength": 0, "queueVersion": 0,
   "queueSource": QueueSource,  // see Queue: where the queue came from
+  "blocklistVersion": 0,       // changes when the Not for me list changes; 0 while logged out
   "sleep": {"active": false, "endOfTrack": false, "remainingMs": 0},
   "error": ""                  // last playback error when state == "error"
 }
@@ -505,9 +552,7 @@ with `POST /api/queue/more` (below), for a list that grows as it is scrolled.
   queued track when that brings nothing new.
 - The source ends when the queue is replaced or cleared: `play` with a
   finite source (`trackId`, `albumId`, `playlistId`, `tracks`), `PUT` or
-  `DELETE /api/queue`, logout. A party also ends it (at the latest when it queues an
-  entry or fills from Flow); the party's own `flowFill` rule decides from
-  then on, and the source does not come back when the party ends. Editing
+  `DELETE /api/queue`, logout. Editing
   the queue (`add`, `remove`, `move`, `jump`) keeps it, and added rows stay
   where they were put: batches go to the end.
 - `repeat: all` has no effect while the source is endless (the queue never
@@ -517,16 +562,23 @@ with `POST /api/queue/more` (below), for a list that grows as it is scrolled.
 - Above 600 rows the oldest already-played rows are removed, down to 400.
   `index` shifts accordingly and `version` is bumped; `prev` cannot go back
   past the removed rows.
+- Tracks, artists and genres on the [Not for me list](#not-for-me-list-blocklist)
+  are dropped from every batch before it is appended, and from the batch the
+  source starts with. A batch that is dropped whole counts as one that
+  brought nothing new: the same back-off, then the next fetch.
 - A failed fetch is retried after 5 s, doubling up to 2 min, for as long as
   the queue is still low. Nothing is fetched while logged out or while
   playback is on a Connect device. If the queue does run out during a long
   outage, playback stops; once a batch arrives, `next` continues.
-- The source lives in memory with the queue: neither survives a restart.
+- The source is saved with the queue and comes back with it after a restart
+  (see [Session resume](#session-resume)); the refills then go on.
 
 A player that keeps its own queue (audio in the browser) continues Flow
 with `GET /api/flow`: every call asks Deezer for a new batch and does not
 read or change the engine queue or its source. Drop the ids it already has.
-`GET /api/mix/track/{id}` and `/api/mix/artist/{id}` are read-only too.
+`GET /api/mix/track/{id}` and `/api/mix/artist/{id}` are read-only too. All
+three are already filtered by the Not for me list; after the list changes,
+`POST /api/blocklist/check` says which of the tracks it holds are blocked now.
 
 | Method | Path | Body | Notes |
 | --- | --- | --- | --- |
@@ -554,11 +606,11 @@ QueueMore {
 
 | `reason` | Meaning | What a client does |
 | --- | --- | --- |
-| `not_endless` | The queue has no endless source, or a party owns the queue (which ends the source) | Stop asking |
+| `not_endless` | The queue has no endless source | Stop asking |
 | `unavailable` | Playback is on a Connect device | Stop asking |
 | `full` | 300 or more tracks are already waiting | Stop until the queue or its cursor changes |
 | `wait` | Less than 2 s since the last fetch, or the engine is backing off after a failure or an empty batch | Ask again after `retryAfterMs`, or when the queue changes |
-| `nothing_new` | The source answered, with nothing that is not already queued | Stop until the queue or its cursor changes |
+| `nothing_new` | The source answered, with nothing that is not already queued, or with nothing the Not for me list lets through | Stop until the queue or its cursor changes |
 | `failed` | The fetch failed (logged by the engine, redacted) | The same |
 | `changed` | The queue was replaced while the batch was being fetched | Read `queue` and decide again |
 
@@ -567,8 +619,94 @@ Logged out is `401` as everywhere. The request shares everything with the
 automatic refill: one fetch at a time, the same skipping of known tracks, the
 same 2 s gap and back-off (a request that fails or brings nothing new counts
 towards it), the same trim above 600 rows. It never changes what is playing.
-A `control` token may call it; a party guest may not (no queue route is on
-the guest allowlist).
+A `control` token and a joined device may call it.
+
+### Not for me list (blocklist)
+
+Tracks, artists and genres the listener does not want recommended. The list
+is OpenDeezer's own: it is stored on this computer, per Deezer user
+(`<config dir>/blocklist-<user id>.json`, written atomically), and nothing is
+ever written to the Deezer account. It is not Deezer's dislike or ban list.
+
+**Where it applies.** Only to what Deezer recommends: the endless queue
+sources (Flow, track and artist mixes; the first batch and every refill) and
+the same sources read as lists (`GET /api/flow`, `/api/mix/...`). A blocked
+track never enters the queue from those. It does not apply to what the
+listener picks: an album, a playlist, a search result, `trackId`, `tracks`,
+`PUT /api/queue` and `POST /api/queue/add` are never filtered, and the seed
+of a track mix always plays.
+
+**Matching.** A `track` entry matches that track id. An `artist` entry matches
+every track the artist is credited on, as the main artist or a featured one.
+A `genre` entry matches every track of an album filed under that genre
+(Deezer has genres per album, not per track; an album can have several).
+
+**Switching entries off.** Every entry has `enabled`. `true` means the block
+is in force. `false` keeps the entry on the list and ignores it, so a genre
+that is only out of favour today can be switched off and on again without
+being lost. Removing an entry deletes it.
+
+```jsonc
+BlockEntry {
+  "kind": "track|artist|genre", "id": "116", "name": "Rap/Hip Hop",
+  "enabled": true,                       // the block is in force
+  "addedAt": "2026-12-02T10:00:00Z"
+}
+Blocklist {
+  "version": 1764669600000,              // equals PlayerState.blocklistVersion
+  "entries": [BlockEntry],               // oldest first, at most 2000
+  "skipped": false,                      // this change skipped the playing track
+  "removed": 0                           // upcoming queue rows this change took out
+}
+BlockOptions {
+  "track":   {"id": "3135556", "name": "…", "blocked": false},
+  "artists": [{"id": "27", "name": "Daft Punk", "blocked": false}],   // main first, then featured
+  "genres":  [{"id": "113", "name": "Dance", "blocked": true}],
+  "genresKnown": true                    // false: the genres could not be looked up
+}
+```
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/api/blocklist` | | `Blocklist` |
+| POST | `/api/blocklist` | `{"kind","id","name","skip":true}` | `Blocklist`. Adds the entry; one that exists is switched back on (its `name` is replaced when a new one is sent). `name` is optional (the id is shown then), 200 characters at most. `400` unknown kind, bad id, or a full list |
+| PATCH | `/api/blocklist/{kind}/{id}` | `{"enabled":bool}` | `Blocklist`; `404` unknown entry |
+| DELETE | `/api/blocklist/{kind}/{id}` | | `Blocklist`; `404` unknown entry |
+| PATCH | `/api/blocklist` | `{"enabled":bool,"kind":"genre"}` | `Blocklist`. Switches every entry of that kind; without `kind`, every entry |
+| GET | `/api/blocklist/options/{trackId}` | | `BlockOptions`: what could be blocked for that track |
+| POST | `/api/blocklist/check` | `{"trackIds":["…"]}` (500 at most) | `{"blocked":["…"]}`: the ids among them that are blocked now |
+
+- **Effect on the queue.** While the queue has an endless source, `POST`
+  removes the upcoming rows the new entry matches (`removed`) and, when it
+  matches the playing track, skips to the next one (`skipped`), as
+  `POST /api/player/next` would; if nothing is left to skip to, a batch is
+  fetched first. `"skip":false` in the body leaves the playing track alone (a
+  client that plays the music itself sends it: the engine's track is not the
+  one being heard). Switching an entry on (`PATCH`)
+  removes upcoming rows and never skips. Rows already played stay. A finite
+  queue is left alone: `skipped` is `false` and `removed` is `0`. Removing or
+  switching off changes no queue; the tracks come back with later batches.
+- **Changes are announced** through `blocklistVersion` in `PlayerState` (a
+  `state` event). A client showing the list fetches it again when that
+  number changes.
+- **`options`** answers from what the engine already knows about the track
+  (the queue, recent batches); otherwise it costs one track lookup, plus one
+  album lookup for the genres when that album is not cached. It never fails
+  on a lookup: `artists` may be empty and `genresKnown` `false`.
+- **`check`** is for a player with a queue of its own (audio in the browser).
+  It judges tracks by what the engine remembers from the lists it served; a
+  track it has never seen is judged by its id alone.
+- **Genre lookups.** One `GET https://api.deezer.com/album/{id}` (public, no
+  credentials) per album not seen before, at most 4 at a time, cached in
+  memory (4000 albums). They are made only while at least one genre entry is
+  enabled. A batch waits at most 6 s for them; a track whose genres are not
+  known by then, or whose lookup failed, is not filtered by genre.
+- **Who may call it.** The host, every route. A `control` token may read
+  the list, read `options`, `check` and add entries (`POST`); it may not
+  switch, bulk-switch or remove entries (`403 forbidden_scope`): a button
+  can say "not this", it cannot undo what the listener decided. Joined
+  devices reach none of it.
+- Every route needs a Deezer session (`401` otherwise).
 
 ### Audio and settings
 
@@ -617,22 +755,29 @@ that they answer `401`.
 
 | Method | Path | Who | Body | Response |
 | --- | --- | --- | --- | --- |
-| POST | `/api/pair` | public | `{"code":"123456","name":"Juli's phone"}` (`name` optional) | `{"token","role":"host","expiresAt","label"}` |
-| GET | `/api/session` | host, guest, token | | `{"role","local"}`, plus `nick`, `partyId` for a guest and `tokenId`, `label`, `scopes`, `instanceId` for a token |
-| DELETE | `/api/session` | host, guest | | ends the caller's own session (a guest leaves the party); `400` for the desktop UI, which has none |
-| POST | `/api/sse-ticket` | host, guest, token (`control`) | | `{"ticket","expiresAt"}`: single use, 30 s, for `GET /api/events?ticket=` or `GET /api/party/events?ticket=` |
+| POST | `/api/sync/join` | public | `{"key":"...","name":"Juli's phone"}` (`name` optional) | `{"token","role":"device","expiresAt","label"}`; `401 invalid_key`, `429`, `409 too_many_sessions` |
+| GET | `/api/session` | host, device, token | | `{"role","local"}`, plus `label` for a device and `tokenId`, `label`, `scopes`, `instanceId` for a token |
+| DELETE | `/api/session` | host, device | | ends the caller's own session (the device leaves); `400` for the desktop UI, which has none |
+| POST | `/api/sse-ticket` | host, device, token (`control`) | | `{"ticket","expiresAt"}`: single use, 30 s, for `GET /api/events?ticket=` |
 
-### Remote control (host)
+### Joining from a phone (the link)
+
+One feature lets phones in, one or many, all the same way. The desktop UI
+shows a link and its QR code; opening it joins at once. There is no code to
+type, no nickname and no approval step.
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | GET | `/api/remote` | | `RemoteInfo` |
-| POST | `/api/remote/lan` | `{"enabled":true,"addr":"192.168.1.20","keep":true}` (`addr`, `keep` optional) | `RemoteInfo`; `403 local_only` when a paired device sends `keep` |
-| POST | `/api/remote/pairing` | | `RemoteInfo` with a fresh 6-digit code (5 min, single use) |
-| DELETE | `/api/remote/pairing` | | `RemoteInfo` |
-| GET | `/api/remote/sessions` | | `{"sessions":[{"id","role","label","nick","partyId","createdAt","expiresAt","lastSeen","remoteIp","current"}]}` |
+| POST | `/api/remote/sync` | `{"enabled":true,"addr":"192.168.1.20"}` (`addr` optional) | `RemoteInfo` |
+| POST | `/api/remote/sync/regenerate` | | `RemoteInfo` with a new link; `409 sync_off` while it is off |
+| POST | `/api/remote/lan` | `{"enabled":true,"addr":"192.168.1.20","keep":true}` (`addr`, `keep` optional) | `RemoteInfo` |
+| GET | `/api/remote/sessions` | | `{"sessions":[{"id","role","label","createdAt","expiresAt","lastSeen","remoteIp","current"}]}` |
 | DELETE | `/api/remote/sessions/{id}` | | `{"ok":true}`, `404` if unknown |
-| DELETE | `/api/remote/sessions` | | `{"revoked":n}` (every paired device) |
+| DELETE | `/api/remote/sessions` | | `{"revoked":n}` (every device) |
+
+All of these are for the desktop UI only (the host). A joined device gets
+`403 forbidden_for_devices`, a token `403 forbidden_scope`.
 
 ```jsonc
 RemoteInfo {
@@ -644,28 +789,117 @@ RemoteInfo {
               "candidates": ["192.168.1.20", ...],  // bare IPs
               "keep", "keepAddr": "192.168.1.20",   // bare IP remembered with keep ("" when keep is off)
               "restore", "error"},           // both absent unless there is something to say
-  "pairing": {"active", "code", "expiresAt", "url", "qr"},
-  "devices": 1,           // paired host sessions
+  "sync":    {"enabled",
+              "url": "http://192.168.1.20:7655/join#k=<key>",   // "" while off
+              "qr":  "data:image/png;base64,..."},              // the same URL as a PNG; "" while off
+  "devices": 1,           // joined devices
   "tokens": 0             // integration tokens
 }
 ```
 
+**The link and its key.**
+
+- `POST /api/remote/sync {"enabled":true}` turns LAN access on if it is not
+  (this is what turns it on for phones; it stays off by default) and draws
+  the key: 32 bytes from the system's random source, 43 base64url
+  characters. Calling it again while on keeps the key; with another `addr`
+  it moves the listener (devices connected through the old address lose
+  it).
+- The key is in the URL fragment (`#k=`), which a browser never sends to a
+  server, so it reaches no server log and no `Referer` (responses also carry
+  `Referrer-Policy: no-referrer`). The page reads it, removes it from the
+  address bar and the history at once, and posts it to `POST /api/sync/join`
+  in the request body. The answer's `token` is the device's session; the key
+  is not kept by the page.
+- The server keeps the key in memory only: in clear to draw the QR code
+  again for the desktop UI (`GET /api/remote`, host only), and as a SHA-256
+  in the session store, which compares hashes in constant time. It is never
+  written to disk and never logged. A restart drops it: joining is off until
+  the owner switches it on again, with a new key.
+- A wrong key and a link that was replaced or switched off get the same
+  `401 {"error":"invalid_key"}`. Ten wrong keys from one address within
+  5 minutes lock that address out of joining for 5 minutes (`429` with
+  `Retry-After`).
+- **A new link** (`POST /api/remote/sync/regenerate`) draws a new key. The
+  old link stops working and every joined device is signed out. Both,
+  because the owner asks for a new link when the old one got somewhere it
+  should not have, and whoever holds a leaked link has most likely joined
+  with it already: a new link that kept the sessions would undo nothing. To
+  drop one device and keep the others, remove it from the list
+  (`DELETE /api/remote/sessions/{id}`); it can join again with the link, so
+  replace the link to keep it out. Integration tokens and the stream URLs
+  they signed are not affected.
+- **Off** (`{"enabled":false}`) drops the key and signs every device out. It
+  also turns LAN access off, unless "keep LAN access on" is set (an
+  integration needs the listener). `POST /api/remote/lan {"enabled":false}`
+  switches the link off as well.
+- Old links (`/remote#code=...`, `/join#code=...` of earlier versions) carry
+  no key: the page shows that the link no longer works and sends nothing.
+  `POST /api/pair` and everything under `/api/party` no longer exist: `401`
+  for a caller without a session, `403` for a device, `404` for the host.
+
+**Sessions.** A device session lasts 7 days and lives in memory: a restart
+of the app ends it (the phone scans the code again). At most 32 devices, and
+4 sessions per address: a further join from an address ends its oldest
+session. A session's `label` names the device. It is the `name` sent with
+`POST /api/sync/join`, or else read off the `User-Agent` (`"Chrome on
+Android"`, `"Unknown device"`); either way whitespace is collapsed, control
+and format characters are dropped and it is cut to 40 characters. It is text
+chosen by the device: escape it like any user input. `lastSeen` is the time
+of the session's latest authenticated request (RFC 3339). Removing a device
+closes its event streams and audio transfers and ends the stream URLs it
+signed. `DELETE /api/remote/sessions` (every device) also replaces the key
+that signs stream URLs, so those signed by tokens and by the desktop UI end
+too: mint new ones.
+
+#### Joined devices: what they may call
+
+A device is the normal app for the music and nothing for the account. The
+list is an allowlist enforced before any handler runs (`deviceRoutes` in
+`internal/webhost/server.go`): a route that is not named is `403
+{"error":"forbidden_for_devices"}`, including any route added later. A test
+walks every registered route and checks both columns.
+
+| | Routes |
+| --- | --- |
+| Allowed: session | `GET`/`DELETE /api/session`, `POST /api/sse-ticket`, `GET /api/events` |
+| Allowed: state | `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/version`, `/api/settings` (without `downloadDir` and `audioDevice`) |
+| Allowed: transport | every `POST /api/player/*` (play, pause, resume, toggle, stop, next, prev, seek, volume, shuffle, repeat, sleep), `DELETE /api/player/sleep` |
+| Allowed: queue | `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more` |
+| Allowed: search and browse | `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/podcasts/popular`, `latest`, `progress`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header` |
+| Allowed: library | `GET /api/library/tracks`, `track-ids`, `playlists`, `podcasts`; like and unlike (`PUT`/`DELETE /api/library/tracks/{id}`); follow and unfollow a show (`PUT`/`DELETE /api/library/podcasts/{id}`); add a track to a playlist (`PUT /api/playlists/{id}/tracks/{trackId}`) |
+| Allowed: play on this phone | `GET`/`HEAD /api/stream/{trackId}`, `POST /api/stream-url` |
+| Denied: account | `POST /api/auth/login`, `logout`, the sign-in window (`/api/auth/web-login`), Family profiles (`/api/auth/profiles`, `/api/auth/profile`) |
+| Denied: settings | `PATCH /api/settings` (quality, download folder, audio device, ...), `GET`/`PATCH /api/eq`, `GET /api/audio/devices` |
+| Denied: the computer | every `POST /api/downloads/*`, `GET /api/history`, `/api/history/stats` (the owner's listening log), `GET /api/update` |
+| Denied: lasting library changes | create, rename, delete a playlist (`POST /api/playlists`, `PATCH`/`DELETE /api/playlists/{id}`), remove a track from one (`DELETE /api/playlists/{id}/tracks/{trackId}`), the "not for me" list (`/api/blocklist`, every method) |
+| Denied: the door | everything under `/api/remote`: the link (its key), switching it on or off, a new link, the device list, LAN access, integration tokens |
+
+The borderline choices: likes, podcast follows and playlist additions are
+allowed because they are part of using the music and each is undone with one
+tap; deleting or renaming playlists, removing tracks from them and editing
+the "not for me" list are refused because a guest could lose the owner
+something that cannot be brought back, or change what Flow plays from then
+on. Nothing a device can read contains the ARL or another account secret:
+`GET /api/auth/status` carries the account's name and plan, as it does for a
+`control` token.
+
 **Keep LAN access on.** `lan.keep` is a persisted setting, off by default.
-While it is on, LAN access is turned on again when the app starts. It exists
+While it is on, LAN access is turned on again when the app starts (the join
+link is not: it stays off until the owner switches it on). It exists
 because an integration token is durable and LAN access otherwise is not: an
-integration would lose the player at every restart. Only the desktop UI can
-set it (`"enabled":true,"keep":true`; `"keep":false` clears it and leaves LAN
-access on). Turning LAN access off, by any host, clears it: what was turned
-off stays off. The port is the one the app listens on (`--port`, or
+integration would lose the player at every restart. Set it with
+`POST /api/remote/lan` (`"enabled":true,"keep":true`; `"keep":false` clears
+it and leaves LAN access on). Turning LAN access off clears it: what was
+turned off stays off. The port is the one the app listens on (`--port`, or
 `--lan-addr IP:PORT`); if that port is taken at startup the desktop app picks
 a free one and the LAN URL changes with it.
 
 What is remembered with `keep` is the address LAN access is on at that moment
 (`lan.keepAddr`, the same value as `lan.host`), whether the request named an
-`addr` or not; it is never empty. The desktop UI moving the listener to
-another `addr` while `keep` is on moves the remembered address too; a paired
-device moving it does not. At startup LAN access comes back **only on that
-address**:
+`addr` or not; it is never empty. Moving the listener to another `addr`
+while `keep` is on moves the remembered address too. At startup LAN access
+comes back **only on that address**:
 
 - the machine has it (it is one of `lan.candidates`, or the one `--lan-addr`
   pins): LAN access is on before the app accepts requests, on that address
@@ -685,34 +919,21 @@ networks that hand this machine the very same private address cannot be told
 apart, so on such a network LAN access does come back. Do not keep LAN access
 on with a machine that joins networks you do not trust.
 
-A session's `label` names a paired device. It is the `name` sent with
-`POST /api/pair`, or else read off the `User-Agent` (`"Chrome on Android"`,
-`"Unknown device"`); either way whitespace is collapsed, control and format
-characters are dropped and it is cut to 40 characters. It is text chosen by
-the device: escape it like any user input. Guests have `label: ""` and a
-`nick`. `lastSeen` is the time of the session's latest authenticated request
-(RFC 3339).
-
-`addr` in the request is optional and must be one of `lan.candidates` (this
+`addr` in the requests is optional and must be one of `lan.candidates` (this
 machine's IPv4 addresses, the default first); use it when the default points
 at the wrong network. The request `addr`, the candidates, `lan.host` and
 `lan.keepAddr` are bare IPs; `lan.addr` in the response is the bound socket,
 `ip:port`, and is not something to send back (with `--lan-addr 0.0.0.0` it is
-`0.0.0.0:port`; read `lan.host` and `lan.port` instead of parsing `lan.url`). Turning LAN access off closes the LAN listener and its connections,
-cancels pairing, signs out every paired device and invalidates every signed
-stream URL; guests keep their sessions but cannot reach the server until it is
-back on. `DELETE /api/remote/sessions` (every paired device) invalidates every
-signed stream URL as well, those signed by tokens and by the desktop UI
-included: mint new ones. `pairing.url` is
-`<lan.url>/remote#code=<code>` and `pairing.qr` the same URL as a PNG data
-URL; both are empty while LAN access is off. The code is in the fragment, so
-it never reaches a server log or a `Referer`.
+`0.0.0.0:port`; read `lan.host` and `lan.port` instead of parsing `lan.url`).
+Turning LAN access off closes the LAN listener and its connections, switches
+the join link off, signs out every device and invalidates every signed
+stream URL.
 
 ### Integration tokens
 
 A long-lived credential for a program acting for the owner, such as a Home
 Assistant integration. Managed by the desktop UI only (the implicit local
-host): a paired device gets `403 local_only`, a token `403 forbidden_scope`.
+host): a joined device gets `403 forbidden_for_devices`, a token `403 forbidden_scope`.
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
@@ -754,9 +975,9 @@ Token {"id":"9f2c41d07ab35e18","label":"Home Assistant","scopes":["control","str
 
 | Scope | Reaches |
 | --- | --- |
-| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress` |
+| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more`; `GET` and `POST /api/blocklist`, `GET /api/blocklist/options/{trackId}`, `POST /api/blocklist/check`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress` |
 | `stream` | `GET /api/session`, `GET /api/now-playing`, `GET`/`HEAD /api/stream/{trackId}`, `POST /api/stream-url`, `GET /api/track/{id}` |
-| neither, ever | `POST /api/auth/login`, `logout`, the sign-in window; `PATCH /api/settings`, `/api/eq`, `/api/audio/devices`; library writes (likes, playlists); history; downloads; `/api/update`; everything under `/api/remote` and `/api/party`; `DELETE /api/session`; `POST /api/pair` |
+| neither, ever | `POST /api/auth/login`, `logout`, the sign-in window, `GET /api/auth/profiles`, `POST /api/auth/profile`; `PATCH /api/settings`, `/api/eq`, `/api/audio/devices`; library writes (likes, playlists); `PATCH` and `DELETE` on `/api/blocklist`; history; downloads; `/api/update`; everything under `/api/remote`; `DELETE /api/session`; `POST /api/sync/join` (public, a token is not needed there) |
 
 The lists are an allowlist: a route that is not named is closed to tokens,
 including any route added later.
@@ -793,7 +1014,7 @@ an MP3 or FLAC URL can play it.
   answer is repeated for 15 s without asking Deezer again); `503
   {"error":"too_many_streams"}` with `Retry-After` over the limits below.
 - **Limits.** 8 transfers at once in total and 4 per credential (a token
-  together with the URLs it signed, a paired device with the URLs it signed,
+  together with the URLs it signed, a joined device with the URLs it signed,
   the desktop UI; the URLs the desktop UI signed share one allowance). `HEAD`
   takes no slot. A transfer ends when the client disconnects, when it stops
   reading for 60 s, when the token or session behind it (or behind its signed
@@ -801,7 +1022,7 @@ an MP3 or FLAC URL can play it.
 - **Resolving is rationed.** Finding a track's file is calls to Deezer on the
   owner's account, so: a track that is not resolved yet costs the caller one
   unit of its lookup budget, on `GET` and on `HEAD` (10, refilled at one every
-  2 s, per token with its URLs or per paired device; the desktop UI is not
+  2 s, per token with its URLs or per device; the desktop UI is not
   limited; `429` when spent), while a resolved one is free, which covers the
   probe and the range requests a player makes for one track. Behind that, the
   engine resolves a given track and quality once however many requests wait
@@ -838,7 +1059,7 @@ NowPlaying {
 **Signed stream URLs.** A cast device, a DLNA renderer or a Sonos fetches the
 URL itself and cannot send a header, so `POST /api/stream-url` signs one. The
 signature (HMAC-SHA256) covers the track, `q`, the expiry and who asked: the
-id of the token (`t=`) or of the paired device's session (`s=`); a URL signed
+id of the token (`t=`) or of the joined device's session (`s=`); a URL signed
 by the desktop UI carries neither. It is valid for `GET` and `HEAD` on that
 track only; changing any of those values, or using it on another route, is
 refused (`401 {"error":"invalid_signature"}` on the stream route). Treat the
@@ -865,10 +1086,10 @@ Deezer, since such a URL could not play.
   expiry is refused. Mint one per play.
 - The signing key is drawn when the app starts and never stored: every signed
   URL dies with a restart. A URL signed by a token also dies when that token
-  is revoked, and one signed by a paired device when that device's session
+  is revoked, and one signed by a joined device when that device's session
   ends (revoked, signed out, expired); a transfer in progress is cut too. The
   key is replaced, which ends every signed URL whoever signed it, when all
-  paired devices are signed out (`DELETE /api/remote/sessions`) and when LAN
+  devices are signed out (`DELETE /api/remote/sessions`) and when LAN
   access is turned off. A URL signed by the desktop UI itself ends by expiry,
   by one of those two actions or by a restart.
 - **Leak trade-off.** The URL is the credential. It crosses the LAN in clear,
@@ -888,7 +1109,7 @@ Deezer, since such a URL could not play.
 
 The web UI can play the music itself instead of driving the computer's
 player: the output switch on the now-playing screen ("Computer" / "This
-phone", or "This browser" when the page is not a paired device). It adds no
+phone", or "This browser" when the page is not a joined device). It adds no
 route; it is a client of the ones above, and works like this:
 
 - **Audio.** Two `<audio>` elements: the playing one and the next track,
@@ -905,7 +1126,7 @@ route; it is a client of the ones above, and works like this:
   position, twice without progress at most.
 - **Cost.** One unit of the device's lookup budget per track that was not
   resolved yet, spent by the probe; the element's own requests are then free.
-  Two transfers at most at a time, of the 4 a paired device may hold.
+  Two transfers at most at a time, of the 4 a device may hold.
 - **Queue.** A copy. Switching to the browser takes the engine's queue,
   position, shuffle and repeat as they are and pauses the computer; from then
   on queue actions in that browser act on its copy, and the two players are
@@ -937,130 +1158,11 @@ route; it is a client of the ones above, and works like this:
   the LAN" above, with the music itself crossing the Wi-Fi unencrypted. Away
   from that network there is nothing to connect to.
 
-### Party
-
-Host routes:
-
-| Method | Path | Body | Response |
-| --- | --- | --- | --- |
-| GET | `/api/party` | | `PartyInfo` |
-| POST | `/api/party` | `{"name","rules":{...}}` (both optional) | `PartyInfo`; `409 party_exists` |
-| DELETE | `/api/party` | | `PartyInfo` (inactive); guests are signed out |
-| GET | `/api/party/rules` | | `Rules` |
-| PATCH | `/api/party/rules` | partial `Rules` | `Rules` |
-| POST | `/api/party/guests/{id}/kick` | | `Snapshot` |
-| POST | `/api/party/guests/{id}/ban` | | `Snapshot`; the address cannot join again |
-| DELETE | `/api/party/bans/{id}` | | `PartyInfo`; `404 no_such_ban`. `id` is `banned[].id` |
-| DELETE | `/api/party/entries/{id}` | | `Snapshot` |
-| POST | `/api/party/entries/{id}/move` | `{"index":0}` | `Snapshot` |
-| POST | `/api/party/entries/{id}/promote` | | `Snapshot` |
-
-Public:
-
-| Method | Path | Body | Response |
-| --- | --- | --- | --- |
-| POST | `/api/party/join` | `{"code","nick"}` | `{"token","role":"guest","nick","partyId","expiresAt","party":Snapshot}` |
-
-Guest routes (the host may call them too and acts as `host`):
-
-| Method | Path | Body | Response |
-| --- | --- | --- | --- |
-| GET | `/api/party/snapshot` | | `Snapshot` as seen by the caller |
-| GET | `/api/party/events` | | event stream, see below |
-| GET | `/api/party/search?q=` | | `{"tracks":[PartyTrack]}` (50 at most) |
-| POST | `/api/party/proposals` | `{"trackId"}` | `{"entryId","party":Snapshot}` |
-| DELETE | `/api/party/proposals/{id}` | | `Snapshot`; own entries only, not the pinned one |
-| POST | `/api/party/entries/{id}/vote` | `{"value":1}` (-1, 0 or 1) | `Snapshot` |
-| POST | `/api/party/skip` | | `{"enabled","votes","needed","present","passed"}` |
-
-```jsonc
-PartyInfo  {"active", "party": Snapshot|null, "join": {"code","url","qr"}|null, "lan": {...},
-            "banned": [{"id":"b04bff9a75493b6ce","address":"192.168.1.66","nick":"Eve"}]}
-PartyTrack {"id","title","artist","album","coverUrl","durationSec"}
-Rules      {"takeTurns","votes","voteSkip","voteSkipThreshold","voteSkipMinVotes","flowFill",
-            "maxPendingPerGuest","noDuplicateInPool","noRepeatWithin","keepProposalsOnLeave"}
-Snapshot   {"partyId","name","createdAt","version","ended","rules",
-            "nowPlaying": {"entryId","playId","track","proposerId","proposerNick","fromFlow","startedAt"}|null,
-            "entries": [{"id","position","track","proposerId","proposerNick","score","upvotes","downvotes",
-                         "createdAt","pinned","yours","yourVote"}],
-            "guests":  [{"id","nick","present","pending","you"}],
-            "skip":    {"enabled","votes","needed","present","passed"},
-            "needsFlow", "you": {"id","nick","isHost","pending","maxPending","canPropose","skipVoted"},
-            "failed":  [{"entryId","track","proposerId","proposerNick","at"}]}
-```
-
-- `join.url` is `<lan.url>/join#code=<code>`; it and `join.qr` are empty while
-  LAN access is off. Creating a party does not turn LAN access on.
-- A proposal names a track id only: a positive decimal catalogue id (no
-  negative upload ids, no letters), else `400`. Its metadata comes from the
-  server (a guest search it ran, or the engine), never from the guest, and is
-  bounded (200 characters per field).
-- `failed` lists the latest entries (20 at most, newest last) that were
-  dropped because their track could not be played.
-- Skip votes: a guest alone in the party cannot skip
-  (`403 {"error":"not_allowed","reason":"not_enough_guests"}`) unless the host
-  set `voteSkipMinVotes` to `1` explicitly. After a skip passed, skip votes are
-  refused for 30 s (`429 {"error":"skip_cooldown"}` with `Retry-After`).
-- Party errors are `{"error":kind,"reason":detail}`: `limit_reached` and
-  `duplicate` are `409`, `not_found` `404`, `not_allowed` `403`, `ended` `410`,
-  `invalid` `400`. Join errors: `401 invalid_code`, `403 banned`,
-  `400 invalid_nick`, `409 too_many_sessions`, `429`.
-- `guests[].id` is the public id the kick and ban routes take.
-- `banned` is for hosts only; guests never see it. `banned[].id` is an opaque
-  per-party id (the address is never put in a URL), `address` the banned IPv4
-  address or IPv6 prefix, `nick` the guest the ban was issued against. Lifting
-  a ban lets the address join again; it restores no session. A guest on a
-  loopback address cannot be banned, only kicked.
-- `move`: `index` is the 0-based position the entry should end up at in
-  `entries` as the snapshot lists them (`entries[i].position`), counted with
-  the pinned entry included. A pinned entry is always at position 0, cannot
-  be moved (`403 not_allowed`) and nothing can be placed above it, so with a
-  pinned entry `0` is treated as `1`; a value past the end means last. The
-  moved entry and everything above it then keep their order whatever votes
-  and turns do; entries below stay automatic.
-- A guest is `present` while it has a party event stream open; only present
-  guests count for the skip vote.
-
-**Party event stream** (`GET /api/party/events?ticket=...`): `event: party`
-with the caller's `Snapshot` on connect and after every change; `event: end`
-with `{"reason": ...}` when it is over for the caller, after which the stream
-closes and must not be reopened:
-
-| `reason` | Meaning |
-| --- | --- |
-| `ended` | The host ended the party (`DELETE /api/party`) or the server stopped. Preceded by a last `party` event with `"ended":true`. |
-| `kicked` | The host removed the guest. Joining again with the code is allowed. |
-| `banned` | The host banned the guest's address. Joining again answers `403 banned`. |
-| `left` | The guest signed out (`DELETE /api/session`), in this tab or another. |
-| `revoked` | The host revoked the session from the device list. |
-| `replaced` | A newer join from the same address took this session's place (two sessions per address). |
-| `expired` | The session reached its lifetime (24 h for guests, 12 h for paired devices). |
-
-Ending a party delivers the last snapshot and `ended` to every open stream
-before the guest sessions are dropped. A stream that closes
-without `end` (network, or the server dropping the oldest of too many streams
-of one viewer: 4 per guest, 64 for hosts) should be reopened with a new
-ticket. Keepalive and the `501` fallback are those of `/api/events`; poll
-`GET /api/party/snapshot` instead.
-
-**Playback during a party.** The party's next entry is pinned and inserted as
-the row right after the playing one in the engine queue (shuffle and
-repeat-one are turned off), so preload and gapless work as for any queue row.
-When it starts it leaves the pool and the next entry is queued. The host's own
-queue keeps playing whenever the pool is empty; with `flowFill` and nothing
-left to play, a batch of Flow tracks is appended (tracks already in the queue
-are skipped). A party ends the queue's own endless source (see Queue). A proposal arriving while
-nothing plays starts playback. A passed skip vote is `player/next`. An entry
-whose track cannot be played is dropped, listed in `failed`, and playback
-moves on; after three such failures in a row the pool is kept as it is until
-a track plays again (the engine is the problem then, not the tracks). Ending
-the party stops all of this and leaves the queue as it is.
-
 ## Static files
 
 With `--web-dir`, every `GET`/`HEAD` outside `/api` is served from the bundle:
 a regular file if the path names one, `index.html` for any other path without
-a file extension (client-side routes such as `/remote` and `/join`), `404`
+a file extension (client-side routes such as `/join`), `404`
 otherwise. Directories are never listed, and paths with `..`, empty segments,
 backslashes or encoded separators are `400`. Never served (`404`), compared
 case-insensitively: anything under `api`, dot files, and names with a segment
@@ -1072,13 +1174,13 @@ response forbids framing.
 
 ## Events: `GET /api/events`
 
-`text/event-stream`, for hosts and integration tokens with the `control`
+`text/event-stream`, for the host, joined devices and integration tokens with the `control`
 scope. Every client first gets a ticket
 (`POST /api/sse-ticket`) and opens `/api/events?ticket=...`; without one the
 desktop UI gets `403 client_header_required` and a LAN client `401`. A client
 that can set headers (not a browser's `EventSource`) may send its client
 header or session token instead. The stream closes when the device's session
-ends. At most 64 streams are open at once, of which remote callers (paired
+ends. At most 64 streams are open at once, of which remote callers (joined
 devices and tokens) may hold 48 together and 4 each, per token or session, so
 that no credential can take the streams the desktop UI needs; one more is
 answered `503 {"error":"too many event streams"}` with `Retry-After`. On connect the
@@ -1143,6 +1245,43 @@ The library build (c-archive / c-shared) is unchanged: there these hooks
 compile to nothing, and the native frontends keep reporting and preloading
 themselves.
 
+### Session resume
+
+The queue survives a restart of the app (desktop, Android, `--serve`). No
+endpoint and no field was added for it: it shows in `PlayerState` and
+`GET /api/queue` as described here.
+
+- **What is saved:** the queue's tracks (at most 600, the rows around the
+  cursor), the cursor, the endless source, `shuffle` and `repeat`, the
+  now-playing item with its kind (`track` or `episode`) and its position.
+  One file per Deezer user, `resume-<user id>.json` in the config directory,
+  written atomically. On a Family plan the id is the active profile's, so
+  each profile has its own queue.
+- **When:** about a second after any state change, every 10 s while
+  something plays, and at once when the app closes (window closed, SIGINT /
+  SIGTERM, the Android app going to the background). A process that is
+  killed loses at most the last 10 s of the position.
+- **Restore:** when a login (or a profile switch) completes and the engine
+  queue is empty, that user's saved session is loaded. Nothing plays by
+  itself: `state` is `"paused"`, `positionMs` is the saved position and
+  `durationMs` the track's, `track`, `kind`, `queueIndex`, `queueLength` and
+  `queueSource` are set. No stream is open yet (`format` is empty).
+  `resume` or `toggle` opens the stream and starts at the saved position;
+  `seek` before that only moves the position; `play`, `next`, `prev` and a
+  queue jump behave as always and end the restored state. `stop` and
+  `DELETE /api/queue` drop it.
+- A restored endless queue is refilled like any other. The "not for me"
+  list is not applied to the restored rows, only to refills. The shuffle
+  order is not saved: a restored shuffled queue starts a new cycle at the
+  saved track.
+- **Not restored:** after a logout (the file is deleted), for another user
+  id, while playback is routed to a Connect device (nothing is saved then
+  either), and from a file that is corrupt or of another format version
+  (ignored, then overwritten).
+- The control API (`/status`, port 7654) does not show the restored item as
+  paused, it reports `stopped` with the track; its play/pause starts it at
+  the saved position all the same.
+
 ## Engine gaps
 
 Things a UI may expect that the engine does not provide. None of these are
@@ -1186,10 +1325,11 @@ faked by the API.
 - **Play reporting:** a listen is reported when a track starts, as the native
   GUIs do; there is no end-of-track or listened-duration report. Episodes are
   not reported. Listens always land in the local history.
-- **Party mode and remote control:** available, see Party and Remote control
-  above. Not exposed here: OpenDeezer Connect (casting to another OpenDeezer
-  instance) and the older remote-control API in `internal/control`. During a
-  party, playback routed to a Connect device is not driven by the party.
+- **Remote control:** phones join with the link (see "Joining from a
+  phone"). Not exposed here: OpenDeezer Connect (casting to another
+  OpenDeezer instance) and the older remote-control API in
+  `internal/control`. There is no shared-queue voting (the former party
+  mode): every joined device edits the one queue directly.
 - **Resume after restart:** the queue and position are not restored.
 - **Audio stream:** tracks only (no podcast episodes); the original file, no
   transcoding, no ReplayGain, EQ or crossfade; no listen reported; not served

@@ -5,6 +5,7 @@
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { player, usePlayer } from '../state/player';
+import { useIsDevice } from '../state/session';
 
 const names = ['MP3 128', 'MP3 320', 'FLAC'];
 const hints = ['Smallest, uses the least data', 'High quality MP3', 'Lossless, falls back to MP3 320 when a track has no FLAC'];
@@ -15,6 +16,7 @@ export function QualityChip() {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  const device = useIsDevice();
 
   useEffect(() => {
     if (!open) return;
@@ -34,8 +36,9 @@ export function QualityChip() {
 
   const chosen = names[settings.quality] ?? String(settings.quality);
   const label = format || chosen;
-  // One step only: nothing to choose (a free account, or settings not loaded yet).
-  const canPick = settings.qualities.length > 1;
+  // One step only: nothing to choose (a free account, or settings not loaded yet). A joined device
+  // sees the format and leaves the choice to the computer.
+  const canPick = settings.qualities.length > 1 && !device;
 
   if (!canPick) {
     return format ? (

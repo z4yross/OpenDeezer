@@ -1,8 +1,8 @@
 /*
- * Phone & party: the host screen inside the shell, the pairing screen and the
- * guest page. Tokens only. Surfaces are told apart by fill and glass, never by
- * a stroke (PRODUCT.md), and every control is at least 44px tall: most of
- * these screens are used on a phone.
+ * Remote: the screen inside the shell (the join link, the connected devices,
+ * the other apps) and the cards a joining device sees. Tokens only. Surfaces
+ * are told apart by fill and glass, never by a stroke (PRODUCT.md), and every
+ * control is at least 44px tall: half of these screens are used on a phone.
  */
 
 /* ---------- shared controls ---------- */
@@ -34,34 +34,8 @@
   color: var(--on-light);
 }
 
-.pp-icon,
-.gp-icon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  color: var(--text-dim);
-}
-
-.pp-icon:hover:not(:disabled),
-.gp-icon:hover:not(:disabled) {
-  background: var(--fill-1);
-  color: var(--text);
-}
-
-.pp-up .icon {
-  rotate: -90deg;
-}
-
-.pp-down .icon {
-  rotate: 90deg;
-}
-
 .pp button:disabled,
-.pp-entry button:disabled,
-.gp button:disabled {
+.pp-entry button:disabled {
   opacity: 0.45;
   cursor: default;
 }
@@ -103,15 +77,6 @@
   opacity: 0.75;
 }
 
-.pp-code-input {
-  font-weight: 700;
-  letter-spacing: 0.18em;
-}
-
-.pp-code-input::placeholder {
-  letter-spacing: 0;
-}
-
 .pp-error {
   margin-top: 12px;
   font-size: var(--fs-note);
@@ -119,8 +84,7 @@
 }
 
 .pp-note,
-.pp-fine,
-.gp-fine {
+.pp-fine {
   font-size: var(--fs-small);
   color: var(--text-dim);
 }
@@ -130,12 +94,7 @@
   max-width: 62ch;
 }
 
-.pp-mono {
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-
-/* ---------- entry cards: pair, join, end states ---------- */
+/* ---------- entry cards: joining, not connected, signed out ---------- */
 
 .pp-entry {
   width: min(460px, 100%);
@@ -152,17 +111,6 @@
   line-height: 1.45;
   margin-bottom: 20px;
   color: rgba(255, 255, 255, 0.92);
-}
-
-.pp-entry label {
-  display: block;
-  font-size: var(--fs-note);
-  color: var(--text-dim);
-  margin-bottom: 8px;
-}
-
-.pp-entry .pp-input {
-  margin-bottom: 16px;
 }
 
 .pp-entry .pp-primary {
@@ -182,16 +130,9 @@
   margin: 14px 0 0;
 }
 
-.pp-entry > p.pp-error {
-  font-size: var(--fs-note);
-  color: var(--new);
-  margin: 14px 0 0;
-}
+/* ---------- the screen ---------- */
 
-/* ---------- host screen ---------- */
-
-.pp h2,
-.gp h2 {
+.pp h2 {
   margin: 22px 0 8px;
 }
 
@@ -234,8 +175,7 @@
 }
 
 .pp-line small,
-.pp-row-text small,
-.gp-row-text small {
+.pp-row-text small {
   display: block;
   font-size: var(--fs-small);
   color: var(--text-dim);
@@ -274,63 +214,6 @@
   margin: 4px 0 8px;
 }
 
-.pp-rules {
-  background: var(--fill-1);
-  border-radius: var(--radius-card);
-  padding: 6px 16px;
-}
-
-.pp-start .pp-rules {
-  background: none;
-  padding: 0;
-  margin-top: 6px;
-}
-
-.pp-stepper {
-  display: inline-flex;
-  align-items: center;
-  background: var(--fill-1);
-  border-radius: var(--radius-tabs);
-}
-
-.pp-stepper button {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-tabs);
-  text-align: center;
-  font-size: 20px;
-  font-weight: 500;
-}
-
-.pp-stepper button:hover:not(:disabled) {
-  background: var(--fill-2);
-}
-
-.pp-stepper output {
-  min-width: 56px;
-  text-align: center;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.pp-start {
-  padding: 16px 18px;
-}
-
-.pp-start > label {
-  display: block;
-  font-size: var(--fs-note);
-  color: var(--text-dim);
-  margin-bottom: 8px;
-}
-
-.pp-start-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: center;
-}
-
 .pp-more {
   display: inline-flex;
   align-items: center;
@@ -339,26 +222,39 @@
   color: var(--text-dim);
 }
 
-/* join code */
+/* the join link: the code beside what it does, the link and the way to replace it */
 
-.pp-join {
+.pp-share {
   display: grid;
-  justify-items: center;
-  gap: 8px;
-  width: 200px;
-  text-align: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+  padding: 18px;
 }
 
-.pp-join.is-off {
-  width: 240px;
-  padding: 18px 16px;
-  border-radius: var(--radius-card);
-  background: var(--fill-1);
+.pp-share-text {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
 }
 
-.pp-join small {
+.pp-share-text > b {
+  font-size: 16px;
+}
+
+.pp-share-text small {
   font-size: var(--fs-small);
+  line-height: 1.45;
   color: var(--text-dim);
+}
+
+.pp-confirm {
+  display: grid;
+  gap: 10px;
+}
+
+.pp-confirm small {
+  color: var(--text);
 }
 
 .pp-qr {
@@ -383,18 +279,6 @@
 
 .pp-qr-btn {
   border-radius: 14px;
-}
-
-.pp-code {
-  font-size: 28px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.2;
-}
-
-.pp-url {
-  overflow-wrap: anywhere;
 }
 
 .pp-big {
@@ -431,54 +315,13 @@
   aspect-ratio: 1;
 }
 
-.pp-big-code {
-  font-size: 64px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  line-height: 1;
-}
-
-.pp-big small {
-  font-size: var(--fs-lead);
-  color: var(--text-dim);
-  overflow-wrap: anywhere;
-}
-
 .pp-big-close {
   position: absolute;
   top: 20px;
   right: 20px;
 }
 
-/* now playing, lists */
-
-.pp-now {
-  display: grid;
-  grid-template-columns: 56px minmax(0, 1fr) auto;
-  gap: 14px;
-  align-items: center;
-  background: var(--fill-1);
-  border-radius: var(--radius-card);
-  padding: 12px 16px 12px 12px;
-}
-
-.pp-now b {
-  display: block;
-  font-size: 16px;
-}
-
-.pp-skip {
-  font-size: var(--fs-small);
-  color: var(--text-dim);
-  white-space: nowrap;
-}
-
-.pp-cols {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 320px);
-  gap: 0 30px;
-  align-items: start;
-}
+/* lists */
 
 .pp-list {
   display: grid;
@@ -499,20 +342,12 @@
   background: var(--fill-hover);
 }
 
-.pp-row.is-next,
-.gp-row.is-next {
-  background: var(--fill-1);
-}
-
-.pp-row-text,
-.gp-row-text {
+.pp-row-text {
   min-width: 0;
 }
 
 .pp-row-text b,
-.pp-row-text small,
-.gp-row-text b,
-.gp-row-text small {
+.pp-row-text small {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -530,18 +365,6 @@
   font-size: var(--fs-small);
 }
 
-.pp-dot {
-  width: 10px;
-  height: 10px;
-  margin: 0 6px;
-  border-radius: 50%;
-  background: var(--track);
-}
-
-.pp-dot.is-here {
-  background: var(--new);
-}
-
 .pp-device {
   display: grid;
   place-items: center;
@@ -551,63 +374,11 @@
   background: var(--fill-2);
 }
 
-.gp-tag {
-  display: inline-block;
-  margin-right: 6px;
-  padding: 0 7px;
-  border-radius: 8px;
-  background: var(--new);
-  color: var(--on-light);
-  font-size: var(--fs-micro);
-  font-weight: 700;
-}
-
-/* phone tab */
-
-.pp-pair.is-active {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 22px;
-  align-items: center;
-  padding: 18px;
-}
-
-.pp-pair-text {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-}
-
-.pp-pair-text small {
-  font-size: var(--fs-small);
-  color: var(--text-dim);
-}
-
-.pp-pair .pp-code {
-  font-size: 40px;
-}
-
-/* In the narrow rules column a choice of several options sits under its label. */
-.pp-cols .pp-line:has(.tabs) {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.pp-cols .pp-line .tabs button {
-  flex: 1;
-  padding: 8px 6px;
-}
-
-.pp-phone .pp-list {
+.pp-remote .pp-list {
   max-width: 720px;
 }
 
 /* The main sheet is a size container: these follow the sheet, not the window. */
-@container (max-width: 820px) {
-  .pp-cols {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 @container (max-width: 620px) {
   .pp-head {
     grid-template-columns: minmax(0, 1fr);
@@ -622,47 +393,18 @@
     font-size: 15px;
   }
 
-  .pp-join {
-    width: auto;
-    justify-self: center;
-  }
-
-  .pp-join.is-off {
-    width: 100%;
-  }
-
   .pp-card {
     padding: 4px 14px 12px;
   }
 
-  .pp-start {
-    padding: 14px;
-  }
-
-  .pp-start-row {
+  /* The code on top, centred; what it does under it. */
+  .pp-share {
     grid-template-columns: minmax(0, 1fr);
+    padding: 16px 14px;
   }
 
-  .pp-pair.is-active {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
-    text-align: center;
-  }
-
-  .pp-pair-text {
-    justify-items: center;
-  }
-
-  .pp-pair-text .actions {
-    justify-content: center;
-  }
-
-  .pp-now {
-    grid-template-columns: 56px minmax(0, 1fr);
-  }
-
-  .pp-skip {
-    grid-column: 1 / -1;
+  .pp-share .pp-qr-btn {
+    justify-self: center;
   }
 
   /* Actions drop under the text so titles keep their room. */
@@ -686,214 +428,13 @@
   }
 
   /* A choice of several options gets its own line under the label. */
-  .pp-line:has(.tabs),
-  .pp-line:has(.pill),
   .pp-line:has(.chip-row) {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .pp-line .tabs button {
-    flex: 1;
-    min-height: 40px;
-    padding: 8px 6px;
-  }
-
-  .pp-big-code {
-    font-size: 44px;
   }
 
   .pp-big h2 {
     font-size: 32px;
   }
-}
-
-/* ---------- guest page ---------- */
-
-.gp-page {
-  padding-top: max(16px, 7vh);
-}
-
-.gp-page.is-party {
-  align-items: stretch;
-  padding: max(14px, var(--safe-top)) max(10px, var(--safe-right)) max(10px, var(--safe-bottom))
-    max(10px, var(--safe-left));
-}
-
-.gp {
-  width: 100%;
-  max-width: 480px;
-  padding: 18px 16px 22px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  border-radius: var(--radius-sheet-mobile);
-}
-
-.gp-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: center;
-  margin-bottom: 14px;
-}
-
-.gp-head h1 {
-  font-size: 24px;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-  overflow-wrap: anywhere;
-}
-
-.gp-head small {
-  display: block;
-  margin-top: 3px;
-  font-size: var(--fs-small);
-  color: var(--text-dim);
-  overflow-wrap: anywhere;
-}
-
-.gp-leave {
-  display: flex;
-  gap: 6px;
-}
-
-.gp-now {
-  display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
-  gap: 12px;
-  align-items: center;
-  background: var(--fill-1);
-  border-radius: var(--radius-card);
-  padding: 12px;
-  margin-bottom: 14px;
-}
-
-.gp-now-text {
-  min-width: 0;
-}
-
-.gp-now-text b {
-  display: block;
-  font-size: 17px;
-  line-height: 1.25;
-  margin: 1px 0;
-  overflow-wrap: anywhere;
-}
-
-.gp-now-text small,
-.gp-skip small {
-  display: block;
-  font-size: var(--fs-small);
-  color: var(--text-dim);
-}
-
-.gp-skip {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 10px;
-  align-items: center;
-}
-
-.gp .gp-find {
-  flex: none;
-  min-height: 48px;
-  padding: 4px 6px 4px 14px;
-}
-
-.gp-find input {
-  font-size: 16px;
-  min-height: 40px;
-}
-
-.gp-clear {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  margin: -2px 0;
-  border-radius: 50%;
-  color: var(--text-dim);
-}
-
-.gp-hint {
-  padding: 12px 4px 4px;
-  color: var(--text-dim);
-  font-size: var(--fs-note);
-  line-height: 1.45;
-}
-
-.gp-hint .pp-btn {
-  margin-top: 10px;
-  color: var(--text);
-}
-
-.gp-results {
-  margin-top: 4px;
-}
-
-.gp-list {
-  display: grid;
-  gap: 2px;
-}
-
-.gp-row {
-  display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) auto auto;
-  gap: 8px 10px;
-  align-items: center;
-  padding: 6px 4px 6px 6px;
-  border-radius: var(--radius-row);
-  min-height: 58px;
-}
-
-.gp-row-text {
-  grid-column: 2;
-}
-
-.gp-add {
-  grid-column: 4;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: var(--primary);
-  color: var(--on-light);
-}
-
-.gp-add.is-done {
-  background: var(--fill-2);
-  color: var(--text);
-}
-
-.gp-icon.is-on {
-  background: var(--fill-2);
-  color: var(--text);
-}
-
-.gp-vote {
-  grid-column: 4;
-  display: inline-flex;
-  gap: 3px;
-  align-items: center;
-  justify-content: center;
-  min-width: 58px;
-  height: 44px;
-  padding: 0 12px 0 8px;
-  border-radius: 22px;
-  background: var(--fill-2);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.gp-vote.is-on {
-  background: var(--primary);
-  color: var(--on-light);
-}
-
-.gp-fine {
-  margin-top: 14px;
-  padding: 0 4px;
 }
 
 @media (max-width: 480px) {

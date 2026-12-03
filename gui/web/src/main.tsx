@@ -2,14 +2,14 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { apiBase, engineOnly, fallBackToMock, isMock } from './api/config';
 import { ApiError, createHttp } from './api/http';
-import { entryPage } from './entry';
+import './entry';
 import './styles/fonts.css';
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/shell.css';
 import './styles/screens.css';
 import './styles/states.css';
-import './styles/party.css';
+import './styles/remote.css';
 import './styles/output.css';
 
 /** How long the dev server waits for the engine before showing the demo data. */
@@ -28,7 +28,7 @@ async function devFallback(): Promise<void> {
   try {
     await http.request('/state', { signal: AbortSignal.timeout(PROBE_MS) });
   } catch (error) {
-    // An engine that answers, even with a refusal (a phone that is not paired yet), is an engine.
+    // An engine that answers, even with a refusal (a phone that has not joined), is an engine.
     if (error instanceof ApiError && !error.unreachable) return;
     fallBackToMock();
     console.info('[opendeezer] No engine answered on /api: showing the demo data. Add ?mock=0 to see the real "not reachable" state.');
@@ -38,17 +38,6 @@ async function devFallback(): Promise<void> {
 async function start(): Promise<void> {
   await devFallback();
   const root = createRoot(document.getElementById('root')!);
-
-  // The guest page of a party: no shell, no player, no Deezer session.
-  if (entryPage === 'join') {
-    const { Guest } = await import('./screens/Guest');
-    root.render(
-      <StrictMode>
-        <Guest />
-      </StrictMode>,
-    );
-    return;
-  }
 
   // Loaded only now: these modules pick the demo or the engine implementation as they load.
   const [{ App }, { session }, { startMockPlayer }] = await Promise.all([

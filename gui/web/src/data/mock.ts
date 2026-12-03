@@ -15,9 +15,6 @@ import type {
   LatelyEntry,
   LyricLine,
   OutputDevice,
-  PartyAdd,
-  PartyGuest,
-  PartyRule,
   Playlist,
   PodcastEpisode,
   PodcastShow,
@@ -472,39 +469,10 @@ export const downloads: DownloadItem[] = [
   { id: 'dl-6', title: 'Slow Cartography', detail: 'Album · 6 tracks · FLAC', cover: 'c7', state: 'On disk', size: '290 MB', link: '/album/slow-cartography' },
 ];
 
-/* ---------- party ---------- */
+/* ---------- remote ---------- */
 
-export const party = {
-  host: 'Andrés',
-  code: 'HARBOUR 42',
-  playsOn: ['This PC', 'Andrés’s phone'],
-  /** Guest identity used by the mock guest view. */
-  guestSelf: 'juli',
-  guestQuery: 'ceni',
-};
-
-export const partyGuests: PartyGuest[] = [
-  { id: 'juli', name: 'Juli', colour: '#ffe27a', added: 2 },
-  { id: 'santi', name: 'Santi', colour: '#ffb347', added: 2 },
-  { id: 'cami', name: 'Cami', colour: '#f6a5c6', added: 1 },
-];
-
-export const partyAdds: PartyAdd[] = [
-  { trackId: 'ceniza-track', guestId: 'juli', votes: 0, status: 'next' },
-  { trackId: 'after-hours-radio-track', guestId: 'santi', votes: 3, status: '+3 votes' },
-  { trackId: 'platform-4', guestId: 'cami', votes: 1, status: '+1 vote' },
-  { trackId: 'meridian', guestId: 'juli', votes: 0, status: '' },
-];
-
-export const partyRules: PartyRule[] = [
-  { id: 'turns', title: 'Take turns', note: 'One song per friend before repeats', on: true },
-  { id: 'votes', title: 'Votes move songs up', note: 'Most voted plays sooner', on: true },
-  { id: 'skip', title: 'Friends can skip', note: 'Needs half the room', on: false },
-  { id: 'fill', title: 'Fill gaps with Flow', note: 'When nobody added anything', on: true },
-];
-
-/** Decorative join code from the sketch, one string per row. Not a scannable code. */
-export const partyCodeMatrix: string[] = [
+/** Decorative pattern standing in for the join code, one string per row. Not a scannable code. */
+export const demoCodeMatrix: string[] = [
   '1111111011010110101111111',
   '1000001011110110001000001',
   '1011101001010111101011101',
@@ -555,3 +523,30 @@ export const streamFormat = 'FLAC 16/44.1';
 export const sleepTimer = '30 min';
 
 
+/* ---------- "Not for me" ---------- */
+
+/** Genres of the demo artists. With the engine they come from the album; here they are made up. */
+const genresByArtist: Record<string, { id: string; name: string }[]> = {
+  'mara-okonjo': [{ id: 'g-jazz', name: 'Jazz' }],
+  'ines-varga': [{ id: 'g-folk', name: 'Folk' }, { id: 'g-songwriter', name: 'Singer & Songwriter' }],
+  'halden-line': [{ id: 'g-indie', name: 'Indie Rock' }],
+  'lucia-ferran': [{ id: 'g-jazz', name: 'Jazz' }, { id: 'g-latin', name: 'Latin' }],
+  'okabe-renn': [{ id: 'g-electronic', name: 'Electronic' }],
+  'dovetail-union': [{ id: 'g-indie', name: 'Indie Rock' }, { id: 'g-folk', name: 'Folk' }],
+};
+
+export const mockGenresOf = (artistId: string): { id: string; name: string }[] => genresByArtist[artistId] ?? [];
+
+/**
+ * The list the demo opens with. Nothing in it matches the demo's Flow as it
+ * stands, except "Electronic", which is switched off: a genre set aside for
+ * another day.
+ */
+export const mockBlockEntries: { kind: 'track' | 'artist' | 'genre'; id: string; name: string; enabled: boolean; addedAt: string }[] = [
+  { kind: 'genre', id: 'g-reggaeton', name: 'Reggaeton', enabled: true, addedAt: '2026-11-03T18:20:00Z' },
+  { kind: 'genre', id: 'g-electronic', name: 'Electronic', enabled: false, addedAt: '2026-11-20T08:05:00Z' },
+  { kind: 'genre', id: 'g-metal', name: 'Metal', enabled: true, addedAt: '2026-10-11T21:40:00Z' },
+  { kind: 'artist', id: 'brass-arcade', name: 'Brass Arcade', enabled: true, addedAt: '2026-11-18T19:12:00Z' },
+  { kind: 'artist', id: 'the-velvet-toll', name: 'The Velvet Toll', enabled: false, addedAt: '2026-09-02T10:00:00Z' },
+  { kind: 'track', id: 'summer-static-99', name: 'Summer Static (Radio Edit)', enabled: true, addedAt: '2026-11-25T07:45:00Z' },
+];

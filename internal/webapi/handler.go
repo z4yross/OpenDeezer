@@ -135,6 +135,24 @@ func (h *Handler) routes() {
 		}
 		return e.AuthStatus(), nil
 	})
+	// Deezer Family profiles. The web host serves these two to the computer's
+	// own UI only (webhost: local_only).
+	h.handle("GET /api/auth/profiles", func(*http.Request) (any, error) { return e.Profiles() })
+	h.handle("POST /api/auth/profile", func(r *http.Request) (any, error) {
+		var req struct {
+			ID string `json:"id"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		if !validID(req.ID) {
+			return nil, BadRequestf("id is required")
+		}
+		if err := e.SwitchProfile(req.ID); err != nil {
+			return nil, err
+		}
+		return e.AuthStatus(), nil
+	})
 
 	// ---- browse ----
 	h.handle("GET /api/home", func(*http.Request) (any, error) { return e.Home() })
@@ -492,6 +510,105 @@ func (h *Handler) routes() {
 			return nil, err
 		}
 		return res, nil
+	})
+
+	// ---- blocklist ("not for me": tracks, artists, genres) ----
+	h.handle("GET /api/blocklist", func(*http.Request) (any, error) { return e.Blocklist() })
+	h.handle("POST /api/blocklist", func(r *http.Request) (any, error) {
+		var req BlockAddRequest
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		if !validBlockKind(req.Kind) {
+			return nil, BadRequestf(`kind must be "track", "artist" or "genre"`)
+		}
+		if !validID(req.ID) {
+			return nil, BadRequestf("invalid id")
+		}
+		req.Name = strings.TrimSpace(req.Name)
+		if len([]rune(req.Name)) > MaxBlockNameLen {
+			return nil, BadRequestf("name is too long (%d characters at most)", MaxBlockNameLen)
+		}
+		return e.BlocklistAdd(req)
+	})
+	blockEntry := func(r *http.Request) (kind, id string, err error) {
+		if kind = r.PathValue("kind"); !validBlockKind(kind) {
+			return "", "", BadRequestf(`kind must be "track", "artist" or "genre"`)
+		}
+		id, err = pathID(r, "id")
+		return kind, id, err
+	}
+	enabled := func(r *http.Request) (kind string, on bool, err error) {
+		var req struct {
+			Kind    string `json:"kind"`
+			Enabled *bool  `json:"enabled"`
+		}
+		if err := decode(r, &req); err != nil {
+			return "", false, err
+		}
+		if req.Enabled == nil {
+			return "", false, BadRequestf("enabled is required")
+		}
+		return req.Kind, *req.Enabled, nil
+	}
+	h.handle("DELETE /api/blocklist/{kind}/{id}", func(r *http.Request) (any, error) {
+		kind, id, err := blockEntry(r)
+		if err != nil {
+			return nil, err
+		}
+		return e.BlocklistRemove(kind, id)
+	})
+	h.handle("PATCH /api/blocklist/{kind}/{id}", func(r *http.Request) (any, error) {
+		kind, id, err := blockEntry(r)
+		if err != nil {
+			return nil, err
+		}
+		_, on, err := enabled(r)
+		if err != nil {
+			return nil, err
+		}
+		return e.BlocklistSetEnabled(kind, id, on)
+	})
+	h.handle("PATCH /api/blocklist", func(r *http.Request) (any, error) {
+		kind, on, err := enabled(r)
+		if err != nil {
+			return nil, err
+		}
+		if kind != "" && !validBlockKind(kind) {
+			return nil, BadRequestf(`kind must be "track", "artist", "genre" or left out`)
+		}
+		return e.BlocklistSetAllEnabled(kind, on)
+	})
+	h.handle("GET /api/blocklist/options/{trackId}", func(r *http.Request) (any, error) {
+		id, err := pathID(r, "trackId")
+		if err != nil {
+			return nil, err
+		}
+		return e.BlocklistOptions(id)
+	})
+	h.handle("POST /api/blocklist/check", func(r *http.Request) (any, error) {
+		var req struct {
+			TrackIDs []string `json:"trackIds"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		if len(req.TrackIDs) > MaxBlockCheckIDs {
+			return nil, BadRequestf("at most %d trackIds", MaxBlockCheckIDs)
+		}
+		for i, id := range req.TrackIDs {
+			if !validID(id) {
+				return nil, BadRequestf("trackIds[%d]: invalid id", i)
+			}
+		}
+		blocked, err := e.BlocklistCheck(req.TrackIDs)
+		if err != nil {
+			return nil, err
+		}
+		if blocked == nil {
+			blocked = []string{}
+		}
+		return map[string]any{"blocked": blocked}, nil
 	})
 
 	// ---- audio + settings ----

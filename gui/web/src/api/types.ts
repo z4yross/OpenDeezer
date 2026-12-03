@@ -75,6 +75,21 @@ export interface ApiAccount {
   canHifi: boolean;
   premium: boolean;
   loggedIn: boolean;
+  /** The account has Deezer Family profiles to switch between; `userId` and `name` are the active one's. */
+  family?: boolean;
+}
+
+/** One Deezer Family profile the engine can act as (`GET /api/auth/profiles`, desktop UI only). */
+export interface Profile {
+  id: string;
+  name: string;
+  /** Avatar URL; '' when the member has none. */
+  picture: string;
+  kid: boolean;
+  /** The plan's owner. */
+  admin: boolean;
+  /** The profile the engine is acting as. */
+  current: boolean;
 }
 
 import type { LoginErrorKind } from './http';
@@ -90,7 +105,7 @@ export interface AuthStatus {
 
 /**
  * /api/auth/web-login: the desktop app's window with Deezer's own sign-in page.
- * `available` is false in a browser, on a paired phone and under `--serve`.
+ * `available` is false in a browser, on a joined device and under `--serve`.
  */
 export interface WebLoginStatus {
   available: boolean;
@@ -124,6 +139,8 @@ export interface ApiPlayerState {
   queueIndex: number;
   queueLength: number;
   queueVersion: number;
+  /** Changes when the "Not for me" list changes; 0 while signed out. Absent on an older engine. */
+  blocklistVersion?: number;
   sleep: ApiSleep;
   error: string;
 }
@@ -242,8 +259,10 @@ export interface ApiSettings {
   crossfadeMs: number;
   adsDisabled: boolean;
   mediaCacheMb: number;
-  downloadDir: string;
-  audioDevice: string;
+  /** Left out for a device that joined through the link. */
+  downloadDir?: string;
+  /** Left out for a device that joined through the link. */
+  audioDevice?: string;
 }
 
 export interface ApiEq {
@@ -266,7 +285,7 @@ export interface ApiEqPatch {
   band?: { index: number; gainDb: number };
 }
 
-/* ---------- web sessions, remote control, party ---------- */
+/* ---------- web sessions and the remote ---------- */
 
 /** POST /api/sse-ticket: single use, 30 s. Every client needs one per stream connection, the desktop UI included. */
 export interface SseTicket {
@@ -274,20 +293,21 @@ export interface SseTicket {
   expiresAt?: string;
 }
 
-/** Returned once by /api/pair and /api/party/join; sent back in `X-OpenDeezer-Session`. */
-export interface WebSessionToken {
+/** Returned once by /api/sync/join; `token` is sent back in `X-OpenDeezer-Session`. */
+export interface JoinAnswer {
   token: string;
-  role: 'host' | 'guest';
+  role: 'device';
   expiresAt: string;
-  /** /api/pair only: the name the engine keeps for this device. */
-  label?: string;
+  /** The name the engine keeps for this device. */
+  label: string;
 }
 
+/** GET /api/session. `host` is the desktop UI itself; everything that joined through the link is a `device`. */
 export interface SessionInfo {
-  role: 'host' | 'guest';
+  role: 'host' | 'device';
   local: boolean;
-  nick?: string;
-  partyId?: string;
+  /** Devices only: the name the engine keeps for this one. */
+  label?: string;
 }
 
 /** Why network access is not back after a restart although "keep it on" is set. */
@@ -314,10 +334,19 @@ export interface LanInfo {
   keep?: boolean;
 }
 
+/** The link a device joins through. `url` and `qr` are "" while it is off. */
+export interface SyncInfo {
+  enabled: boolean;
+  /** `http://<lan-ip>:<port>/join#k=<secret>`. Whoever has it can join: shown and copied, never logged or stored. */
+  url: string;
+  /** PNG data URL of the same link. */
+  qr: string;
+}
+
 export interface RemoteInfo {
   lan: LanInfo;
-  pairing: { active: boolean; code: string; expiresAt: string; url: string; qr: string };
-  /** Paired host sessions. */
+  sync: SyncInfo;
+  /** Connected devices. */
   devices: number;
   /** Integration tokens. */
   tokens?: number;
@@ -359,104 +388,12 @@ export type StreamQuality = '0' | '1' | '2' | 'mp3_128' | 'mp3_320' | 'flac';
 
 export interface RemoteSession {
   id: string;
-  role: 'host' | 'guest';
-  /** Name of a paired device: the one it sent when pairing, or one read off its browser. Text chosen by the device. */
+  role: 'device';
+  /** A name read off the device's browser, or one it sent when joining. Text chosen by the device. */
   label?: string;
-  nick: string;
-  partyId: string;
   createdAt: string;
   expiresAt: string;
   lastSeen: string;
   remoteIp: string;
   current: boolean;
 }
-
-export interface PartyTrack {
-  id: string;
-  title: string;
-  artist: string;
-  album: string;
-  coverUrl: string;
-  durationSec: number;
-}
-
-export interface PartyRules {
-  takeTurns: boolean;
-  votes: boolean;
-  voteSkip: boolean;
-  voteSkipThreshold: number;
-  voteSkipMinVotes: number;
-  flowFill: boolean;
-  maxPendingPerGuest: number;
-  noDuplicateInPool: boolean;
-  noRepeatWithin: number;
-  keepProposalsOnLeave: boolean;
-}
-
-export interface PartySkip {
-  enabled: boolean;
-  votes: number;
-  needed: number;
-  present: number;
-  passed: boolean;
-}
-
-export interface PartyEntry {
-  id: string;
-  position: number;
-  track: PartyTrack;
-  proposerId: string;
-  proposerNick: string;
-  score: number;
-  upvotes: number;
-  downvotes: number;
-  createdAt: string;
-  pinned: boolean;
-  yours: boolean;
-  yourVote: number;
-}
-
-export interface PartySnapshot {
-  partyId: string;
-  name: string;
-  createdAt: string;
-  version: number;
-  ended: boolean;
-  rules: PartyRules;
-  nowPlaying: {
-    entryId: string;
-    playId: string;
-    track: PartyTrack;
-    proposerId: string;
-    proposerNick: string;
-    fromFlow: boolean;
-    startedAt: string;
-  } | null;
-  entries: PartyEntry[] | null;
-  guests: { id: string; nick: string; present: boolean; pending: number; you: boolean }[] | null;
-  skip: PartySkip;
-  needsFlow: boolean;
-  you: { id: string; nick: string; isHost: boolean; pending: number; maxPending: number; canPropose: boolean; skipVoted: boolean };
-  /** Entries dropped because their track could not be played; newest last. */
-  failed?: { entryId: string; track: PartyTrack; proposerId: string; proposerNick: string; at: string }[] | null;
-}
-
-export interface PartyInfo {
-  active: boolean;
-  party: PartySnapshot | null;
-  join: { code: string; url: string; qr: string } | null;
-  lan: LanInfo;
-  /** Hosts only. */
-  banned: PartyBan[] | null;
-}
-
-export interface PartyBan {
-  /** Opaque per-party id; what `DELETE /api/party/bans/{id}` takes. */
-  id: string;
-  address: string;
-  /** The guest the ban was issued against. */
-  nick: string;
-}
-
-/** `event: end` of the party stream: why it is over for this caller. */
-export type PartyEndReason = 'ended' | 'kicked' | 'banned' | 'left' | 'revoked' | 'replaced' | 'expired';

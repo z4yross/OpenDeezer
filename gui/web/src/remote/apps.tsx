@@ -1,5 +1,5 @@
 /**
- * "Other apps" on the host screen: connections for programs that act for the
+ * "Other apps" on the Remote screen: connections for programs that act for the
  * owner over the home network, such as Home Assistant. Each one holds an
  * integration token (docs/web-api.md).
  *
@@ -13,9 +13,10 @@ import { createPortal } from 'react-dom';
 import { ApiError, isAbort } from '../api/client';
 import { isMock } from '../api/config';
 import type { CreatedToken, IntegrationToken, LanInfo, TokenScope } from '../api/types';
+import { Toggle } from '../components/bits';
 import { Icon } from '../components/Icon';
 import { Empty, ErrorState, Loading } from '../components/states';
-import { hostParty } from './backend';
+import { remoteHost } from './backend';
 import { MAX_TOKENS, cleanLabel, lanTarget, pickScopes, scopeNames, scopeWords } from './tokens';
 import { attempt, explain, when } from './ui';
 
@@ -72,7 +73,7 @@ function Dialog({ title, onClose, fallback, children }: { title: string; onClose
 }
 
 /** One value to type or paste into the other app, with a button that copies it. Nothing about the value leaves this component. */
-function CopyField({ label, value, secret = false, autoFocus = false }: { label: string; value: string; secret?: boolean; autoFocus?: boolean }) {
+export function CopyField({ label, value, secret = false, autoFocus = false }: { label: string; value: string; secret?: boolean; autoFocus?: boolean }) {
   const id = useId();
   const [state, setState] = useState<'' | 'copied' | 'failed'>('');
   const text = useRef<HTMLElement>(null);
@@ -236,20 +237,29 @@ function TokenRow({ token, onRevoke }: { token: IntegrationToken; onRevoke: () =
 
 interface OtherAppsProps {
   lan: LanInfo;
-  /** False on a paired phone: connections are managed on the computer itself. */
-  local: boolean;
-  onLan: (enabled: boolean, addr?: string) => Promise<void>;
+  /**
+   * Keep network access on for other apps: while Remote is off, and after a
+   * restart. Switching it off also turns access off when nothing else needs it.
+   */
   onKeep: (keep: boolean) => Promise<void>;
 }
 
-export function OtherApps({ lan, local, onLan, onKeep }: OtherAppsProps) {
+/** What "keep network access on" means right now, in one line. */
+function keepLine(lan: LanInfo): string {
+  if (lan.keep === true) return 'On. Other apps reach this computer whenever OpenDeezer is running, also while Remote is off and after a restart.';
+  if (lan.enabled) return 'Off. Other apps only reach this computer while Remote is on, and not after a restart. Home Assistant needs this on.';
+  return 'Off. Other apps cannot reach this computer. Home Assistant needs this on.';
+}
+
+export function OtherApps({ lan, onKeep }: OtherAppsProps) {
   const [tokens, setTokens] = useState<IntegrationToken[] | null>(null);
   const [error, setError] = useState('');
-  /** The engine said so itself (403 local_only), whatever this page believed. */
+  /** The engine refused (403): this is not the computer's own window. */
   const [refused, setRefused] = useState(false);
   const [nonce, setNonce] = useState(0);
   const [busy, setBusy] = useState(false);
   const [custom, setCustom] = useState(false);
+  const [keeping, setKeeping] = useState(false);
   /** The only place the secret is held, and only while its dialog is open. */
   const [created, setCreated] = useState<CreatedToken | null>(null);
   const reload = useCallback(() => setNonce((n) => n + 1), []);
@@ -259,9 +269,8 @@ export function OtherApps({ lan, local, onLan, onKeep }: OtherAppsProps) {
   const afterSecret = useCallback(() => connect.current ?? section.current, []);
 
   useEffect(() => {
-    if (!local) return;
     const control = new AbortController();
-    hostParty.tokens(control.signal).then(
+    remoteHost.tokens(control.signal).then(
       (next) => {
         if (control.signal.aborted) return;
         setTokens(next);
@@ -274,12 +283,12 @@ export function OtherApps({ lan, local, onLan, onKeep }: OtherAppsProps) {
       },
     );
     return () => control.abort();
-  }, [nonce, local]);
+  }, [nonce]);
 
   const create = async (label: string, scopes: TokenScope[]) => {
     if (busy) return;
     setBusy(true);
-    const made = await attempt(() => hostParty.createToken(label, scopes));
+    const made = await attempt(() => remoteHost.createToken(label, scopes));
     setBusy(false);
     // Refused or not, the list may have changed behind this page (the limit was reached elsewhere).
     reload();
@@ -289,17 +298,24 @@ export function OtherApps({ lan, local, onLan, onKeep }: OtherAppsProps) {
   };
 
   const revoke = async (token: IntegrationToken) => {
-    await attempt(() => hostParty.revokeToken(token.id));
+    await attempt(() => remoteHost.revokeToken(token.id));
     reload();
   };
 
+  const keep = async (on: boolean) => {
+    if (keeping) return;
+    setKeeping(true);
+    await onKeep(on);
+    setKeeping(false);
+  };
+
   const heading = <h2>Other apps</h2>;
-  if (!local || refused) {
+  if (refused) {
     return (
       <section aria-label="Other apps">
         {heading}
         <p className="pp-note pp-flat">
-          Connections for other apps, such as Home Assistant, are managed on the computer itself, not from a paired phone.
+          Connections for other apps, such as Home Assistant, are managed on the computer itself.
         </p>
       </section>
     );
@@ -313,14 +329,16 @@ export function OtherApps({ lan, local, onLan, onKeep }: OtherAppsProps) {
         Let an app on your home network, such as Home Assistant, see what is playing and control it. Each app gets a token of its own,
         with only what you allow, and you can remove it here at any time.
       </p>
-      {!lan.enabled ? (
-        <div className="pp-card pp-hint">
-          <p>Other apps reach this computer over your home network, so a connection only works while network access is on.</p>
-          <button type="button" className="pill is-primary pp-tap" onClick={() => void onLan(true)}>
-            Switch network access on
-          </button>
+      <div className="pp-card">
+        <div className="pp-line">
+          <div>
+            <b>Keep network access on</b>
+            <small>{keepLine(lan)}</small>
+          </div>
+          <Toggle label="Keep network access on for other apps" on={lan.keep === true} onChange={(on) => void keep(on)} />
         </div>
-      ) : full ? (
+      </div>
+      {!lan.enabled ? null : full ? (
         <p className="pp-note">This computer keeps {MAX_TOKENS} connections at most. Remove one you no longer use to add another.</p>
       ) : custom ? (
         <CustomForm busy={busy} onCreate={(label, scopes) => void create(label, scopes)} onCancel={() => setCustom(false)} />
@@ -338,17 +356,6 @@ export function OtherApps({ lan, local, onLan, onKeep }: OtherAppsProps) {
           </button>
           <button type="button" className="pill pp-tap" disabled={busy} onClick={() => setCustom(true)}>
             Another app
-          </button>
-        </div>
-      )}
-      {lan.enabled && !lan.keep && (tokens?.length ?? 0) > 0 && (
-        <div className="pp-card pp-hint">
-          <p>
-            Network access goes off when the app closes, and these connections stop working until you switch it on again. Keep it on
-            so they survive a restart.
-          </p>
-          <button type="button" className="pill pp-tap" onClick={() => void onKeep(true)}>
-            Keep it on after a restart
           </button>
         </div>
       )}

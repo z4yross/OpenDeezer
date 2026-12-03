@@ -162,6 +162,7 @@ func shellStop() {
 	if webHandler.CompareAndSwap(h.handler, nil) {
 		h.handler.Close()
 	}
+	resumeShutdown() // before the stop: the saved session keeps the position
 	DZStop()
 	if h.logFile != nil {
 		odlog.SetOutput(io.Discard)
@@ -239,6 +240,10 @@ func shellState() shellNowPlaying {
 			st.DurationMS = t.DurationMS
 		}
 	}
+	// A queue restored after a restart: paused at its saved position.
+	if pr, ok := pendingResume(); ok && st.State == "stopped" {
+		st.State, st.PositionMS = "paused", pr.pos
+	}
 	return st
 }
 
@@ -266,12 +271,20 @@ func shellCommand(name string, arg int64) bool {
 	case "prev":
 		enginePrev()
 	case "stop":
-		DZStop()
+		// From the media session or a task swiped away: playback ends, the
+		// item stays resumable at its position (webapp_resume.go).
+		resumeStop()
+		resumeFlush()
+	case "flush":
+		// The app went to the background and may be killed without notice.
+		resumeFlush()
 	case "seek":
 		if arg < 0 {
 			arg = 0
 		}
-		withPlayerNotify(func(p *audio.Player) { p.SeekMS(arg) })
+		if !engineSeekPending(arg) {
+			withPlayerNotify(func(p *audio.Player) { p.SeekMS(arg) })
+		}
 	case "suspend-output":
 		// Give the audio device back to the system (a phone call), or take it
 		// again. Playback state is left alone.

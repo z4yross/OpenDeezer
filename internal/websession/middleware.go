@@ -25,16 +25,12 @@ const (
 
 // Identity is the resolved caller of a request.
 type Identity struct {
-	// Role is RoleHost, RoleGuest, or "" for an anonymous caller of a
-	// public endpoint.
+	// Role is RoleHost, RoleDevice, RoleIntegration, or "" for an anonymous
+	// caller of a public endpoint.
 	Role Role
 	// SessionID is empty for the implicit local host and for anonymous
 	// callers.
 	SessionID string
-	// Nick is the guest nickname.
-	Nick string
-	// PartyID is the party a guest session belongs to.
-	PartyID string
 	// Local is true when the request came over loopback from the desktop
 	// app itself (implicit host, no session).
 	Local bool
@@ -83,8 +79,8 @@ func FromContext(ctx context.Context) (Identity, bool) {
 // Options configures Middleware.
 type Options struct {
 	// Public lists the routes reachable without a session from the LAN:
-	// the pairing and join endpoints (which must be rate limited, Pair and
-	// Join do that) and the static SPA shell. Everything else needs a
+	// the join endpoint (which must be rate limited, Join does that) and the
+	// static SPA shell. Everything else needs a
 	// session. Nil means nothing is public.
 	Public *Matcher
 	// SSE lists the GET routes that accept a single-use ticket in the
@@ -327,11 +323,11 @@ func RequireRole(roles ...Role) func(http.Handler) http.Handler {
 	}
 }
 
-// GuestAllowlist restricts guests to the routes in allowed: a guest calling
-// anything else gets 403 (default deny). Hosts and anonymous callers of
-// public routes are not affected. It must run inside Middleware and wrap the
-// whole API so that new routes are closed to guests until listed.
-func GuestAllowlist(allowed *Matcher) func(http.Handler) http.Handler {
+// DeviceAllowlist restricts joined devices to the routes in allowed: a device
+// calling anything else gets 403 (default deny). The host and anonymous
+// callers of public routes are not affected. It must run inside Middleware and
+// wrap the whole API so that new routes are closed to devices until listed.
+func DeviceAllowlist(allowed *Matcher) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			id, ok := FromContext(r.Context())
@@ -339,8 +335,8 @@ func GuestAllowlist(allowed *Matcher) func(http.Handler) http.Handler {
 				deny(w, http.StatusUnauthorized, "session_required")
 				return
 			}
-			if id.Role == RoleGuest && !allowed.MatchRequest(r) {
-				deny(w, http.StatusForbidden, "forbidden_for_guests")
+			if id.Role == RoleDevice && !allowed.MatchRequest(r) {
+				deny(w, http.StatusForbidden, "forbidden_for_devices")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -349,10 +345,10 @@ func GuestAllowlist(allowed *Matcher) func(http.Handler) http.Handler {
 }
 
 // RateLimit throttles requests, keyed by Identity.RateKey. Callers with a
-// guest session are counted in sessions, one bucket per session; callers
+// device session are counted in sessions, one bucket per session; callers
 // without a session are counted in anonymous, one bucket per remote address
 // (IPv6 by /64). The two tables are separate so that a flood of anonymous
-// addresses cannot evict or exhaust the buckets of signed-in guests. A nil
+// addresses cannot evict or exhaust the buckets of joined devices. A nil
 // Limiter leaves that class unlimited.
 //
 // The owner is never limited: requests with Identity.Local or RoleHost pass
@@ -407,9 +403,9 @@ type matchRule struct {
 // "{name}" segment matches exactly one non-empty segment and a final "*"
 // segment matches any remainder (including none):
 //
-//	"POST /api/v1/party/{id}/proposals"
+//	"POST /api/v1/queue/{id}/move"
 //	"GET /assets/*"
-//	"/api/v1/pair"            (any method)
+//	"/api/v1/join"            (any method)
 //
 // GET patterns also match HEAD. Literal segments must be plain (no percent
 // escapes). NewMatcher panics on a malformed pattern, which is a programming
@@ -536,7 +532,7 @@ func deny(w http.ResponseWriter, status int, code string) {
 }
 
 func identityOf(s Session, remote string) Identity {
-	return Identity{Role: s.Role, SessionID: s.ID, Nick: s.Nick, PartyID: s.PartyID, RemoteIP: remote}
+	return Identity{Role: s.Role, SessionID: s.ID, RemoteIP: remote}
 }
 
 func stateChanging(method string) bool {

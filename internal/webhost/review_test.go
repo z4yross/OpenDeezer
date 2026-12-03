@@ -59,12 +59,14 @@ func TestEventStreamCaps(t *testing.T) {
 	}
 	fill("token a", a, maxEventStreamsPerCaller-1)
 	refused("token a, one too many", a)
-	// Somebody else's allowance is their own: another token, a paired phone.
+	// Somebody else's allowance is their own: another token, a joined device.
 	_, b := mintToken(t, s, "b")
 	fill("token b", b, maxEventStreamsPerCaller)
-	host := pairPhone(t, s, lanPhone)
-	fill("a paired phone", host, maxEventStreamsPerCaller)
-	refused("a paired phone, one too many", host)
+	device := joinDevice(t, s, lanPhone)
+	fill("a joined device", device, maxEventStreamsPerCaller)
+	refused("a joined device, one too many", device)
+	// Another device has its own four.
+	fill("a second device", joinDevice(t, s, "192.168.1.51"), maxEventStreamsPerCaller)
 	// A closed stream gives its slot back.
 	closeOne()
 	waitFor(t, "the slot of a closed stream", func() bool {
@@ -75,7 +77,7 @@ func TestEventStreamCaps(t *testing.T) {
 	fill("token a after closing one", a, 1)
 
 	// Remote callers together stop short of the engine's cap...
-	open3 := 3 * maxEventStreamsPerCaller
+	open3 := 4 * maxEventStreamsPerCaller
 	for i := 0; open3 < maxRemoteEventStreams; i++ {
 		_, tk := mintToken(t, s, fmt.Sprintf("filler %d", i))
 		fill("a filler token", tk, maxEventStreamsPerCaller)
@@ -213,17 +215,36 @@ func TestKeepLANOnlyRestoresOnTheRememberedAddress(t *testing.T) {
 	if got := remembered(); got != "192.168.1.10" {
 		t.Fatalf("remembered address %q", got)
 	}
-	// Moving the listener moves what is remembered; a paired phone moving it
-	// does not touch the persisted setting.
+	// Moving the listener moves what is remembered.
 	r = exec(t, s1, local("POST", "/api/remote/lan", `{"enabled":true,"addr":"10.0.0.7"}`))
 	if lan := r.body["lan"].(map[string]any); lan["host"] != "10.0.0.7" || lan["keepAddr"] != "10.0.0.7" || lan["keep"] != true {
 		t.Fatalf("after moving: %s", r.raw)
 	}
-	host := pairPhone(t, s1, lanPhone)
-	r = exec(t, s1, phone(lanPhone, host, "POST", "/api/remote/lan", `{"enabled":true,"addr":"192.168.1.10"}`))
-	if lan := r.body["lan"].(map[string]any); lan["host"] != "192.168.1.10" || lan["keepAddr"] != "10.0.0.7" {
-		t.Fatalf("after a phone moved it: %s", r.raw)
+	// Switching joining on where LAN access is leaves both where they are.
+	r = exec(t, s1, local("POST", "/api/remote/sync", `{"enabled":true,"addr":"10.0.0.7"}`))
+	want(t, r, 200, "switch joining on")
+	if lan := r.body["lan"].(map[string]any); lan["host"] != "10.0.0.7" || lan["keepAddr"] != "10.0.0.7" || lan["keep"] != true ||
+		!strings.HasPrefix(fmt.Sprint(r.body["sync"].(map[string]any)["url"]), "http://10.0.0.7:") {
+		t.Fatalf("after switching joining on: %v", r.body["lan"])
 	}
+	// A joined device can neither move the listener nor touch the setting.
+	device := joinDevice(t, s1, lanPhone)
+	for _, body := range []string{`{"enabled":true,"addr":"192.168.1.10"}`, `{"enabled":true,"keep":false}`, `{"enabled":false}`} {
+		refusedForDevices(t, exec(t, s1, phone(lanPhone, device, "POST", "/api/remote/lan", body)), "a device sending "+body)
+	}
+	if lan := lanOf(s1); lan["enabled"] != true || lan["host"] != "10.0.0.7" || lan["keepAddr"] != "10.0.0.7" || lan["keep"] != true {
+		t.Fatalf("after a device tried to move it: %v", lan)
+	}
+	if got := remembered(); got != "10.0.0.7" {
+		t.Fatalf("remembered address after a device tried to move it %q", got)
+	}
+	// Switching joining on at another address moves the listener, and what is
+	// remembered with it.
+	r = exec(t, s1, local("POST", "/api/remote/sync", `{"enabled":true,"addr":"192.168.1.10"}`))
+	if lan := r.body["lan"].(map[string]any); r.code != 200 || lan["host"] != "192.168.1.10" || lan["keepAddr"] != "192.168.1.10" {
+		t.Fatalf("after joining moved the listener: %d %v", r.code, r.body["lan"])
+	}
+	want(t, exec(t, s1, local("POST", "/api/remote/lan", `{"enabled":true,"addr":"10.0.0.7"}`)), 200, "move away")
 	want(t, exec(t, s1, local("POST", "/api/remote/lan", `{"enabled":true,"addr":"192.168.1.10"}`)), 200, "move back")
 	if got := remembered(); got != "192.168.1.10" {
 		t.Fatalf("remembered address after moving back %q", got)
@@ -291,16 +312,6 @@ func TestSignedURLsEndWithWhoSignedThem(t *testing.T) {
 	ts := httptest.NewServer(s)
 	defer ts.Close()
 	const speaker = "192.168.1.80"
-	sessionOf := func(token string) string {
-		t.Helper()
-		for _, row := range exec(t, s, phone(lanPhone, token, "GET", "/api/remote/sessions", "")).body["sessions"].([]any) {
-			if m := row.(map[string]any); m["current"] == true {
-				return m["id"].(string)
-			}
-		}
-		t.Fatal("no current session")
-		return ""
-	}
 	sign := func(c call) string {
 		t.Helper()
 		r := exec(t, s, c)
@@ -309,9 +320,9 @@ func TestSignedURLsEndWithWhoSignedThem(t *testing.T) {
 	}
 	status := func(path string) int { return fetch(s, "HEAD", path, speaker, nil).Code }
 
-	phoneA := pairPhone(t, s, lanPhone)
-	phoneB := pairPhone(t, s, "192.168.1.51")
-	idA, idB := sessionOf(phoneA), sessionOf(phoneB)
+	phoneA := joinDevice(t, s, lanPhone)
+	phoneB := joinDevice(t, s, "192.168.1.51")
+	idA, idB := sessionIDOf(t, s, lanPhone), sessionIDOf(t, s, "192.168.1.51")
 	_, token := mintToken(t, s, "speakers", ScopeStream)
 
 	urlA := sign(phone(lanPhone, phoneA, "POST", "/api/stream-url", `{"trackId":"1"}`))
@@ -332,6 +343,14 @@ func TestSignedURLsEndWithWhoSignedThem(t *testing.T) {
 	for _, u := range []string{strings.Replace(urlA, "s="+idA, "s="+idB, 1), strings.Replace(urlA, "s="+idA+"&", "", 1)} {
 		if code := status(u); code != 401 {
 			t.Fatalf("a rebound URL %s: %d", u, code)
+		}
+	}
+	// A URL a device signed is that track's audio and nothing else: it is not
+	// the device's session.
+	for _, rt := range [][2]string{{"GET", "/api/player"}, {"GET", "/api/session"}, {"GET", "/api/stream/2"}, {"POST", "/api/stream-url"}} {
+		target := rt[1] + urlA[strings.Index(urlA, "?"):]
+		if rr := fetch(s, rt[0], target, speaker, nil); rr.Code != 401 {
+			t.Fatalf("%s %s with the query of a device's signed URL: %d", rt[0], rt[1], rr.Code)
 		}
 	}
 
@@ -388,31 +407,43 @@ func TestIntegrationSettingsAndBodyBound(t *testing.T) {
 	if _, ok := r.body["audioDevice"]; ok {
 		t.Fatalf("settings as a token: %s", r.raw)
 	}
-	// The owner still gets all of it, on the desktop and on a paired phone.
-	host := pairPhone(t, s, lanPhone)
-	for _, c := range []call{local("GET", "/api/settings", ""), phone(lanPhone, host, "GET", "/api/settings", "")} {
-		r := exec(t, s, c)
-		_, dir := r.body["downloadDir"]
-		_, dev := r.body["audioDevice"]
-		if r.code != 200 || !dir || !dev {
-			t.Fatalf("settings as the owner: %d %s", r.code, r.raw)
-		}
+	// So does a joined device: the path and the audio device describe the
+	// owner's machine. HEAD is no way around it.
+	device := joinDevice(t, s, lanPhone)
+	r = exec(t, s, phone(lanPhone, device, "GET", "/api/settings", ""))
+	want(t, r, 200, "settings as a device")
+	_, dir := r.body["downloadDir"]
+	_, dev := r.body["audioDevice"]
+	if dir || dev || r.body["quality"] != float64(1) || len(r.body) != 6 ||
+		strings.Contains(r.raw, "owner") || strings.Contains(r.raw, "Users") {
+		t.Fatalf("settings as a device: %s", r.raw)
+	}
+	if r := exec(t, s, phone(lanPhone, device, "HEAD", "/api/settings", "")); strings.Contains(r.raw, "owner") {
+		t.Fatalf("HEAD settings as a device: %s", r.raw)
+	}
+	// Only the desktop UI gets all of it.
+	r = exec(t, s, local("GET", "/api/settings", ""))
+	if r.code != 200 || r.str("downloadDir") == "" || r.str("audioDevice") == "" || len(r.body) != 8 {
+		t.Fatalf("settings as the owner: %d %s", r.code, r.raw)
 	}
 
-	// Bodies: 1 MiB for a token, by Content-Length and by what is read.
+	// Bodies: 1 MiB for a token and for a device, by Content-Length and by
+	// what is read.
 	big := `{"tracks":"` + strings.Repeat("x", tokenMaxBody) + `"}`
-	r = exec(t, s, phone(lanPhone, token, "PUT", "/api/queue", big))
-	if r.code != 413 || r.str("error") != "body_too_large" {
-		t.Fatalf("a body over the bound: %d %s", r.code, r.raw)
-	}
-	req := httptest.NewRequest("PUT", "http://"+lanHost+"/api/queue", io.NopCloser(strings.NewReader(big)))
-	req.ContentLength = -1 // chunked: only reading it tells
-	req.RemoteAddr = lanPhone + ":40000"
-	req.Header.Set(websession.SessionHeader, token)
-	rr := httptest.NewRecorder()
-	s.ServeHTTP(rr, req)
-	if rr.Code != 400 || !strings.Contains(rr.Body.String(), "too large") {
-		t.Fatalf("a chunked body over the bound: %d %s", rr.Code, rr.Body.String())
+	for who, credential := range map[string]string{"a token": token, "a device": device} {
+		r = exec(t, s, phone(lanPhone, credential, "PUT", "/api/queue", big))
+		if r.code != 413 || r.str("error") != "body_too_large" {
+			t.Fatalf("a body over the bound from %s: %d %s", who, r.code, r.raw)
+		}
+		req := httptest.NewRequest("PUT", "http://"+lanHost+"/api/queue", io.NopCloser(strings.NewReader(big)))
+		req.ContentLength = -1 // chunked: only reading it tells
+		req.RemoteAddr = lanPhone + ":40000"
+		req.Header.Set(websession.SessionHeader, credential)
+		rr := httptest.NewRecorder()
+		s.ServeHTTP(rr, req)
+		if rr.Code != 400 || !strings.Contains(rr.Body.String(), "too large") {
+			t.Fatalf("a chunked body over the bound from %s: %d %s", who, rr.Code, rr.Body.String())
+		}
 	}
 }
 
@@ -502,14 +533,16 @@ func TestTrackAndHeaders(t *testing.T) {
 			}
 		}
 	}
-	want(t, exec(t, s, local("GET", "/api/search?q=x", "")), 200, "a search")
-	_ = exec(t, s, phone(lanPhone, joinParty(t, s, "192.168.1.60", startParty(t, s, ""), "Ana"), "GET", "/api/party/search?q=x", ""))
-	r := exec(t, s, phone(lanPhone, control, "GET", "/api/track/101", ""))
-	if r.code != 200 || r.str("title") != "Song x" || r.str("artist") != "Artist A" || r.str("album") != "Album" ||
-		r.str("coverUrl") != "https://cdn.example/c.jpg" || r.body["durationMs"] != float64(181000) {
-		t.Fatalf("a track the server has seen: %s", r.raw)
+	// A joined device reads the same metadata.
+	device := joinDevice(t, s, "192.168.1.60")
+	for _, path := range []string{"/api/track/3135556", "/api/album/302127/header", "/api/playlist/908/header"} {
+		want(t, exec(t, s, phone("192.168.1.60", device, "GET", path, "")), 200, path+" as a device")
 	}
-	r = exec(t, s, phone(lanPhone, control, "GET", "/api/track/404", ""))
+	s.mu.Lock()
+	delete(s.meta, "album\x00302127") // the checks below count the engine's calls from scratch
+	delete(s.meta, "playlist\x00908")
+	s.mu.Unlock()
+	r := exec(t, s, phone(lanPhone, control, "GET", "/api/track/404", ""))
 	if r.code != 404 || r.str("error") != "no_such_track" {
 		t.Fatalf("unknown track: %d %s", r.code, r.raw)
 	}

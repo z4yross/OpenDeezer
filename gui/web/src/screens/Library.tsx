@@ -16,6 +16,7 @@ import { LyricsView, lyricsBadge, useLyrics } from '../components/panels';
 import { Empty, Loaded } from '../components/states';
 import { useSessionDownloads } from '../state/downloads';
 import { player, useCurrentTrack, usePlayer } from '../state/player';
+import { useIsDevice } from '../state/session';
 
 /* ---------- Kept ---------- */
 
@@ -411,28 +412,32 @@ export function Lyrics() {
 
 /* ---------- More (mobile) ---------- */
 
-const moreLinks: { to: string; label: string; icon: IconName; note: string }[] = [
+/** `computer`: only in the computer's own window; a joined device is not handed what these show. */
+const moreLinks: { to: string; label: string; icon: IconName; note: string; computer?: boolean }[] = [
   { to: '/charts', label: 'Charts', icon: 'chart', note: 'What you already know is marked' },
   { to: '/podcasts', label: 'Podcasts', icon: 'mic', note: 'Shows you follow, new episodes' },
-  { to: '/history', label: 'History', icon: 'history', note: 'Everything you played' },
-  { to: '/downloads', label: 'Downloads', icon: 'download', note: isMock ? '14.6 GB' : 'Music on this computer' },
+  { to: '/history', label: 'History', icon: 'history', note: 'Everything you played', computer: true },
+  { to: '/downloads', label: 'Downloads', icon: 'download', note: isMock ? '14.6 GB' : 'Music on this computer', computer: true },
   { to: '/lyrics', label: 'Lyrics', icon: 'queue', note: 'For the playing track' },
-  { to: '/party', label: 'Phone & party', icon: 'party', note: 'Your phone as a remote, friends adding songs' },
+  { to: '/tuned-out', label: 'Not for me', icon: 'block', note: 'Songs, artists and genres kept out of Flow' },
+  { to: '/remote', label: 'Remote', icon: 'phone', note: 'Your phone as a remote for this computer', computer: true },
   { to: '/settings', label: 'Settings', icon: 'eq', note: 'Sound, downloads, account' },
 ];
 
 export function More() {
+  const device = useIsDevice();
+  const links = device ? moreLinks.filter((item) => !item.computer) : moreLinks;
   return (
     <div className="more">
       <h1>More</h1>
-      {moreLinks.map((item) => (
+      {links.map((item) => (
         <Link key={item.to} to={item.to} className="more-link">
           <span className="more-icon">
             <Icon name={item.icon} />
           </span>
           <span>
             <b>{item.label}</b>
-            <small>{item.note}</small>
+            <small>{device && item.to === '/settings' ? 'Sleep timer, this phone' : item.note}</small>
           </span>
           <Icon name="chevron" />
         </Link>

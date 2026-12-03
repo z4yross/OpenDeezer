@@ -17,8 +17,8 @@ import (
 // window is the WebLogin the entry point injects. Without one (`--serve`) the
 // routes below answer 404 and the UI offers the ARL field only.
 //
-// Only the implicit local host may start or cancel it: a paired phone is a
-// host too, but it must not be able to pop a window open on the computer.
+// Only the implicit local host may start or cancel it: a joined phone must
+// not be able to pop a window open on the computer.
 
 // WebLogin shows Deezer's sign-in page to the person at the computer.
 type WebLogin interface {

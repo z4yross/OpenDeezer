@@ -64,7 +64,8 @@ type AuthStatus struct {
 	// stored ARL) is in flight.
 	LoggingIn bool `json:"loggingIn"`
 	// Account is the engine account object
-	// {userId,name,offer,canHq,canHifi,premium,loggedIn}, or null.
+	// {userId,name,offer,canHq,canHifi,premium,loggedIn,family}, or null.
+	// With a Deezer Family profile active it describes that profile.
 	Account any `json:"account"`
 	// LoginError is the kind of the most recent failed login ("" when none).
 	LoginError string `json:"loginError"`
@@ -97,8 +98,12 @@ type PlayerState struct {
 	QueueVersion uint64 `json:"queueVersion"` // bumped on queue content changes
 	// QueueSource is the queue's endless source; see QueueSource.
 	QueueSource QueueSource `json:"queueSource"`
-	Sleep       SleepState  `json:"sleep"`
-	Error       string      `json:"error"` // last playback error when state == "error"
+	// BlocklistVersion changes whenever the "not for me" list changes (see
+	// Blocklist); a client that shows the list fetches it again then. 0 while
+	// logged out.
+	BlocklistVersion uint64     `json:"blocklistVersion"`
+	Sleep            SleepState `json:"sleep"`
+	Error            string     `json:"error"` // last playback error when state == "error"
 }
 
 // QueueSource says where the queue came from when that origin is endless: the
@@ -182,6 +187,67 @@ type QueueMoreResult struct {
 	Queue        any    `json:"queue"`
 }
 
+// BlockEntry is one entry of the "not for me" list: a track, an artist or a
+// genre that Flow and the mixes must not send. The list is local to
+// OpenDeezer; nothing is written to the Deezer account.
+type BlockEntry struct {
+	Kind string `json:"kind"` // track | artist | genre
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Enabled: the block is in force. A disabled entry is kept and ignored,
+	// so it can be switched back on.
+	Enabled bool   `json:"enabled"`
+	AddedAt string `json:"addedAt"` // RFC 3339, UTC
+}
+
+// Blocklist is the body of GET /api/blocklist and of every route that
+// changes the list.
+type Blocklist struct {
+	Version uint64       `json:"version"`
+	Entries []BlockEntry `json:"entries"` // oldest first
+	// Skipped and Removed say what a change did to an endless queue: the
+	// playing track was skipped, and that many upcoming rows were taken out.
+	Skipped bool `json:"skipped"`
+	Removed int  `json:"removed"`
+}
+
+// BlockAddRequest is the body of POST /api/blocklist.
+type BlockAddRequest struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Skip, when false, leaves the playing track alone even if the entry
+	// blocks it. Absent means true. A client that plays the music itself
+	// sends false: what the engine has loaded is not what is being heard.
+	Skip *bool `json:"skip"`
+}
+
+// BlockChoice is one thing BlockOptions offers to block.
+type BlockChoice struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Blocked: it is on the list and enabled already.
+	Blocked bool `json:"blocked"`
+}
+
+// BlockOptions is the body of GET /api/blocklist/options/{trackId}: what
+// could be blocked for one track. GenresKnown is false when the genres could
+// not be looked up; Genres is empty then, and the rest is still valid.
+type BlockOptions struct {
+	Track       BlockChoice   `json:"track"`
+	Artists     []BlockChoice `json:"artists"`
+	Genres      []BlockChoice `json:"genres"`
+	GenresKnown bool          `json:"genresKnown"`
+}
+
+// Limits of the blocklist routes.
+const (
+	MaxBlockNameLen  = 200
+	MaxBlockCheckIDs = 500
+)
+
+func validBlockKind(kind string) bool { return kind == "track" || kind == "artist" || kind == "genre" }
+
 // Settings is the body of GET /api/settings.
 type Settings struct {
 	Quality      int    `json:"quality"` // 0 = MP3 128, 1 = MP3 320, 2 = FLAC
@@ -251,6 +317,12 @@ type Engine interface {
 	AuthStatus() AuthStatus
 	Login(arl string) error
 	Logout() error
+	// Deezer Family profiles. Profiles yields {"profiles":[Profile...]} (empty
+	// for an account without profiles); SwitchProfile makes one of the listed
+	// ids the session, as an account change, and returns a StatusError 404
+	// for any other id or a LoginError when Deezer cannot be reached.
+	Profiles() (any, error)
+	SwitchProfile(id string) error
 
 	// Browse.
 	Home() (any, error)
@@ -329,6 +401,27 @@ type Engine interface {
 	// through the engine's one refill path, and waits for it. A request that
 	// adds nothing is not an error: the result carries the reason.
 	QueueMore() (QueueMoreResult, error)
+
+	// Blocklist: the local "not for me" list applied to Flow and the mixes
+	// (see BlockEntry). Every method needs a session. Kinds and ids arrive
+	// validated. The methods that change the list return it afterwards.
+	Blocklist() (Blocklist, error)
+	// BlocklistAdd adds an entry, or switches an existing one back on. When
+	// the queue is endless, the upcoming rows the entry blocks are removed
+	// and, if it blocks the playing track, that track is skipped.
+	BlocklistAdd(req BlockAddRequest) (Blocklist, error)
+	BlocklistRemove(kind, id string) (Blocklist, error)
+	// BlocklistSetEnabled switches one entry; BlocklistSetAllEnabled every
+	// entry of a kind ("" = all kinds). Switching on removes the upcoming
+	// rows of an endless queue that are now blocked; nothing is skipped.
+	BlocklistSetEnabled(kind, id string, on bool) (Blocklist, error)
+	BlocklistSetAllEnabled(kind string, on bool) (Blocklist, error)
+	// BlocklistOptions says what could be blocked for a track: the track,
+	// its credited artists and the genres of its album.
+	BlocklistOptions(trackID string) (BlockOptions, error)
+	// BlocklistCheck returns the ids among trackIDs that are blocked now. It
+	// is for a client that keeps a queue of its own (browser playback).
+	BlocklistCheck(trackIDs []string) ([]string, error)
 
 	// Audio and settings. UpdateSettings receives a patch that already passed
 	// SettingsPatch.Validate; it must apply all of it or none of it.

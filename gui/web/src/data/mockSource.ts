@@ -1,5 +1,6 @@
 /** The demo data, shaped as the screens load it. Everything answers at once. */
 import { player } from '../state/player';
+import { isDevice } from '../state/role';
 import { albumOf, artistOf, findAlbum, findArtist, findPlaylist, getTrack, putTrack } from './catalog';
 import {
   albums,
@@ -155,7 +156,8 @@ export const mockSource: DataSource = {
       { id: 'albums', label: `Albums · ${library.albums}` },
       { id: 'artists', label: `Artists · ${library.artists}` },
       { id: 'podcasts', label: `Podcasts · ${library.podcasts}` },
-      { id: 'downloads', label: `Downloads · ${library.downloads}` },
+      // As with the engine: downloads are the computer's own (`?mock=1&as=device` shows the device's view).
+      ...(isDevice() ? [] : [{ id: 'downloads' as const, label: `Downloads · ${library.downloads}` }]),
     ],
     defaultTab: 'albums',
     likedLine: `${library.likedSongs} liked songs · showing the latest`,

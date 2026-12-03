@@ -18,6 +18,7 @@ import {
   streamFormat,
   tracks,
 } from '../data/mock';
+import { demoBlocks } from './blocklist';
 import type { PlayerActions, PlayerState } from './store';
 import { shuffled, store } from './store';
 
@@ -164,7 +165,7 @@ export const mockPlayer: PlayerActions = {
         const state = store.get();
         if (!state.endless || state.queue.length - state.index - 1 >= MORE_MAX_AHEAD) return done(false);
         const recent = new Set(state.queue.slice(-2 * MORE_BATCH));
-        const fresh = shuffled(tracks.filter((t) => t.kind !== 'episode' && !recent.has(t.id)).map((t) => t.id)).slice(0, MORE_BATCH);
+        const fresh = shuffled(tracks.filter((t) => t.kind !== 'episode' && !recent.has(t.id) && !demoBlocks(t.id)).map((t) => t.id)).slice(0, MORE_BATCH);
         if (fresh.length > 0) set({ queue: [...state.queue, ...fresh] });
         done(fresh.length > 0);
       }, 500);

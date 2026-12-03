@@ -5,7 +5,7 @@
 
 /** Sent on every call. The engine uses it to tell this app from a stray cross-site request. */
 export const CLIENT_HEADER = 'X-OpenDeezer-Client';
-/** Carries the token of a paired device or a party guest. The desktop UI on loopback has none. */
+/** Carries the token of a device that joined through the link. The desktop UI on loopback has none. */
 export const SESSION_HEADER = 'X-OpenDeezer-Session';
 
 export type LoginErrorKind = '' | 'expired' | 'network' | 'other';
@@ -20,21 +20,18 @@ export class ApiError extends Error {
   readonly status: number;
   /** Login failures only. */
   readonly kind: LoginErrorKind;
-  /** Party errors: the detail next to the error code, for example "not_enough_guests". */
-  readonly reason: string;
   /** Seconds from the `Retry-After` header; 0 when the answer had none. */
   readonly retryAfter: number;
 
-  constructor(status: number, message: string, kind: LoginErrorKind = '', extra: { reason?: string; retryAfter?: number } = {}) {
+  constructor(status: number, message: string, kind: LoginErrorKind = '', extra: { retryAfter?: number } = {}) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.kind = kind;
-    this.reason = extra.reason ?? '';
     this.retryAfter = extra.retryAfter ?? 0;
   }
 
-  /** The web session (a paired device, a party guest) is missing, unknown or over. Not a Deezer matter. */
+  /** The web session of a joined device is missing, unknown or over. Not a Deezer matter. */
   get sessionLost(): boolean {
     return this.status === 401 && (this.message === 'session_required' || this.message === 'invalid_session');
   }
@@ -112,19 +109,17 @@ export function createHttp(
     // The engine answers every error with {"error": "..."}. Anything else did not come from it.
     let message = '';
     let kind: LoginErrorKind = '';
-    let reason = '';
     const seconds = Number(response.headers.get('Retry-After') ?? '');
     const retryAfter = Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 0;
     try {
-      const body = (await response.json()) as { error?: unknown; kind?: unknown; reason?: unknown };
+      const body = (await response.json()) as { error?: unknown; kind?: unknown };
       if (typeof body.error === 'string') message = body.error;
-      if (typeof body.reason === 'string') reason = body.reason;
       if (body.kind === 'expired' || body.kind === 'network' || body.kind === 'other') kind = body.kind;
     } catch {
       // Not JSON: a proxy or a file server answered in the engine's place.
     }
     if (!message && response.status >= 500) throw fail(new ApiError(0, UNREACHABLE));
-    throw fail(new ApiError(response.status, message || `Request failed (${response.status}).`, kind, { reason, retryAfter }));
+    throw fail(new ApiError(response.status, message || `Request failed (${response.status}).`, kind, { retryAfter }));
   }
 
   async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {

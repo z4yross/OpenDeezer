@@ -4,8 +4,8 @@ package main
 
 // Standalone entry point for the web UI build (`go build -tags webapp
 // ./corelib`); the desktop app has its own in desktop_main.go.`--serve` serves the web UI bundle and the JSON + SSE API
-// (internal/webhost in front of internal/webapi) on 127.0.0.1; remote control
-// and party mode can open a second listener on the LAN at runtime. See
+// (internal/webhost in front of internal/webapi) on 127.0.0.1; phones that join
+// and integrations reach a second listener on the LAN, opened at runtime. See
 // docs/web-api.md.
 
 import (
@@ -94,6 +94,7 @@ func main() {
 		}
 	case <-sig:
 	}
+	resumeShutdown() // the queue comes back paused here at the next start
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {

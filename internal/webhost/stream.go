@@ -224,7 +224,7 @@ func (s *Server) streamSlot(key string) (release func(), ok bool) {
 }
 
 // streamKey is what the per-credential caps count by. A signed URL counts
-// against the token or the paired session that signed it.
+// against the token or the device session that signed it.
 func streamKey(id websession.Identity) string {
 	switch {
 	case id.TokenID != "":
@@ -468,7 +468,7 @@ func (s *Server) handleStreamURL(r *http.Request, id websession.Identity) (any, 
 	}
 	query.Set("exp", strconv.FormatInt(until.Unix(), 10))
 	// The URL is bound to who signed it and dies with it: a token ("t"), or
-	// the session of a paired device ("s"). One signed by the desktop UI is
+	// the session of a joined device ("s"). One signed by the desktop UI is
 	// bound to nothing but the signing key.
 	session := ""
 	if id.TokenID != "" {

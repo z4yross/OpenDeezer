@@ -11,7 +11,9 @@ import type { ApiAccount, ApiDevices, ApiEq, ApiPlayerState, ApiQueue, ApiSettin
 import { getTrack } from '../data/catalog';
 import { toTrack, toTracks, wireTrack } from '../data/map';
 import type { EqState, OutputDevice, SoundSettings } from '../data/types';
+import { noteBlocklistVersion } from './blocklistVersion';
 import { notify } from './notice';
+import { isDevice } from './role';
 import type { PlayerActions, PlayerState } from './store';
 import { shuffled, store } from './store';
 
@@ -62,6 +64,7 @@ export function setEngineMuted(on: boolean): void {
 }
 
 export function applyState(state: ApiPlayerState): void {
+  noteBlocklistVersion(state.blocklistVersion);
   if (state.track) toTrack(state.track, state.kind === 'episode' ? 'episode' : 'track');
   if (muted) {
     heldState = state;
@@ -168,7 +171,7 @@ function settingsOf(settings: ApiSettings, previous: SoundSettings): SoundSettin
     replayGain: settings.replayGain,
     crossfade: Math.round(settings.crossfadeMs / 1000),
     crossfadeMax: 12,
-    downloadDir: settings.downloadDir,
+    downloadDir: settings.downloadDir ?? '',
   };
 }
 
@@ -176,7 +179,9 @@ function settingsOf(settings: ApiSettings, previous: SoundSettings): SoundSettin
 export async function loadAccountData(account: ApiAccount | null): Promise<void> {
   const qualities = [0, ...(account?.canHq ? [1] : []), ...(account?.canHifi ? [2] : [])];
   store.set({ settings: { ...store.get().settings, qualities } });
-  const [kept, devices, eq, settings] = await Promise.allSettled([api.likedIds(), api.devices(), api.eq(), api.settings()]);
+  // The output devices and the equalizer are the computer's own: a joined device may not read them and does not ask.
+  const mine = <T>(call: () => Promise<T>): Promise<T> => (isDevice() ? Promise.reject(new Error('not for devices')) : call());
+  const [kept, devices, eq, settings] = await Promise.allSettled([api.likedIds(), mine(api.devices), mine(api.eq), api.settings()]);
   const patch: Partial<PlayerState> = {};
   if (kept.status === 'fulfilled') patch.kept = new Set(kept.value);
   if (devices.status === 'fulfilled') Object.assign(patch, outputsOf(devices.value));

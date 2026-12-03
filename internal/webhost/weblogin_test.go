@@ -137,32 +137,20 @@ func TestWebLoginIsForTheDesktopUIOnly(t *testing.T) {
 		}
 	}
 
-	// A paired phone is a host, and still may not open a window on the PC.
-	want(t, exec(t, s, local("POST", "/api/remote/lan", `{"enabled":true}`)), 200, "enable LAN")
-	r := exec(t, s, local("POST", "/api/remote/pairing", ""))
-	want(t, r, 200, "start pairing")
-	code := r.body["pairing"].(map[string]any)["code"].(string)
-	r = exec(t, s, phone(lanPhone, "", "POST", "/api/pair", fmt.Sprintf(`{"code":%q}`, code)))
-	want(t, r, 200, "pair")
-	paired := r.str("token")
-
-	r = exec(t, s, phone(lanPhone, paired, "GET", webLoginPath, ""))
-	want(t, r, 200, "status for a paired phone")
-	if r.body["available"] != false {
-		t.Fatalf("a paired phone must not be offered the web login: %s", r.raw)
-	}
-	r = exec(t, s, phone(lanPhone, paired, "POST", webLoginPath, ""))
-	want(t, r, 403, "start from a paired phone")
-	if r.str("error") != "local_only" {
-		t.Fatalf("start from a paired phone: %s", r.raw)
-	}
-	want(t, exec(t, s, phone(lanPhone, paired, "DELETE", webLoginPath, "")), 403, "cancel from a paired phone")
-
-	// A party guest is stopped by the guest allowlist.
-	join := startParty(t, s, `{"name":"p"}`)
-	guest := joinParty(t, s, "192.168.1.60", join, "ana")
+	// A joined device can never open a window on the PC, cancel one, or even
+	// ask whether there is one: from the LAN, or over a loopback socket with
+	// the header the desktop UI sends.
+	device := joinDevice(t, s, lanPhone)
 	for _, m := range []string{"GET", "POST", "DELETE"} {
-		want(t, exec(t, s, phone("192.168.1.60", guest, m, webLoginPath, "")), 403, m+" from a guest")
+		refusedForDevices(t, exec(t, s, phone(lanPhone, device, m, webLoginPath, "")), m+" from a device")
+		refusedForDevices(t, exec(t, s, call{method: m, path: webLoginPath, token: device, client: true}), m+" from a device on loopback")
+	}
+	// Nor can an integration token.
+	_, token := mintToken(t, s, "everything", ScopeControl, ScopeStream)
+	for _, m := range []string{"GET", "POST", "DELETE"} {
+		if r := exec(t, s, phone(lanPhone, token, m, webLoginPath, "")); r.code != 403 || r.str("error") != "forbidden_scope" {
+			t.Fatalf("%s from a token: %d %s", m, r.code, r.raw)
+		}
 	}
 
 	if n := win.count(); n != 0 {

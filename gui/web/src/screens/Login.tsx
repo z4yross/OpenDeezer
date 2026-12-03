@@ -85,7 +85,7 @@ function DemoLogin() {
 /**
  * The desktop app's window with Deezer's own sign-in page. `status` stays null
  * where there is none to ask about; `status.available` is false in a browser
- * and on a paired phone. A sign-in that works out arrives like any other, as
+ * and on a joined device. A sign-in that works out arrives like any other, as
  * an `auth` event; everything else is read here, by asking while it runs.
  */
 function useDeezerWindow() {

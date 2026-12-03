@@ -345,15 +345,17 @@ func TestEndlessLoggedOutAndRouted(t *testing.T) {
 		t.Fatalf("after logout: %q %+v", ids, s)
 	}
 	// A session that ends during the fetch: the batch is dropped.
-	c := deezer.New("not-a-real-arl")
-	setTestClient(c)
-	loadEndless(flowSrc, 0, "1")
+	// The hook goes in before the queue can be refilled: the refiller goroutine
+	// may take a step of its own at any time, and with the plain fetch and a
+	// live session that step would rightly append.
 	endlessMu.Lock()
 	endlessFetch = func(cl *deezer.Client, src queue.Source, seed string) ([]deezer.Track, error) {
 		setTestClient(nil)
 		return f.fetch(cl, src, seed)
 	}
 	endlessMu.Unlock()
+	setTestClient(deezer.New("not-a-real-arl"))
+	loadEndless(flowSrc, 0, "1")
 	endlessStep()
 	if ids, _, _, _ := queueState(); ids != "1" {
 		t.Fatalf("a batch was appended after the session ended: %s", ids)
@@ -462,51 +464,6 @@ func TestEndlessMixSeeds(t *testing.T) {
 	}
 	if ids, _, _, _ := queueState(); !strings.HasPrefix(ids, "20,21,") || len(ids) < 10 {
 		t.Fatalf("artist mix was not continued: %s", ids)
-	}
-}
-
-// Party mode has its own Flow fill. While a party is active the refiller does
-// not fetch and the source is cleared, so a batch is appended once, not twice.
-func TestEndlessNotDoubledInPartyMode(t *testing.T) {
-	h, f, advance := endlessTest(t)
-	loadEndless(flowSrc, 0, "1")
-	if code, body := webDo(t, h, "POST", "/api/party", `{"rules":{"flowFill":false}}`); code != 200 {
-		t.Fatalf("create party: %d %v", code, body)
-	}
-	t.Cleanup(func() { webDo(t, h, "DELETE", "/api/party", "") })
-	endlessStep()
-	if ids, _, s, _ := queueState(); ids != "1" || s.Endless() || f.count() != 0 {
-		t.Fatalf("party active: queue %s source %+v fetches %v", ids, s, f.calls)
-	}
-	// The party's own fill: one batch, deduped against the queue.
-	loadEndless(flowSrc, 0, "1", "2")
-	f.set(func() { f.batches = [][]deezer.Track{tracksOf("2", "3", "4")} })
-	e := &webEngine{}
-	got, err := e.AppendFlow()
-	if err != nil || strings.Join(got, ",") != "3,4" {
-		t.Fatalf("AppendFlow: %v %v", got, err)
-	}
-	advance(time.Hour)
-	endlessStep()
-	if ids, _, s, _ := queueState(); ids != "1,2,3,4" || s.Endless() || f.count() != 1 {
-		t.Fatalf("after the party fill: queue %s source %+v fetches %v", ids, s, f.calls)
-	}
-	// Flow with nothing new must not stall the party: old tracks come back.
-	queueMu.Lock()
-	engineQ.SetIndex(3)
-	queueMu.Unlock()
-	f.set(func() { f.batches = [][]deezer.Track{tracksOf("1", "2", "4")} })
-	if got, err = e.AppendFlow(); err != nil || strings.Join(got, ",") != "1,2" {
-		t.Fatalf("AppendFlow with a stale Flow: %v %v", got, err)
-	}
-	// A queued party entry also takes the queue over.
-	setTestClient(nil) // EnsureNext then uses the party's own metadata, no lookup
-	loadEndless(flowSrc, 0, "1")
-	if err := e.EnsureNext(partyTrack(deezer.Track{ID: "60"})); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, s, _ := queueState(); s.Endless() {
-		t.Fatal("EnsureNext kept the endless source")
 	}
 }
 
@@ -642,22 +599,8 @@ func TestEndlessMoreWhenThereIsNoMore(t *testing.T) {
 	endlessFetch = f.fetch
 	endlessMu.Unlock()
 
-	// A party owns the queue: no fetch, and the source ends.
-	loadEndless(flowSrc, 0, seqIDs("p", endlessLowWater+5)...)
-	if code, body := webDo(t, h, "POST", "/api/party", `{"rules":{"flowFill":false}}`); code != 200 {
-		t.Fatalf("create party: %d %v", code, body)
-	}
-	t.Cleanup(func() { webDo(t, h, "DELETE", "/api/party", "") })
-	fetches := f.count()
-	if added, reason, _, _ := morePost(t, h); added != 0 || reason != "not_endless" || f.count() != fetches {
-		t.Fatalf("party: added %d reason %q fetches %v", added, reason, f.calls)
-	}
-	if _, _, s, _ := queueState(); s.Endless() {
-		t.Fatal("the request kept the endless source during a party")
-	}
-	webDo(t, h, "DELETE", "/api/party", "")
-
 	// Logged out: 401, like the other routes that need the session.
+	fetches := f.count()
 	setTestClient(nil)
 	loadEndless(flowSrc, 0, "1")
 	if code, _ := webDo(t, h, "POST", "/api/queue/more", ""); code != 401 {

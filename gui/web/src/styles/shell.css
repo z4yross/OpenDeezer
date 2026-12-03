@@ -17,6 +17,38 @@
   white-space: nowrap;
 }
 
+/*
+ * The logo's two materials over the letters: a soft gradient of the cover's
+ * three inks (placed as in the mark: warm at the right, amber at the top,
+ * blue at the bottom) and film grain over everything in the backdrop. Both sit
+ * under the glass sheets, so text never runs on them directly.
+ */
+.backdrop::before {
+  content: '';
+  position: absolute;
+  inset: -12%;
+  /* Each ink is placed away from the rows that usually carry it, so it has other colours to melt into. */
+  background:
+    radial-gradient(50% 56% at 96% 62%, color-mix(in oklab, var(--ink-3) var(--backdrop-wash), transparent), transparent 72%),
+    radial-gradient(44% 46% at 6% 8%, color-mix(in oklab, var(--ink-2) var(--backdrop-wash), transparent), transparent 72%),
+    radial-gradient(48% 50% at 22% 100%, color-mix(in oklab, var(--ink-1) var(--backdrop-wash), transparent), transparent 72%);
+  filter: blur(40px);
+  /* Over the letters, colour only: the inks bleed across the rows and the stripes melt into one gradient, the dark gaps stay dark. */
+  mix-blend-mode: color;
+  z-index: 1;
+}
+
+.backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.75' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  2.4 0 0 0 -.9'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23g)'/%3E%3C/svg%3E");
+  background-size: 240px 240px;
+  mix-blend-mode: overlay;
+  opacity: var(--backdrop-grain);
+  z-index: 2;
+}
+
 /* Rows span the window; each word is centred on its row and sized in Backdrop.tsx. */
 .backdrop-row {
   position: absolute;
@@ -279,7 +311,7 @@
   display: none;
 }
 
-/* "Phone & party" is spelled out wherever the bar has room; only a cramped bar falls back to the icon. */
+/* "Remote" is spelled out wherever the bar has room; only a cramped bar falls back to the icon. */
 .chip-text {
   display: none;
 }
@@ -826,7 +858,7 @@
   }
 }
 
-/* ---------- pages outside the shell: login and party guest ---------- */
+/* ---------- pages outside the shell: login, joining, not connected ---------- */
 
 .solo {
   position: relative;
@@ -841,7 +873,7 @@
   overflow-y: auto;
 }
 
-/* Sign-in with the link to Phone & party under it: the link stays under the card instead of drifting down the page. */
+/* Sign-in with the link to Remote under it: the link stays under the card instead of drifting down the page. */
 .solo:has(> .pp-gate-link) {
   align-content: start;
 }
@@ -851,12 +883,6 @@
   .solo {
     padding-top: max(14px, var(--safe-top));
   }
-}
-
-.solo.is-guest {
-  align-items: stretch;
-  padding: max(14px, var(--safe-top)) max(10px, var(--safe-right)) max(10px, var(--safe-bottom))
-    max(10px, var(--safe-left));
 }
 
 /* ---------- scrollbar inside the rounded sheet ---------- */
@@ -943,4 +969,87 @@
   padding: 6px 12px 2px;
   font-size: 0.8em;
   opacity: 0.7;
+}
+
+/* ---------- who is listening (Deezer Family profiles) ---------- */
+
+.profile-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--glass-chip);
+  object-fit: cover;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.profile-chip {
+  padding: 5px 12px 5px 6px;
+}
+
+.profile-chip-name {
+  max-width: 12ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chip-menu > .profile-option,
+.profile-list > .profile-option {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  padding: 7px 12px;
+  border-radius: var(--radius-row);
+  text-align: left;
+}
+
+.profile-option > span:last-child {
+  display: grid;
+  min-width: 0;
+}
+
+.profile-option b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-option:disabled {
+  cursor: default;
+}
+
+.profile-option:disabled:not(.is-on) {
+  opacity: 0.5;
+}
+
+.profile-option.is-on .profile-avatar {
+  background: rgba(0, 0, 0, 0.16);
+}
+
+/* The same list as a row of Settings > Account: the options sit under the text, full width. */
+.profile-setting {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.profile-list {
+  display: grid;
+  gap: 2px;
+}
+
+.profile-list > .profile-option:hover:not(:disabled) {
+  background: var(--glass-chip);
+}
+
+.profile-list > .profile-option.is-on {
+  background: var(--primary);
+  color: var(--on-light);
+}
+
+.profile-list small {
+  color: inherit;
+  opacity: 0.75;
 }
