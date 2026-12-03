@@ -706,11 +706,24 @@ Mixes {
   "mixes": [Mix, …],              // oldest first
   "profiles": [MixProfile, …],    // the Family profiles that can be a lane
   "suggestion": Mix | null,       // a first mix to offer while none is saved
-  "import": MixImport | null      // what the last Spotify import suggested
+  "import": MixImport | null,     // what the last Spotify import suggested
+  "playing": MixPlaying | null    // how the lanes of the mix the queue plays are doing
 }
 
 MixProfile {"id","name","picture","label","hidden"}
 MixImport  {"source":"spotify","at","lanes":[MixLane],"artists","tracks","unmatched"}
+MixPlaying {"mixId","lanes":[MixLaneStatus]}  // in the mix's lane order
+
+MixLaneStatus {
+  "id": "l1", "label": "Chill",
+  "state": "idle|loading|ok|empty|filtered|repeats|failed",
+  "fetched": 25,                  // tracks the last fetch returned
+  "kept": 23,                     // of those, left by Not for me and the versions preference
+  "added": 20,                    // of those, new to the mix
+  "waiting": 31,                  // tracks waiting in the lane for the next refills
+  "error": "…",                   // state failed only
+  "at": "…"                       // RFC 3339, UTC: when the last fetch ended; absent before it
+}
 ```
 
 - **Lanes.** `flow` is the listener's own Flow (at most one per mix).
@@ -726,13 +739,18 @@ MixImport  {"source":"spotify","at","lanes":[MixLane],"artists","tracks","unmatc
   versions preference apply as for Flow. Every queued track carries
   `"lane":"<label>"`.
 - **Fetching.** `play` fetches the first lane only and starts with a few of
-  its tracks; the other lanes are fetched in the background, 2 s apart. Every
+  its tracks; the other lanes are fetched in the background, 0.5 s apart and
+  at most 4 at a time. Until each of them has answered once, a refill hands
+  out at most 3 tracks and does not fetch again a lane that still has tracks
+  waiting, so the queue does not fill up from the first lanes. Every
   refill after that fetches only the lane with the least waiting for its
   weight, under the same 2 s gap and back-off as any endless source. A lane
   that fails is left out for a minute; a lane whose fetches add nothing (all
   on the Not for me list, or only repeats) rests for a few refills. The
   others keep playing: the 3-in-a-row rule gives way when no other lane has
-  a track to offer.
+  a track to offer. Each lane's fetch result is logged (`flow mix: lane
+  "…" ok|empty|filtered|repeats: fetched …`, again on a change and at most
+  every 10 minutes otherwise) and reported in `Mixes.playing`.
 - **Not learning.** Tracks of a mix saved with `"learn": false` keep that
   (`"noLearn": true` on the queue row) even if the mix is edited or deleted
   before they play. Whether a track is reported and recorded is decided when

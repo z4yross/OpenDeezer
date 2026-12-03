@@ -85,6 +85,41 @@ type Mixes struct {
 	// Suggestion is a first mix to offer while none is saved; null then.
 	Suggestion *Mix       `json:"suggestion"`
 	Import     *MixImport `json:"import"`
+	// Playing is how the lanes of the mix the queue plays are doing; null
+	// when the queue plays no mix.
+	Playing *MixPlaying `json:"playing"`
+}
+
+// States of a lane of the playing mix (MixLaneStatus.State).
+const (
+	LaneIdle     = "idle"     // not fetched yet
+	LaneLoading  = "loading"  // a fetch is in flight
+	LaneOK       = "ok"       // the last fetch brought new tracks
+	LaneEmpty    = "empty"    // the source returned no tracks
+	LaneFiltered = "filtered" // every track was dropped by "not for me" or the versions preference
+	LaneRepeats  = "repeats"  // only tracks the mix already had
+	LaneFailed   = "failed"   // the fetch failed; retried later
+)
+
+// MixPlaying is the state of each lane of the mix the queue plays.
+type MixPlaying struct {
+	MixID string          `json:"mixId"`
+	Lanes []MixLaneStatus `json:"lanes"`
+}
+
+// MixLaneStatus is one lane's last fetch: what the source returned
+// (Fetched), what the filters kept (Kept), what was new to the mix (Added),
+// and how many tracks wait in the lane for the next refills (Waiting).
+type MixLaneStatus struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	State   string `json:"state"`
+	Fetched int    `json:"fetched"`
+	Kept    int    `json:"kept"`
+	Added   int    `json:"added"`
+	Waiting int    `json:"waiting"`
+	Error   string `json:"error,omitempty"`
+	At      string `json:"at,omitempty"` // RFC 3339, UTC: when the last fetch ended
 }
 
 // MixProfilePatch is the body of PATCH /api/mixes/profiles/{id}.
