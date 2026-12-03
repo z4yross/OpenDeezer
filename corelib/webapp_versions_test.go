@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/audio"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/config"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/queue"
@@ -231,6 +232,133 @@ func TestVersionsAddAppliesToTheQueue(t *testing.T) {
 	}
 	if ids, _, _, _ := queueState(); ids != "c1,b2,x3" {
 		t.Errorf("finite queue = %s", ids)
+	}
+}
+
+// swapPlayer stands in for the audio player of versionReplaceCurrent.
+type swapPlayer struct {
+	state   audio.State
+	fail    bool
+	started []string
+	halted  int
+}
+
+func fakeSwapPlayer(t *testing.T) *swapPlayer {
+	t.Helper()
+	sp := &swapPlayer{state: audio.Playing}
+	prevState, prevStart, prevHalt := versionPlayerState, versionStart, versionHalt
+	versionPlayerState = func() audio.State { return sp.state }
+	versionStart = func(tr deezer.Track) bool {
+		if sp.fail {
+			return false
+		}
+		sp.started = append(sp.started, tr.ID)
+		setCurrentTrack(tr)
+		return true
+	}
+	versionHalt = func() { sp.halted++; sp.state = audio.Stopped }
+	t.Cleanup(func() {
+		versionPlayerState, versionStart, versionHalt = prevState, prevStart, prevHalt
+		dropPendingResume()
+		setCurrentTrack(deezer.Track{})
+		loadTracks(queue.Source{}, 0)
+	})
+	return sp
+}
+
+// "Prefer the original" picked from the menu of the playing track: the
+// playing row becomes the preferred recording, which starts; the rest of
+// the queue (a finite one too) stays as it was.
+func TestVersionsReplaceSwapsThePlayingTrack(t *testing.T) {
+	f := versionTest(t)
+	sp := fakeSwapPlayer(t)
+	f.known(cohen, buckley, cale)
+	u0, u1 := rich("u0", "alb", "a1"), rich("u1", "alb", "a1")
+	loadTracks(queue.Source{}, 1, u0, buckley, u1)
+	setCurrentTrack(buckley)
+	_, _, _, before := queueState()
+
+	body := f.put(t, `{"trackId":"b2","mode":"prefer","preferId":"c1","replace":"engine"}`)
+	if body["replaced"] != true || body["replacement"].(map[string]any)["id"] != "c1" {
+		t.Fatalf("answer: %v", body)
+	}
+	if ids, index, _, after := queueState(); ids != "u0,c1,u1" || index != 1 || after == before {
+		t.Errorf("queue = %s at %d, want u0,c1,u1 at 1 (a new version)", ids, index)
+	}
+	if strings.Join(sp.started, ",") != "c1" || currentTrack().ID != "c1" {
+		t.Errorf("started %v, playing %s", sp.started, currentTrack().ID)
+	}
+
+	// "Prefer this version" on what plays now: nothing to swap.
+	body = f.put(t, `{"trackId":"c1","mode":"prefer","replace":"engine"}`)
+	if body["replaced"] != nil || body["replacement"] != nil || len(sp.started) != 1 {
+		t.Errorf("prefer this version: %v", body)
+	}
+
+	// Without "replace" (another client), the playing track stays.
+	loadTracks(queue.Source{}, 0, buckley, u1)
+	setCurrentTrack(buckley)
+	body = f.put(t, `{"trackId":"b2","mode":"prefer","preferId":"c1"}`)
+	if ids, _, _, _ := queueState(); ids != "b2,u1" || body["replaced"] != nil || body["replacement"] != nil {
+		t.Errorf("without replace: queue %s, %v", ids, body)
+	}
+	// "answer": the caller plays the music (this browser, a Connect device); only the answer.
+	body = f.put(t, `{"trackId":"b2","mode":"prefer","preferId":"c1","replace":"answer"}`)
+	if ids, _, _, _ := queueState(); ids != "b2,u1" || body["replaced"] != nil || body["replacement"].(map[string]any)["id"] != "c1" {
+		t.Errorf("answer only: queue %s, %v", ids, body)
+	}
+	if code, _ := webDo(t, f.h, "POST", "/api/versions", `{"trackId":"b2","mode":"prefer","replace":"yes"}`); code != 400 {
+		t.Errorf("bad replace: %d, want 400", code)
+	}
+
+	// The new recording cannot be started: the row goes back, the old one plays on.
+	sp.fail = true
+	body = f.put(t, `{"trackId":"b2","mode":"prefer","preferId":"c1","replace":"engine"}`)
+	if ids, _, _, _ := queueState(); ids != "b2,u1" || body["replaced"] != nil || currentTrack().ID != "b2" {
+		t.Errorf("failed start: queue %s, playing %s, %v", ids, currentTrack().ID, body)
+	}
+
+	// Stopped: what would replace it is said, nothing is swapped.
+	sp.fail, sp.state = false, audio.Stopped
+	body = f.put(t, `{"trackId":"b2","mode":"prefer","preferId":"c1","replace":"engine"}`)
+	if ids, _, _, _ := queueState(); ids != "b2,u1" || body["replaced"] != nil || body["replacement"] == nil {
+		t.Errorf("stopped: queue %s, %v", ids, body)
+	}
+}
+
+// "No covers" chosen while a cover plays, paused: the cover's row becomes
+// the songwriter's own recording, shown paused at the start; it opens on the
+// next play. The covers still to come in Flow go.
+func TestVersionsReplaceNoCoversPaused(t *testing.T) {
+	f := versionTest(t)
+	sp := fakeSwapPlayer(t)
+	sp.state = audio.Paused
+	f.known(cohen, buckley, cale)
+	f.results["Leonard Cohen / Hallelujah"] = []deezer.Track{bare(cohen)}
+	f.src.set(func() { f.src.err = errors.New("offline") })
+	loadTracks(flowSrc, 0, cale, rich("u1", "alb", "a1"), buckley)
+	setCurrentTrack(cale)
+
+	body := f.put(t, `{"trackId":"x3","mode":"noCovers","replace":"engine"}`)
+	if body["replaced"] != true || body["replacement"].(map[string]any)["id"] != "c1" || body["removed"] != float64(1) {
+		t.Fatalf("answer: %v", body)
+	}
+	es := body["entries"].([]any)
+	if len(es) != 1 || es[0].(map[string]any)["subtitle"] != "Leonard Cohen" {
+		t.Errorf("the entry keeps the original: %v", es)
+	}
+	if ids, index, src, _ := queueState(); ids != "c1,u1" || index != 0 || src != flowSrc {
+		t.Errorf("queue = %s at %d (%v), want c1,u1 at 0 from Flow", ids, index, src)
+	}
+	if len(sp.started) != 0 || sp.halted != 1 {
+		t.Errorf("paused: started %v, halted %d", sp.started, sp.halted)
+	}
+	code, st := webDo(t, f.h, "GET", "/api/player", "")
+	if tr, _ := st["track"].(map[string]any); code != 200 || st["state"] != "paused" || tr["id"] != "c1" || st["positionMs"] != float64(0) {
+		t.Errorf("player: %d %v", code, st)
+	}
+	if pr, ok := pendingResume(); !ok || pr.track.ID != "c1" || !pr.inQueue {
+		t.Errorf("pending %v %v: the next play opens the original", pr, ok)
 	}
 }
 

@@ -653,6 +653,11 @@ func (h *Handler) routes() {
 		if req.Mode == "noCovers" && req.PreferID != "" {
 			return nil, BadRequestf(`preferId goes with mode "prefer" only`)
 		}
+		switch req.Replace {
+		case "", ReplaceEngine, ReplaceAnswer:
+		default:
+			return nil, BadRequestf(`replace must be "engine" or "answer"`)
+		}
 		return e.VersionsAdd(req)
 	})
 	h.handle("PATCH /api/versions/{id}", func(r *http.Request) (any, error) {

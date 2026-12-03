@@ -294,16 +294,31 @@ type Versions struct {
 	Entries []VersionEntry `json:"entries"` // oldest first
 	Swapped int            `json:"swapped"`
 	Removed int            `json:"removed"`
+	// Replacement (POST with "replace") is the recording the new entry plays
+	// instead of the track it was made on; nil when that track stays.
+	// Replaced says the engine's own playing track was swapped for it.
+	Replacement *VersionTrack `json:"replacement,omitempty"`
+	Replaced    bool          `json:"replaced,omitempty"`
 }
 
 // VersionAddRequest is the body of POST /api/versions. TrackID is the track
 // the preference is made on; PreferID the recording to prefer (mode
-// "prefer"; absent means TrackID itself).
+// "prefer"; absent means TrackID itself). Replace asks what the entry plays
+// instead of TrackID (Versions.Replacement): with ReplaceEngine the
+// engine's playing track, when it is TrackID, is also swapped for it; with
+// ReplaceAnswer the caller swaps it where the music plays.
 type VersionAddRequest struct {
 	TrackID  string `json:"trackId"`
 	Mode     string `json:"mode"`
 	PreferID string `json:"preferId"`
+	Replace  string `json:"replace"`
 }
+
+// The values of VersionAddRequest.Replace ("" asks nothing).
+const (
+	ReplaceEngine = "engine"
+	ReplaceAnswer = "answer"
+)
 
 // VersionTrack is a recording as GET /api/tracks/{id}/versions reports it.
 type VersionTrack struct {

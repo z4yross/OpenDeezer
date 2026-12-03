@@ -232,6 +232,32 @@ func TestDecide(t *testing.T) {
 		}
 	}
 
+	// "No covers" chosen on a cover, the original known: the cover it was
+	// made on is one of the covers, the original artist is kept.
+	fromCover, err := NewEntry(ModeNoCovers, buckley, cohen)
+	if err != nil || fromCover.Subtitle != "Leonard Cohen" || len(fromCover.ArtistIDs) != 1 || fromCover.ArtistIDs[0] != "10" {
+		t.Fatalf("no covers from a cover: %+v %v", fromCover, err)
+	}
+	fromCover.Enabled = true
+	r = RulesFor(fromCover)
+	for _, tc := range []struct {
+		name string
+		t    deezer.Track
+		want Action
+	}{
+		{"the cover it was made on", buckley, Drop},
+		{"the original", cohen, Keep},
+		{"the original artist's live take", cohenLive, Keep},
+		{"another cover", cale, Drop},
+	} {
+		if got, _ := r.Decide(tc.t); got != tc.want {
+			t.Errorf("noCovers from a cover: %s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if _, err := NewEntry(ModeNoCovers, buckley, track("9", "Suzanne", "10", "Leonard Cohen", "Leonard Cohen")); err == nil {
+		t.Error("a recording of another song is refused")
+	}
+
 	// Same-artist tier only: an entry made where Deezer files no songwriter.
 	nin := track("40", "Hurt", "4", "Nine Inch Nails")
 	ninLive := track("41", "Hurt (Live)", "4", "Nine Inch Nails")

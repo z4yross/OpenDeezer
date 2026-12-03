@@ -27,7 +27,10 @@ package main
 // recognised, and "no covers" drops nothing.
 //
 // Changing the list applies to the upcoming rows of an endless queue: they
-// are replaced or taken out. The playing track is never skipped.
+// are replaced or taken out. The playing track is never skipped; a POST with
+// "replace":"engine" (the Versions menu of the playing track) swaps it in place for
+// the recording the new entry plays instead (versionReplaceCurrent), in any
+// queue.
 //
 // The list is per Deezer user: <config dir>/versions-<user id>.json.
 //
@@ -42,6 +45,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/audio"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/blocklist"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/config"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
@@ -412,9 +416,17 @@ func (e *webEngine) VersionsAdd(req webapi.VersionAddRequest) (webapi.Versions, 
 		return webapi.Versions{}, versionLookupErr(req.TrackID, err)
 	}
 	pref := src
-	if req.Mode == string(versions.ModePrefer) && req.PreferID != "" && req.PreferID != req.TrackID {
+	var original deezer.Track
+	switch {
+	case req.Mode == string(versions.ModePrefer) && req.PreferID != "" && req.PreferID != req.TrackID:
 		if pref, err = versionDescribe(c, req.PreferID); err != nil {
 			return webapi.Versions{}, versionLookupErr(req.PreferID, err)
+		}
+	case req.Mode == string(versions.ModeNoCovers):
+		// Made on a cover: the songwriters' own recording is the one kept,
+		// and the cover goes like the others.
+		if o, ok := versionOriginalOf(c, src); ok {
+			original, pref = o, o
 		}
 	}
 	entry, err := versions.NewEntry(versions.Mode(req.Mode), src, pref)
@@ -426,9 +438,21 @@ func (e *webEngine) VersionsAdd(req webapi.VersionAddRequest) (webapi.Versions, 
 	if err != nil {
 		return webapi.Versions{}, versionErr(err)
 	}
+	// The playing track first: the upcoming rows are then checked against it
+	// (a replacement already playing is not queued again).
+	var replacement *webapi.VersionTrack
+	replaced := false
+	if req.Replace != "" {
+		if with, ok := versionReplacement(c, saved, src, original); ok {
+			w := versionTrackWire(with)
+			replacement = &w
+			replaced = req.Replace == webapi.ReplaceEngine && versionReplaceCurrent(src.ID, with)
+		}
+	}
 	swapped, removed := versionApply(c, versions.RulesFor(saved))
 	out := versionBody(st)
 	out.Swapped, out.Removed = swapped, removed
+	out.Replacement, out.Replaced = replacement, replaced
 	return out, nil
 }
 
@@ -629,6 +653,153 @@ func versionOriginal(f *versionFinder, t deezer.Track) {
 	}
 }
 
+// versionLightAnswer works out the cheap part of a report and caches it
+// (unless a search failed): whether t is a cover of a song its songwriters
+// recorded themselves, and that recording. The finder is returned so a full
+// report can go on searching with it.
+func versionLightAnswer(c *deezer.Client, t deezer.Track, diag *webapi.VersionDiagnostics) (lightAnswer, *versionFinder) {
+	f := &versionFinder{c: c, diag: diag, seen: map[string]bool{}}
+	failed := len(diag.Errors)
+	versionOriginal(f, t)
+	light := lightAnswer{searches: append([]string(nil), diag.Searches...)}
+	own := versionTrackWire(t).ArtistID
+	for _, x := range versionCandidates(c, t, f.all, false, diag) {
+		if x.Original && x.ArtistID != own {
+			x := x
+			light.likely, light.original = string(versions.Cover), &x
+			break
+		}
+	}
+	if len(diag.Errors) == failed { // a failed search is asked again next time
+		versionLight.put(t.ID, light)
+	}
+	return light, f
+}
+
+// versionOriginalOf returns the songwriters' own recording of t's song when
+// t is a cover of it: the recording the report names as "original" (the same
+// lookups, the same cache). False when t is not known to be a cover, or that
+// recording cannot be read.
+func versionOriginalOf(c *deezer.Client, t deezer.Track) (deezer.Track, bool) {
+	if key := versions.SongKey(t.Name); key == "" || versions.Generic(key) || !t.ComposersKnown {
+		return deezer.Track{}, false
+	}
+	light, cached := versionLight.get(t.ID)
+	if !cached {
+		diag := webapi.VersionDiagnostics{}
+		light, _ = versionLightAnswer(c, t, &diag)
+	}
+	if light.likely != string(versions.Cover) || light.original == nil {
+		return deezer.Track{}, false
+	}
+	o, err := versionDescribe(c, light.original.ID)
+	if err != nil || o.ID == "" || versions.SongKey(o.Name) != versions.SongKey(t.Name) {
+		return deezer.Track{}, false
+	}
+	return o, true
+}
+
+// ---- swapping the playing track ----
+
+// What the swap needs from the audio player; variables so tests need no
+// audio device.
+var (
+	versionPlayerState = func() audio.State {
+		if p := curPlayer(); p != nil {
+			return p.State()
+		}
+		return audio.Stopped
+	}
+	// versionStart opens t's stream and plays it from the start.
+	versionStart = func(t deezer.Track) bool {
+		c, p := curClient(), curPlayer()
+		if c == nil || p == nil {
+			return false
+		}
+		return enginePlayResolved(c, p, t)
+	}
+	// versionHalt lets go of the paused stream (its listen is recorded).
+	versionHalt = func() {
+		if p := curPlayer(); p != nil {
+			noteTrackTransition(p)
+			p.Stop()
+		}
+	}
+)
+
+// versionReplaceCurrent swaps the playing track, when it is still oldID, for
+// t: the queue row is replaced in place (queue.ReplaceCurrent), so the rest
+// of the queue, its order, its source and the history stay. Playing (or
+// loading), t starts from the beginning; paused (or a restored session not
+// started yet), t is shown paused at 0:00 and opens on the next play, the way
+// a restored session does. A stopped player, an episode, or playback on
+// another device is left alone. When t cannot be started the row goes back
+// and the old track plays on. The usual state events follow.
+func versionReplaceCurrent(oldID string, t deezer.Track) bool {
+	if routedRemote() != nil || oldID == "" || t.ID == "" || t.ID == oldID {
+		return false
+	}
+	if playing, kind := currentTrackSnapshot(); playing.ID != oldID || kind != "" {
+		return false
+	}
+	_, restored := pendingResume()
+	state := versionPlayerState()
+	paused := restored || state == audio.Paused
+	if !paused && state != audio.Playing && state != audio.Loading {
+		return false
+	}
+	seq := playSeq.Add(1) // like any user play: an auto-advance in flight drops its result
+	queueMu.Lock()
+	old, _ := engineQ.Current()
+	ok := engineQ.ReplaceCurrent(oldID, t)
+	queueMu.Unlock()
+	if !ok {
+		return false
+	}
+	if paused {
+		versionHalt()
+		clearPreloadedTrack()
+		pendMu.Lock()
+		pending = &resumePending{track: t, seq: seq, inQueue: true}
+		pendMu.Unlock()
+		setCurrentTrack(t) // notifies
+		kickResume()
+		return true
+	}
+	if !versionStart(t) {
+		queueMu.Lock()
+		engineQ.ReplaceCurrent(t.ID, old)
+		queueMu.Unlock()
+		notifyControlState()
+		return false
+	}
+	kickResume()
+	return true
+}
+
+// versionReplacement is what entry plays instead of src, the track it was
+// made on: the preferred recording, or for "no covers" made on a cover the
+// songwriters' own recording (original, when known). False when src stays,
+// or the replacement cannot be read or is on the Not for me list.
+func versionReplacement(c *deezer.Client, entry versions.Entry, src, original deezer.Track) (deezer.Track, bool) {
+	act, e := versions.RulesFor(entry).Decide(src)
+	var with deezer.Track
+	switch act {
+	case versions.Swap:
+		p, err := versionDescribe(c, e.PreferID)
+		if err != nil {
+			return deezer.Track{}, false
+		}
+		with = p
+	case versions.Drop:
+		with = original
+	}
+	if with.ID == "" || with.ID == src.ID || blockStore(c).Rules().BlocksIdentity(with) {
+		return deezer.Track{}, false
+	}
+	return with, true
+}
+
 func (e *webEngine) TrackVersions(trackID string, candidates bool) (webapi.TrackVersions, error) {
 	c, err := session()
 	if err != nil {
@@ -684,20 +855,8 @@ func (e *webEngine) TrackVersions(trackID string, candidates bool) (webapi.Track
 	light, cached := versionLight.get(trackID)
 	var found []deezer.Track
 	if !cached || candidates {
-		f := &versionFinder{c: c, diag: &diag, seen: map[string]bool{}}
-		failed := len(diag.Errors)
-		versionOriginal(f, t)
-		light = lightAnswer{searches: append([]string(nil), diag.Searches...)}
-		for _, x := range versionCandidates(c, t, f.all, false, &diag) {
-			if x.Original && x.ArtistID != out.Track.ArtistID {
-				x := x
-				light.likely, light.original = string(versions.Cover), &x
-				break
-			}
-		}
-		if len(diag.Errors) == failed { // a failed search is asked again next time
-			versionLight.put(trackID, light)
-		}
+		var f *versionFinder
+		light, f = versionLightAnswer(c, t, &diag)
 		if candidates {
 			if len(t.Artists) > 0 {
 				f.search(t.Artists[0].Name, versions.BaseTitle(t.Name))

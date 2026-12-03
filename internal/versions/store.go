@@ -452,9 +452,14 @@ func (r Rules) Decide(t deezer.Track) (Action, Entry) {
 }
 
 // NewEntry builds the entry for src's song: with ModePrefer, pref is the
-// recording to play (src itself for "prefer this version"); with
-// ModeNoCovers pref is ignored. The artists of both are linked to the song,
-// and their songwriters, when known, make the song's.
+// recording to play (src itself for "prefer this version"). The artists of
+// both are linked to the song, and their songwriters, when known, make the
+// song's.
+//
+// With ModeNoCovers, pref is empty (or src) when src is an original: src's
+// artist is kept. A pref other than src says src is a cover and pref the
+// songwriters' own recording: pref's artist is kept and src's is not
+// linked, so src itself is one of the covers the entry drops.
 func NewEntry(mode Mode, src, pref deezer.Track) (Entry, error) {
 	key := SongKey(src.Name)
 	if !mode.Valid() || key == "" || src.ID == "" {
@@ -462,6 +467,17 @@ func NewEntry(mode Mode, src, pref deezer.Track) (Entry, error) {
 	}
 	e := Entry{Mode: mode, SongKey: key, Title: BaseTitle(src.Name)}
 	shown := src
+	if mode == ModeNoCovers && pref.ID != "" && pref.ID != src.ID {
+		if SongKey(pref.Name) != key {
+			return Entry{}, ErrInvalid
+		}
+		e.Composers = Names(append(append([]string{}, pref.Composers...), src.Composers...))
+		if id := mainID(pref); id != "" {
+			e.ArtistIDs = []string{id}
+		}
+		e.Subtitle, e.Image = pref.ArtistLine(), pref.ArtworkURL
+		return e, nil
+	}
 	if mode == ModePrefer {
 		if pref.ID == "" || SongKey(pref.Name) != key {
 			return Entry{}, ErrInvalid

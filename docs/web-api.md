@@ -801,7 +801,11 @@ VersionEntry {
   "subtitle": "Leonard Cohen · Live",    // the preferred (or the source) recording; left out when unknown
   "image": "https://cdn-images.dzcdn.net/…"
 }
-Versions { "version": 1764669600000, "entries": [VersionEntry], "swapped": 0, "removed": 0 }
+Versions {
+  "version": 1764669600000, "entries": [VersionEntry], "swapped": 0, "removed": 0,
+  "replacement": VersionTrack,           // POST with "replace" only, left out when the track stays
+  "replaced": true                       // left out when false
+}
 VersionTrack {
   "id", "title", "artistId", "artist", "album", "image", "durationMs",
   "version": "(Live)", "label": "live", "isrc": "…",
@@ -829,7 +833,7 @@ TrackVersions {
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | GET | `/api/versions` | | `Versions` |
-| POST | `/api/versions` | `{"trackId","mode","preferId"}` (`mode`: `prefer` or `noCovers`) | `Versions`. Sets the preference for the song of `trackId` (`preferId` absent: that track itself), switched on. An entry about the same song (same key, an artist or a songwriter in common) is replaced. `400` bad mode or id, `preferId` with `noCovers`, a `preferId` whose song key differs, or a full list (1000); `502` a track that cannot be read |
+| POST | `/api/versions` | `{"trackId","mode","preferId","replace"}` (`mode`: `prefer` or `noCovers`; `replace` optional: `engine` or `answer`) | `Versions`. Sets the preference for the song of `trackId` (`preferId` absent: that track itself), switched on. An entry about the same song (same key, an artist or a songwriter in common) is replaced. `400` bad mode or id, `preferId` with `noCovers`, a `preferId` whose song key differs, or a full list (1000); `502` a track that cannot be read |
 | PATCH | `/api/versions/{id}` | `{"enabled":bool}` | `Versions`; `404` unknown entry |
 | DELETE | `/api/versions/{id}` | | `Versions` ("any version" again); `404` unknown entry |
 | GET | `/api/tracks/{id}/versions` | `?candidates=0` | `TrackVersions`. Read-only. `502` when the track cannot be read at all |
@@ -842,7 +846,12 @@ TrackVersions {
   recently is dropped by the refiller's dedupe, like any repeat.
 - **noCovers.** Recordings of the song by other artists that share a
   songwriter are dropped. The artist the entry was made on, and a
-  songwriter's own recordings, still play.
+  songwriter's own recordings, still play. Made on a cover (the track's
+  `likely` would be `cover`, with an `original`: the same lookups and
+  cache as `GET /api/tracks/{id}/versions?candidates=0`), the original's
+  artist is the one kept instead, and the cover itself is dropped like the
+  others; `subtitle` names the original's artist. When no original is
+  found, the cover's artist is kept as before.
 - **Songwriters on demand.** A recommended track whose song key is the key of
   an entry and that came without `SNG_CONTRIBUTORS` is read once with
   `song.getData` (kept, 1000 tracks); other tracks cost nothing.
@@ -850,6 +859,29 @@ TrackVersions {
   to the upcoming rows of an endless queue: `swapped` rows got the preferred
   recording, `removed` rows went (covers, or a replacement already queued).
   The playing track and played rows stay; a finite queue is left alone.
+- **Replacing the playing track (`replace`).** The Versions menu of the
+  playing track sends it: `engine` when the engine plays the music,
+  `answer` when the browser plays it itself or controls a Connect device.
+  `replacement` is the recording the new entry
+  plays instead of `trackId`: the preferred recording (`prefer` with a
+  `preferId`), or the original (`noCovers` made on a cover); absent for
+  "prefer this version", when the track stays, or when the replacement
+  cannot be read or is on the Not for me list. With `engine`, when
+  `trackId` is the engine's playing song, it is swapped in place
+  (`replaced`): the queue row
+  is replaced, so the rest of the queue, its order, its source (Flow keeps
+  going) and the way back stay; this works in any queue, finite ones too.
+  Playing, the new recording starts from 0:00; paused (or a restored
+  session not started yet), it is shown paused at 0:00 and opens on the
+  next play. The usual `state` and queue events follow (queue `version`
+  changes), so every window and Connect controller follows. Nothing is
+  swapped while the engine's player is stopped, plays an episode, plays
+  something else by then, or while playback is routed to another device;
+  `replacement` is still answered. With `answer` only `replacement` is
+  answered: the web app swaps it in its own browser player, or on the
+  controlled Connect device with `queue_add` (`next`), `queue_jump` and
+  `queue_remove` (and `pause` when it was paused), one after the other. The
+  upcoming rows of the engine's endless queue are then handled as above.
 - **`GET /api/tracks/{id}/versions`** reads the track with `song.getData`.
   `likely` is `version` when it carries a version label, `cover` when it has
   songwriters, is not their own recording, and a search for a songwriter
