@@ -28,9 +28,15 @@ data class NowPlaying(
 
     /**
      * Another device plays the group's session while this one does not: the
-     * media session shows it, and the volume keys act on its volume.
+     * playback service runs, so that the volume keys reach that device.
      */
     val remoteActive: Boolean get() = remote?.playing?.isActive == true
+
+    /**
+     * Another device holds the group's session, playing or paused: play,
+     * pause and the volume act on it, where the session is.
+     */
+    val remoteHeld: Boolean get() = remote?.playing?.state.let { it == "playing" || it == "paused" || it == "loading" }
 }
 
 /** The Connect device that holds the group's session, and what it plays. */

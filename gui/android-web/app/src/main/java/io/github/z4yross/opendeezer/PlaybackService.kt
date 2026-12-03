@@ -63,13 +63,18 @@ class PlaybackService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
-    // While another Connect device plays the group's session, the media
-    // session shows that device and plays "remotely": its volume provider
-    // takes the phone's volume keys and the system's volume slider, and sends
-    // them to that device. Null while the session is local.
+    // While another Connect device holds the group's session (playing or
+    // paused), the media session shows that device and plays "remotely": its
+    // volume provider takes the phone's volume keys and the system's volume
+    // slider, and sends them to that device. Null while the session is local.
     private var remoteVolume: VolumeProviderCompat? = null
-    // When the volume was last changed here: until the device has had time to
-    // report it back, its older reports do not move the slider back.
+    // The other device as last shown, and when it was last missing from the
+    // state (0 while it is there): a report or two without it, between two
+    // tracks or while its link is rebuilt, does not end the remote session.
+    private var lastRemote: RemotePlayback? = null
+    private var remoteLostAt = 0L
+    // When the volume was last changed here. The engine reports the volume
+    // asked for until the device has answered; this covers the last poll.
     private var remoteVolumeSetAt = 0L
     // Keeps the CPU up for a moment after a command for the other device, so
     // that it leaves even with the screen off.
@@ -142,7 +147,8 @@ class PlaybackService : Service() {
         createChannel()
         session = MediaSessionCompat(this, "OpenDeezerWeb").apply {
             setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() = Engine.command("play")
+                // Remote: resume where the session is, not the hand-over of "play".
+                override fun onPlay() = if (remoteVolume != null) transport("resume") else Engine.command("play")
                 override fun onPause() = transport("pause")
                 override fun onSkipToNext() = transport("next")
                 override fun onSkipToPrevious() = transport("prev")
@@ -201,6 +207,7 @@ class PlaybackService : Service() {
         artLoader.shutdownNow()
         remoteVolume = null
         remoteKeys = null
+        lastRemote = null
         session?.release()
         session = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -215,7 +222,7 @@ class PlaybackService : Service() {
         setNoisyReceiver(st.isActive)
         lastState = st
         updateRemoteVolume(st)
-        val shown = st.remote?.takeIf { remoteVolume != null }?.playing ?: st
+        val shown = lastRemote?.takeIf { remoteVolume != null }?.playing ?: st
         lastShown = shown
         ensureArtwork(shown.artworkUrl)
         applyToSession(shown)
@@ -224,7 +231,7 @@ class PlaybackService : Service() {
         // controls (and no call is holding a paused track): let go of the
         // notification and of the process priority.
         val now = SystemClock.elapsedRealtime()
-        if (st.isActive || st.remoteActive || pausedByFocusLoss) {
+        if (st.isActive || (remoteVolume != null && shown.isActive) || pausedByFocusLoss) {
             idleSince = 0L
         } else if (idleSince == 0L) {
             idleSince = now
@@ -236,8 +243,7 @@ class PlaybackService : Service() {
 
     /**
      * A transport button of the media session: for this device's player, or
-     * for the other device's while the session shows it. Play is left out:
-     * the engine already sends it where the session is.
+     * for the other device's while the session shows it (remote-[name]).
      */
     private fun transport(name: String, arg: Long = 0) {
         if (remoteVolume != null) {
@@ -250,23 +256,37 @@ class PlaybackService : Service() {
 
     /**
      * Puts the media session on the other device's volume while that device
-     * plays the group's session ([NowPlaying.remoteActive]), and back on this
-     * device's media volume when it does not any more (this device plays, the
-     * other one stopped, Connect went away). Android sends the volume keys to
-     * the session that plays: with the session remote, they reach [remoteVolume].
+     * holds the group's session, playing or paused ([NowPlaying.remoteHeld]),
+     * and back on this device's media volume when it does not any more (this
+     * device plays, the other one stopped, Connect went away), after
+     * [REMOTE_GRACE_MS]. Android sends the volume keys to the session that
+     * plays: with the session remote, they reach [remoteVolume].
+     *
+     * While another app plays on this phone, the session stays local: shown
+     * as playing, it would take that app's media buttons and volume keys.
      */
     private fun updateRemoteVolume(st: NowPlaying) {
         val s = session ?: return
-        val remote = st.remote?.takeIf { st.remoteActive }
+        // Nothing of this app's plays when another device holds the session.
+        val otherAppPlays = audioManager?.isMusicActive == true
+        val remote = st.remote?.takeIf { st.remoteHeld && !otherAppPlays }
         val provider = remoteVolume
+        val now = SystemClock.elapsedRealtime()
         if (remote == null) {
-            if (provider != null) {
-                remoteVolume = null
-                remoteKeys = null
-                s.setPlaybackToLocal(AudioManager.STREAM_MUSIC)
+            if (provider == null) return
+            if (!st.isActive && !otherAppPlays) {
+                if (remoteLostAt == 0L) remoteLostAt = now
+                if (now - remoteLostAt < REMOTE_GRACE_MS) return
             }
+            remoteVolume = null
+            remoteKeys = null
+            lastRemote = null
+            remoteLostAt = 0L
+            s.setPlaybackToLocal(AudioManager.STREAM_MUSIC)
             return
         }
+        lastRemote = remote
+        remoteLostAt = 0L
         if (provider == null) {
             remoteVolume = object : VolumeProviderCompat(VOLUME_CONTROL_ABSOLUTE, VOLUME_MAX, remote.volume) {
                 override fun onAdjustVolume(direction: Int) {
@@ -275,7 +295,8 @@ class PlaybackService : Service() {
                         AudioManager.ADJUST_LOWER -> -VOLUME_STEP
                         else -> return
                     }
-                    main.post { setRemoteVolume(currentVolume + step) }
+                    // Read when it runs: presses in a row each start from the one before.
+                    main.post { remoteVolume?.let { setRemoteVolume(it.currentVolume + step) } }
                 }
 
                 override fun onSetVolumeTo(volume: Int) {
@@ -518,6 +539,7 @@ class PlaybackService : Service() {
         private const val VOLUME_MAX = 100
         private const val VOLUME_STEP = 5
         private const val VOLUME_ECHO_MS = 2500L
+        private const val REMOTE_GRACE_MS = 5000L
         private const val COMMAND_WAKE_MS = 10_000L
 
         /**
