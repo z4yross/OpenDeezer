@@ -138,3 +138,9 @@ button.connect-dev,
     grid-template-columns: minmax(0, 1fr) auto;
   }
 }
+
+/* "Invite friends to play on <device>", under the list on the phone app (components/Invite.tsx). */
+.connect-invite {
+  justify-self: start;
+  margin: 6px 0 2px 12px;
+}

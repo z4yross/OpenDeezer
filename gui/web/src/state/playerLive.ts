@@ -4,6 +4,7 @@
  * Between two engine reports the position runs on a local clock.
  */
 import { ApiError, api, isAbort } from '../api/client';
+import { connectError } from '../api/connect';
 import type { Anchor } from '../api/reduce';
 import { nextAnchor, positionAt, sleepLabel, viewOf } from '../api/reduce';
 import { acceptQueue, acceptQueueAnswer, afterMore } from '../api/sse';
@@ -202,6 +203,8 @@ function failed(error: unknown): void {
   if (isAbort(error)) return;
   // A lost session or a lost engine changes the whole screen; the session handles those.
   if (error instanceof ApiError && (error.unauthorized || error.unreachable)) return;
+  // An addition sent on to the device that plays (Connect) that did not get there.
+  if (error instanceof Error && error.message.startsWith('device_')) return notify(connectError(error));
   notify(error instanceof Error ? sentence(error.message) : 'That did not work.');
 }
 
