@@ -288,6 +288,9 @@ func shellRemoteState() *shellRemote {
 			Device:          p.Name,
 			Volume:          int(math.Round(math.Max(0, math.Min(1, st.Volume)) * 100)),
 		}
+		if v, ok := shellVolumeInFlight(); ok {
+			r.Volume = v
+		}
 		switch r.State {
 		case "playing", "paused", "loading", "error":
 		default:
@@ -330,6 +333,35 @@ func shellRemoteCommand(c connect.Command) error {
 	return n.Command(ctx, holder, c)
 }
 
+// shellRemoteTransport is the Connect command for a remote-* transport
+// command of the media session: remote-resume, remote-pause, remote-next,
+// remote-prev, or remote-seek with the position in arg.
+func shellRemoteTransport(name string, arg int64) connect.Command {
+	var c connect.Command
+	switch name {
+	case "remote-resume":
+		c.Name = connect.CmdResume
+	case "remote-pause":
+		c.Name = connect.CmdPause
+	case "remote-next":
+		c.Name = connect.CmdNext
+	case "remote-prev":
+		c.Name = connect.CmdPrev
+	case "remote-seek":
+		if arg < 0 {
+			arg = 0
+		}
+		c.Name = connect.CmdSeek
+		c.Args, _ = json.Marshal(map[string]int64{"positionMs": arg})
+	}
+	return c
+}
+
+// shellVolumeSettle is how long after the last volume sent the volume asked
+// here still stands for the device's: its answer carries its new state, but
+// a state message read before it may still be on its way.
+const shellVolumeSettle = time.Second
+
 // The volume asked for the device holding the session. Volume keys come
 // faster than a command's round trip: one command is on its way at a time,
 // and it carries the latest volume asked for; the ones in between are
@@ -338,6 +370,8 @@ var (
 	shellVolumeMu      sync.Mutex
 	shellVolumeTarget  = -1 // 0..100, -1 when nothing waits
 	shellVolumeSending bool
+	shellVolumeAsked   int       // the latest volume asked for, 0..100
+	shellVolumeDone    time.Time // when the sender last went idle
 	// shellVolumeSend sends one volume (0..1); tests replace it.
 	shellVolumeSend = func(v float64) error {
 		args, _ := json.Marshal(map[string]float64{"volume": v})
@@ -355,6 +389,7 @@ func shellRemoteVolume(v int64) {
 	}
 	shellVolumeMu.Lock()
 	shellVolumeTarget = int(v)
+	shellVolumeAsked = int(v)
 	if shellVolumeSending {
 		shellVolumeMu.Unlock()
 		return
@@ -369,6 +404,7 @@ func shellRemoteVolume(v int64) {
 			shellVolumeTarget = -1
 			if v < 0 {
 				shellVolumeSending = false
+				shellVolumeDone = time.Now()
 				shellVolumeMu.Unlock()
 				return
 			}
@@ -378,6 +414,18 @@ func shellRemoteVolume(v int64) {
 			}
 		}
 	}()
+}
+
+// shellVolumeInFlight is the volume asked for the device holding the session
+// while it is on its way (and for shellVolumeSettle after): the device's
+// reports until then are older than the keys pressed here.
+func shellVolumeInFlight() (int, bool) {
+	shellVolumeMu.Lock()
+	defer shellVolumeMu.Unlock()
+	if shellVolumeSending || (!shellVolumeDone.IsZero() && time.Since(shellVolumeDone) < shellVolumeSettle) {
+		return shellVolumeAsked, true
+	}
+	return 0, false
 }
 
 // shellStateJSON is shellState as ASCII-only JSON (see webshell.ASCIIJSON).
@@ -425,15 +473,11 @@ func shellCommand(name string, arg int64) bool {
 			withPlayerNotify(func(p *audio.Player) { p.SeekMS(arg) })
 		}
 	// From the media session while it shows another device's player
-	// (shellNowPlaying.Remote): to that device.
-	case "remote-pause", "remote-next", "remote-prev", "remote-seek":
-		c := connect.Command{Name: name[len("remote-"):]}
-		if name == "remote-seek" {
-			if arg < 0 {
-				arg = 0
-			}
-			c.Args, _ = json.Marshal(map[string]int64{"positionMs": arg})
-		}
+	// (shellNowPlaying.Remote): to that device. A resume there plays the
+	// session where it is (as the app's own play button, connectResume),
+	// instead of the hand-over of "play".
+	case "remote-resume", "remote-pause", "remote-next", "remote-prev", "remote-seek":
+		c := shellRemoteTransport(name, arg)
 		go func() {
 			if err := shellRemoteCommand(c); err != nil {
 				odlog.Info("shell: %s on the device holding the session: %v", c.Name, err)

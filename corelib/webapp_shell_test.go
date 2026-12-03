@@ -226,7 +226,12 @@ func TestShellRemoteVolumeCoalesces(t *testing.T) {
 		<-gate
 		return nil
 	}
-	t.Cleanup(func() { shellVolumeSend = prev })
+	t.Cleanup(func() {
+		shellVolumeSend = prev
+		shellVolumeMu.Lock()
+		shellVolumeDone = time.Time{}
+		shellVolumeMu.Unlock()
+	})
 
 	shellRemoteVolume(10)
 	if v := <-sent; v != 0.10 {
@@ -235,6 +240,10 @@ func TestShellRemoteVolumeCoalesces(t *testing.T) {
 	// Pressed while the first one is on its way: only the last one goes.
 	for _, v := range []int64{15, 20, 25, 150} {
 		shellRemoteVolume(v)
+	}
+	// Until it has gone, the volume asked for stands for the device's.
+	if v, ok := shellVolumeInFlight(); !ok || v != 100 {
+		t.Fatalf("volume in flight %v %v, want 100", v, ok)
 	}
 	gate <- struct{}{}
 	if v := <-sent; v != 1 {
@@ -251,6 +260,36 @@ func TestShellRemoteVolumeCoalesces(t *testing.T) {
 	shellVolumeMu.Unlock()
 	if sending {
 		t.Fatal("the sender did not stop once nothing waited")
+	}
+	shellVolumeMu.Lock()
+	shellVolumeDone = time.Now().Add(-shellVolumeSettle)
+	shellVolumeMu.Unlock()
+	if _, ok := shellVolumeInFlight(); ok {
+		t.Fatal("the volume asked for still stands once it has settled")
+	}
+}
+
+// o100: the media session's remote-* commands and their Connect commands.
+func TestShellRemoteTransport(t *testing.T) {
+	for _, c := range []struct {
+		name, want, args string
+		arg              int64
+	}{
+		{"remote-resume", connect.CmdResume, "", 0},
+		{"remote-pause", connect.CmdPause, "", 0},
+		{"remote-next", connect.CmdNext, "", 0},
+		{"remote-prev", connect.CmdPrev, "", 0},
+		{"remote-seek", connect.CmdSeek, `{"positionMs":61000}`, 61000},
+		{"remote-seek", connect.CmdSeek, `{"positionMs":0}`, -5},
+	} {
+		got := shellRemoteTransport(c.name, c.arg)
+		if got.Name != c.want || string(got.Args) != c.args {
+			t.Errorf("%s(%d) = %s %s, want %s %s", c.name, c.arg, got.Name, got.Args, c.want, c.args)
+		}
+	}
+	// Connect off: no other device holds the session, nothing is sent.
+	if err := shellRemoteCommand(connect.Command{Name: connect.CmdPause}); err == nil {
+		t.Error("a remote command was sent with no device holding the session")
 	}
 }
 
@@ -296,21 +335,45 @@ func TestShellRemoteHolder(t *testing.T) {
 		return v == 0.65
 	})
 
-	if !shellCommand("remote-pause", 0) {
-		t.Fatal("remote-pause was refused")
-	}
-	select {
-	case name := <-pp.commands:
-		if name != connect.CmdPause {
-			t.Fatalf("the phone got %q, want pause", name)
+	for _, c := range []struct{ name, want string }{
+		{"remote-pause", connect.CmdPause},
+		{"remote-resume", connect.CmdResume},
+		{"remote-next", connect.CmdNext},
+		{"remote-prev", connect.CmdPrev},
+		{"remote-seek", connect.CmdSeek},
+	} {
+		if !shellCommand(c.name, 1000) {
+			t.Fatalf("%s was refused", c.name)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the phone got no pause")
+		select {
+		case name := <-pp.commands:
+			if name != c.want {
+				t.Fatalf("%s: the phone got %q, want %q", c.name, name, c.want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the phone got nothing", c.name)
+		}
 	}
 
-	// Playing here: the keys are this device's again.
+	// Paused there: the session is still the phone's, shown paused.
+	pp.status.Store("paused")
+	phone.Publish()
+	wait(t, "the phone as the remote holder, paused", func() bool {
+		r := shellState().Remote
+		return r != nil && r.State == "paused"
+	})
+
+	// Playing here: the keys are this device's again, and what was meant for
+	// the other device is dropped.
 	here.Store(true)
 	if st := shellState(); st.Remote != nil {
 		t.Fatalf("a remote holder while this device plays: %+v", st.Remote)
+	}
+	shellCommand("remote-next", 0)
+	shellCommand("remote-volume", 10)
+	select {
+	case name := <-pp.commands:
+		t.Fatalf("the phone got %q with no session to control there", name)
+	case <-time.After(300 * time.Millisecond):
 	}
 }
