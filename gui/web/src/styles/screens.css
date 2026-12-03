@@ -174,7 +174,7 @@
    menu): the gaps and chips give up some room, the controls never shrink, and only the source's name gives way, cut
    at an ellipsis, so the track menu always stays on screen. */
 .flow-mobile .mobile-header {
-  gap: 8px;
+  gap: 6px;
   margin-bottom: 0;
 }
 
@@ -185,12 +185,18 @@
 /* The spacer pushes the controls right without a gap of its own on both sides. */
 .flow-mobile .mobile-header > .spacer {
   flex-shrink: 1;
-  margin-left: -8px;
+  margin-left: -6px;
 }
 
 .flow-mobile .mobile-header .chip {
-  padding-left: 11px;
-  padding-right: 11px;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+/* Search and the track menu are round buttons whose touch area reaches past their box (.icon-btn). Here the area
+   keeps to the box on the right, so the two areas only meet and the menu's ends at the header's edge. */
+.flow-mobile .mobile-header .icon-btn {
+  margin-right: 0;
 }
 
 .flow-mobile .mobile-header > .mobile-source {
