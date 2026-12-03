@@ -14,15 +14,31 @@
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/svg+xml" href="./logo.svg" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  </head>
+  <body>
     <!--
-      The start-up splash: the logo on the tile colour, centred, from the first
-      frame until the app has something to show (src/splash.ts takes it away).
-      Inline so it needs nothing else to load. The desktop window's start page
-      (corelib/desktop_main.go) and the Android app's first screen
-      (gui/android-web) draw the same logo at the same size and place, so the
-      hand-over from one to the next does not show.
+      The start-up splash, a poster in the app's own language: the name in
+      giant Big Shoulders letters bleeding off every edge, one ink per row as
+      on the backdrop, the logo's blobs drifting over them in colour blend,
+      film grain on the ground and the logo in the middle. It is drawn from the
+      first frame until the app has something to show (src/splash.ts takes it
+      away). Everything it needs is in this block, the font included (a data
+      URL put in at build time, see vite.config.ts), and the block is
+      self-contained between the splash:start and splash:end markers: the
+      desktop window's start page (corelib/desktop_main.go) serves the same
+      block from the built index.html, so the hand-over to this page does not
+      show. The Android app holds its system splash (the logo alone, at the
+      same size and place) until this page has drawn.
     -->
+    <!-- splash:start -->
     <style>
+      @font-face {
+        font-family: 'OpenDeezer Splash';
+        font-style: normal;
+        font-weight: 900;
+        font-display: block;
+        src: url(__SPLASH_FONT_URL__) format('woff2');
+      }
       html {
         background: #0b0a16;
       }
@@ -30,44 +46,104 @@
         position: fixed;
         inset: 0;
         z-index: 1000;
-        display: grid;
-        place-items: center;
-        background: #0b0a16;
-        transition: opacity 280ms ease-out;
+        overflow: hidden;
+        isolation: isolate;
+        /* Film grain on the ground, as on the app's backdrop; the letters stay clean. */
+        background:
+          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0.18 0 0 0 -0.06'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)'/%3E%3C/svg%3E")
+            0 0 / 220px 220px,
+          #0b0a16;
+        transition: opacity 320ms ease-out;
+        user-select: none;
         /* The desktop window has no title bar: it can be moved by the splash too. */
         --wails-draggable: drag;
-      }
-      #splash svg {
-        display: block;
-        /* 144 window pixels, also when a big screen zooms the UI (src/scale.ts): the size of the
-           mark in Android's system splash (the 54dp mark of the adaptive icon, drawn at 288dp). */
-        width: calc(144px / var(--ui-zoom, 1));
-        height: calc(144px / var(--ui-zoom, 1));
-        /* A start that takes a while breathes; a quick one never moves. */
-        animation: splash-breathe 2.4s ease-in-out 700ms infinite;
+        /* 1 except when a big screen zooms the UI (src/scale.ts): the logo keeps its window size. */
+        --splash-px: calc(1px / var(--ui-zoom, 1));
       }
       #splash.is-leaving {
         opacity: 0;
         pointer-events: none;
       }
+      /* The name, row after row; laid out by the script below once the font is there. */
+      .splash-words {
+        position: absolute;
+        inset: 0;
+        font-family: 'OpenDeezer Splash', Impact, sans-serif;
+        font-weight: 900;
+        line-height: 0.8;
+        letter-spacing: -0.012em;
+        text-transform: uppercase;
+        white-space: nowrap;
+        opacity: 0;
+      }
+      .splash-words.is-in {
+        opacity: 1;
+      }
+      /* Only a late font fades in; one that is there at once just is. */
+      .splash-words.is-late {
+        transition: opacity 600ms ease-out;
+      }
+      .splash-row {
+        position: absolute;
+        left: 0;
+        right: 0;
+      }
+      .splash-row span {
+        position: absolute;
+        left: 50%;
+        transform-origin: 50% 50%;
+      }
+      /* The logo's three blobs over the letters, colour blend only: the gaps stay dark. They drift while it loads. */
+      .splash-inks {
+        position: absolute;
+        inset: -20%;
+        background:
+          radial-gradient(42% 50% at 92% 12%, #3d39e0, transparent 70%),
+          radial-gradient(42% 50% at 10% 92%, #ff5a36, transparent 70%),
+          radial-gradient(38% 44% at 14% 14%, #ffb347, transparent 70%),
+          radial-gradient(38% 44% at 86% 88%, #ffb347, transparent 70%);
+        mix-blend-mode: color;
+        animation: splash-drift 9s ease-in-out infinite alternate;
+      }
+      #splash svg {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        display: block;
+        /* The app icon on the poster, on its own dark tile. Never under 144 window pixels: the size of the mark in
+           Android's system splash, which hands over to this on a phone. Larger on a large window. */
+        width: calc(clamp(144px, 22vmin, 260px) / var(--ui-zoom, 1));
+        height: calc(clamp(144px, 22vmin, 260px) / var(--ui-zoom, 1));
+        translate: -50% -50%;
+        filter: drop-shadow(0 calc(22 * var(--splash-px)) calc(48 * var(--splash-px)) rgba(0, 0, 0, 0.6));
+        /* A start that takes a while breathes; a quick one never moves. */
+        animation: splash-breathe 2.4s ease-in-out 700ms infinite;
+      }
+      @keyframes splash-drift {
+        to {
+          transform: translate(6%, -5%) rotate(8deg) scale(1.08);
+        }
+      }
+      /* Scale only: the icon's tile stays opaque over the letters. */
       @keyframes splash-breathe {
         50% {
-          opacity: 0.72;
-          transform: scale(0.97);
+          scale: 0.955;
         }
       }
       @media (prefers-reduced-motion: reduce) {
-        #splash {
+        #splash,
+        .splash-words.is-late {
           transition: none;
         }
+        .splash-inks,
         #splash svg {
           animation: none;
         }
       }
     </style>
-  </head>
-  <body>
-    <div id="splash" role="status" aria-label="OpenDeezer is starting">
+    <div id="splash" role="status" aria-label="Starting OpenDeezer">
+      <div class="splash-words" aria-hidden="true"></div>
+      <div class="splash-inks" aria-hidden="true"></div>
       <svg viewBox="0 0 240 240" aria-hidden="true">
         <defs>
           <clipPath id="splash-tile"><rect width="240" height="240" rx="54" /></clipPath>
@@ -79,6 +155,7 @@
           </filter>
         </defs>
         <g clip-path="url(#splash-tile)">
+          <rect width="240" height="240" fill="#0b0a16" />
           <g clip-path="url(#splash-clip)">
             <rect width="240" height="240" fill="#16132a" />
             <g filter="url(#splash-blur)">
@@ -91,6 +168,72 @@
         </g>
       </svg>
     </div>
+    <script>
+      // Lays the name out as the app's backdrop does (src/components/Backdrop.tsx): each row as wide as the window,
+      // rows stacked to cover it, centred. Runs once the font is there, and again when the window changes size.
+      (function () {
+        var splash = document.getElementById('splash');
+        var box = splash && splash.querySelector('.splash-words');
+        if (!box) return;
+        var words = ['Open', 'Deezer'];
+        var inks = ['#ff5a36', '#ffb347', '#3d39e0'];
+        var started = Date.now();
+        var em = null;
+        var shown = false;
+
+        function measure() {
+          var probe = document.createElement('span');
+          probe.style.cssText = 'position:absolute;visibility:hidden;font-size:200px';
+          box.appendChild(probe);
+          em = words.map(function (word) {
+            probe.textContent = word;
+            return Math.max(0.5, probe.offsetWidth / 200);
+          });
+          box.removeChild(probe);
+        }
+
+        function layout() {
+          var width = box.clientWidth;
+          var height = box.clientHeight;
+          if (!width || !height) return;
+          var base = Math.round(width * (width <= 700 ? 0.45 : 0.26));
+          var span = width * 1.04;
+          var rows = [];
+          var y = 0;
+          while (y < height + base * 0.4 && rows.length < 24) {
+            var size = Math.min(base * 1.7, Math.max(base * 0.6, span / em[rows.length % 2]));
+            rows.push({ top: y, size: size });
+            y += size * 0.795;
+          }
+          var offset = (height - y) / 2;
+          var html = '';
+          rows.forEach(function (row, i) {
+            var natural = em[i % 2] * row.size;
+            var scale = natural < span ? span / natural : 1;
+            html +=
+              '<div class="splash-row" style="top:' + (offset + row.top) + 'px;font-size:' + row.size + 'px">' +
+              '<span style="color:' + inks[i % 3] + ';transform:translateX(-50%) scaleX(' + scale + ')">' + words[i % 2] + '</span></div>';
+          });
+          box.innerHTML = html;
+        }
+
+        function show() {
+          if (shown) return;
+          shown = true;
+          measure();
+          layout();
+          box.className += Date.now() - started > 150 ? ' is-in is-late' : ' is-in';
+          if (typeof ResizeObserver !== 'undefined') new ResizeObserver(layout).observe(box);
+          else window.addEventListener('resize', layout);
+        }
+
+        if (document.fonts && document.fonts.load) document.fonts.load('900 100px "OpenDeezer Splash"', 'OPENDZR').then(show, show);
+        else show();
+        // A font that never answers does not keep the name away: the fallback face takes its place.
+        setTimeout(show, 1500);
+      })();
+    </script>
+    <!-- splash:end -->
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -1,9 +1,9 @@
 /**
- * The start-up splash: the logo drawn by index.html before any script runs.
- * It stays until the engine has answered (the screens then draw their own
- * loading skeletons) and goes with a short fade. In the Android app the
- * native first screen hands over to it; in the desktop window the start page
- * does (see index.html).
+ * The start-up splash: the poster index.html draws before the app's scripts
+ * run. It stays until the engine has answered (the screens then draw their
+ * own loading skeletons) and goes with a short fade. In the Android app the
+ * system splash hands over to it; in the desktop window the start page shows
+ * the same poster first (see index.html).
  */
 import type { Phase } from './state/session';
 
