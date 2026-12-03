@@ -26,6 +26,8 @@ import { useSyncExternalStore } from 'react';
 import { isMock } from '../api/config';
 import { edgeAt } from './edges';
 import type { Edge } from './edges';
+import { getSeeThrough, startSeeThrough, subscribeSeeThrough } from './seeThrough';
+import type { SeeThrough } from './seeThrough';
 
 interface HostWebView {
   postMessage(message: string): void;
@@ -202,6 +204,8 @@ export function startDesktopShell(): void {
   host = findHost();
   if (!host) return;
   document.documentElement.dataset.shell = 'desktop';
+  // Before the first paint, so a transparent window does not flash its opaque ground.
+  startSeeThrough(document.documentElement);
   // The host sets window.wails.flags.enableResize itself (off in full screen) and answers calls here.
   window.wails = { flags: { enableResize: true }, Callback: onCallback };
   listen();
@@ -225,6 +229,11 @@ function subscribe(listener: () => void): () => void {
 /** Whether the desktop window is maximised (false anywhere else). */
 export function useMaximised(): boolean {
   return useSyncExternalStore(subscribe, () => maximised);
+}
+
+/** Transparent mode of the window (see seeThrough.ts); always off outside the desktop app. */
+export function useSeeThrough(): SeeThrough {
+  return useSyncExternalStore(subscribeSeeThrough, getSeeThrough);
 }
 
 export const desktopWindow = {

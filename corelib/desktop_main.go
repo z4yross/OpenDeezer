@@ -74,9 +74,9 @@ var (
 	desktopInstanceID = "opendeezer-desktop-6f0b1d0e-7c1b-4f5e-9a55-2f1f5d0c9a31"
 )
 
-// desktopBG is the colour the window and the bootstrap page show until the UI
-// has painted: the tile of the logo, which the UI's start-up splash
-// (gui/web/index.html) is drawn on.
+// desktopBG is the ground of the bootstrap page until the UI has painted: the
+// tile of the logo, which the UI's start-up splash (gui/web/index.html) is
+// drawn on. The window itself has none (it can show through, see main).
 var desktopBG = [3]uint8{0x0b, 0x0a, 0x16}
 
 // splashStart and splashEnd mark the UI's start-up splash in its index.html
@@ -219,7 +219,7 @@ func main() {
 		Height:             820,
 		MinWidth:           400, // the mobile layout (up to 700) is usable down to here
 		MinHeight:          600,
-		BackgroundColour:   options.NewRGB(desktopBG[0], desktopBG[1], desktopBG[2]),
+		BackgroundColour:   options.NewRGBA(desktopBG[0], desktopBG[1], desktopBG[2], 0), // clear: each page paints its own ground (see Windows)
 		AssetServer:        &assetserver.Options{Handler: http.HandlerFunc(app.bootstrap)},
 		Logger:             wailsLog{},
 		LogLevelProduction: logger.WARNING,
@@ -236,6 +236,17 @@ func main() {
 		OnShutdown: func(context.Context) { app.stop() },
 		Windows: &windows.Options{
 			Theme: windows.Dark,
+			// Always able to show through: Windows takes these only when the
+			// window is created, so the UI's transparent mode
+			// (gui/web/src/desktop/seeThrough.ts) is a matter of the page's own
+			// backgrounds, switched without a restart. Off, the page paints an
+			// opaque ground and the window looks as it did. No system backdrop
+			// (Mica, acrylic): what is behind the window shows as it is. Before
+			// Windows 11 22H2 (Windows 10 included) Wails falls back to a blur
+			// behind the window, so there it shows blurred.
+			WebviewIsTransparent: true,
+			WindowIsTranslucent:  true,
+			BackdropType:         windows.None,
 			// Empty would be %APPDATA%\<exe name>; keep it with the rest.
 			WebviewUserDataPath: userData,
 		},

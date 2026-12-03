@@ -145,3 +145,69 @@ html[data-shell='desktop'] .topbar * {
 .win-btn.win-close:active {
   background-color: #a52317;
 }
+
+/* ---------- transparent window (src/desktop/seeThrough.ts) ----------
+ * The window is always created able to show through (corelib/desktop_main.go); these rules are the
+ * switch. The backdrop letters go, and --see-through (0 to 1) is how much is left of the ground and
+ * of the sheets' fill: 0 is fully clear, more is a flat scrim in the cover's tint. Faded letters
+ * over someone else's windows only read as smudges, so they do not fade with it. What carries
+ * meaning stays as it is: text, covers, icons, chips and buttons. Text and icons get a dark halo so
+ * they read over whatever the desktop puts behind them, white windows included. The splash
+ * (index.html) has its own opaque ground and stays a poster. */
+
+html[data-see-through] {
+  /* index.html paints the html element for the splash; the page takes over from here. */
+  background: transparent;
+}
+
+html[data-see-through] body {
+  background: color-mix(in srgb, var(--ground) calc(var(--see-through, 0) * 100%), transparent);
+}
+
+html[data-see-through] .backdrop {
+  display: none;
+}
+
+html[data-see-through] .sheet {
+  background: color-mix(in srgb, var(--glass) calc(var(--see-through, 0) * 100%), transparent);
+  /* The shadow of a sheet that is not there would be a dark smudge on the desktop. */
+  box-shadow: none;
+}
+
+html[data-see-through] #root {
+  text-shadow:
+    0 0 1px #000,
+    0 0 2px rgba(0, 0, 0, 0.9),
+    0 1px 4px rgba(0, 0, 0, 0.85),
+    0 0 14px rgba(0, 0, 0, 0.55);
+}
+
+html[data-see-through] #root svg {
+  filter: drop-shadow(0 0 1px #000) drop-shadow(0 1px 3px rgba(0, 0, 0, 0.75));
+}
+
+/* Dark text on a light fill has its contrast already; a dark halo would only blur it. */
+html[data-see-through] #root :is(.chip.is-on, .pill.is-primary, .tabs .is-on, .win-see-through[aria-pressed='true']) {
+  text-shadow: none;
+}
+
+html[data-see-through] #root :is(.chip.is-on, .pill.is-primary, .tabs .is-on, .win-see-through[aria-pressed='true']) svg {
+  filter: none;
+}
+
+/* The drag handle must stay findable over a bright desktop. */
+html[data-see-through] .win-handle {
+  background: rgba(255, 255, 255, 0.75);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+/* The window button of the mode shows when it is on. */
+.win-see-through[aria-pressed='true'],
+.win-see-through[aria-pressed='true']:hover {
+  background-color: var(--primary);
+  color: var(--on-light);
+}
+
+.setting-range:disabled {
+  opacity: 0.4;
+}
