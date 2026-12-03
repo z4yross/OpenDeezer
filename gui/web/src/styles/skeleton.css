@@ -1,0 +1,147 @@
+/*
+ * Loading skeletons (components/Skeleton.tsx). The shapes sit in the screens'
+ * own layout classes and only add a fill, so they take the room the content
+ * will take. Tokens only; the shine is off with reduced motion.
+ */
+
+.skeleton {
+  position: relative;
+  pointer-events: none;
+  user-select: none;
+  /* Data that comes within a moment never flashes a skeleton. */
+  animation: sk-in 240ms ease-out var(--skeleton-delay) both;
+}
+
+@keyframes sk-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Displays without specificity: a layout rule that hides a cell (a column dropped on a phone) still wins. */
+:where(.sk, .sk-line) {
+  display: block;
+}
+
+.sk,
+.sk-line::before {
+  background-color: var(--skeleton-fill);
+  background-image: linear-gradient(100deg, transparent 35%, var(--skeleton-shine) 50%, transparent 65%);
+  background-size: 300% 100%;
+  background-repeat: no-repeat;
+  background-position: 100% 0;
+  animation: sk-shine var(--skeleton-period) ease-in-out infinite;
+}
+
+@keyframes sk-shine {
+  to {
+    background-position: 0 0;
+  }
+}
+
+/* A line of text: as tall as the text it stands for, a rounded bar inside. */
+.sk-line {
+  position: relative;
+  max-width: 100%;
+  color: transparent;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.sk-line::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: max(0.62em, 8px);
+  translate: 0 -50%;
+  border-radius: 999px;
+}
+
+/* Headings get a squarer, slightly thinner bar: big type, not a pill. */
+h1.sk-line::before {
+  height: 0.6em;
+  border-radius: 0.14em;
+}
+
+.sk-cover {
+  flex: none;
+}
+
+.sk-cover.is-fluid {
+  width: 100%;
+  aspect-ratio: 1;
+}
+
+/* The row of a skeleton never takes the hover fill or the playing highlight. */
+.row.sk-row:hover {
+  background: none;
+}
+
+.sk-pill.is-icon {
+  display: inline-flex;
+}
+
+.sk-pill-icon {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
+.tabs .sk-tab {
+  display: flex;
+  justify-content: center;
+  padding: 8px 16px;
+  border-radius: var(--radius-tab);
+}
+
+.tabs-stretch .sk-tab {
+  flex: 1;
+  padding: 8px 10px;
+}
+
+.tabs .sk-tab.is-on {
+  background: var(--fill-1);
+}
+
+@media (pointer: coarse), (max-width: 700px) {
+  .tabs .sk-tab {
+    min-height: 40px;
+    align-items: center;
+  }
+}
+
+.sk-usage {
+  height: 88px;
+}
+
+/* Lyrics: the lines keep the view's own sizes; the bars stay quiet. */
+.sk-lyrics p {
+  margin-bottom: 0.5em;
+}
+
+/* Rows in a plain list outside a screen's own list (the history panel, Remote). */
+.row.sk-plain {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+
+  .sk,
+  .sk-line::before {
+    animation: none;
+    background-image: none;
+  }
+}
+
+.queue li.sk-row:hover {
+  background: none;
+}
+
+.sk-icon {
+  justify-self: center;
+}

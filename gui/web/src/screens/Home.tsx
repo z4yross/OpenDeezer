@@ -5,6 +5,7 @@ import { Link } from '../router';
 import { RoundPlay, TrackRow } from '../components/bits';
 import { Cover } from '../components/Cover';
 import { startStation } from '../components/shell';
+import { HomeSkeleton } from '../components/Skeleton';
 import { Empty, Loaded } from '../components/states';
 import { usePlayer } from '../state/player';
 
@@ -79,7 +80,7 @@ export function Home() {
   const home = useResource('home', (signal) => source.home(signal));
   return (
     <div className="home">
-      <Loaded resource={home} label="Loading Home">
+      <Loaded resource={home} skeleton={<HomeSkeleton />}>
         {(view) => (
           <>
             {view.keepGoing.length > 0 && (

@@ -8,8 +8,11 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
@@ -35,6 +38,41 @@ import java.util.Locale
 class MainActivity : Activity() {
 
     private var webView: WebView? = null
+
+    /**
+     * The start-up splash. Android draws the logo alone (the system splash
+     * from Android 12, the window background before it) and it stays until
+     * the page has drawn its first frame: the window's first draw is held
+     * until then. That frame is the page's own splash (gui/web/index.html),
+     * the full poster with the logo at the same size and place, which stays
+     * until the UI has its first data.
+     *
+     * Should the page not have drawn after [SPLASH_MAX_MS], the window draws
+     * anyway, with [cover] over the unpainted web view: the same logo on the
+     * same colour as the system splash (R.drawable.splash_window), until the
+     * page has drawn. So that case does not show a blank web view either.
+     */
+    private var pageDrawn = false
+    private val main = Handler(Looper.getMainLooper())
+
+    /** Lets the window draw even if the page never says it has (it always should: it is served from this process). */
+    private val pageLate = Runnable {
+        if (!pagePainted) {
+            val view = View(this).apply {
+                background = getDrawable(R.drawable.splash_window)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            cover = view
+            addContentView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        showPage()
+    }
+
+    /** The page has drawn its first frame. */
+    private var pagePainted = false
+
+    /** Over the web view only when the window had to draw before the page did (see [pageLate]). */
+    private var cover: View? = null
 
     /**
      * Sets the --shell-inset-* custom properties of the page to the current
@@ -63,6 +101,7 @@ class MainActivity : Activity() {
             view,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
+        holdSplash()
         view.loadUrl(info.url)
         askForNotifications()
     }
@@ -162,6 +201,11 @@ class MainActivity : Activity() {
             // as it exists, so that the first frame is already clear of the bars.
             override fun onPageCommitVisible(view: WebView, url: String?) {
                 if (insetScript.isNotEmpty()) view.evaluateJavascript(insetScript, null)
+                // The page's first frame is its own splash: the window can draw it.
+                pagePainted = true
+                cover?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                cover = null
+                showPage()
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -175,10 +219,40 @@ class MainActivity : Activity() {
                 (view.parent as? ViewGroup)?.removeView(view)
                 view.destroy()
                 webView = null
+                main.removeCallbacks(pageLate)
                 recreate()
                 return true
             }
         }
+    }
+
+    /** Keeps the system splash (or the window background) up until [showPage]. */
+    private fun holdSplash() {
+        val content = findViewById<View>(android.R.id.content)
+        content.viewTreeObserver.addOnPreDrawListener(
+            object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    if (!pageDrawn) return false
+                    content.viewTreeObserver.removeOnPreDrawListener(this)
+                    return true
+                }
+            },
+        )
+        if (Build.VERSION.SDK_INT >= 31) {
+            // The system splash fades into the page's poster instead of cutting to it.
+            splashScreen.setOnExitAnimationListener { splash ->
+                splash.animate().alpha(0f).setDuration(SPLASH_FADE_MS).withEndAction { splash.remove() }
+            }
+        }
+        main.postDelayed(pageLate, SPLASH_MAX_MS)
+    }
+
+    /** The page has drawn its first frame: let the window draw, once. */
+    private fun showPage() {
+        if (pageDrawn) return
+        pageDrawn = true
+        main.removeCallbacks(pageLate)
+        findViewById<View>(android.R.id.content)?.invalidate()
     }
 
     private fun showStartError() {
@@ -187,6 +261,8 @@ class MainActivity : Activity() {
             TextView(this).apply {
                 text = message
                 setTextColor(0xFFFFFFFF.toInt())
+                // Opaque: the window background behind it is the splash logo.
+                setBackgroundColor(getColor(R.color.app_background))
                 setTextIsSelectable(true)
                 fitsSystemWindows = true // the window is edge to edge
                 val pad = (24 * resources.displayMetrics.density).toInt()
@@ -240,6 +316,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(pageLate)
         webView?.let {
             (it.parent as? ViewGroup)?.removeView(it)
             it.destroy()
@@ -250,5 +327,7 @@ class MainActivity : Activity() {
 
     private companion object {
         const val PREF_ASKED_NOTIFICATIONS = "asked_notifications"
+        const val SPLASH_FADE_MS = 220L
+        const val SPLASH_MAX_MS = 5_000L
     }
 }

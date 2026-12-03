@@ -29,6 +29,7 @@ import { TunedOut } from './screens/TunedOut';
 import { player, useCurrentTrack, usePlayer } from './state/player';
 import { useSession } from './state/session';
 import { applyPhoneFx } from './phoneFx';
+import { hideSplash, splashCanLeave } from './splash';
 
 const loginBackdrop: BackdropContent = {
   id: 'login',
@@ -156,6 +157,11 @@ export function App() {
   const panelOpen = usePanelEntry();
 
   useGlobalKeys(route, bp === 'mobile');
+
+  // The start-up splash (index.html) stays until the engine has answered; the screens draw their own skeletons from there.
+  useEffect(() => {
+    if (splashCanLeave(phase)) hideSplash();
+  }, [phase]);
 
   // Old addresses (#/party, #/party/phone) land on the screen that replaced them.
   useEffect(() => {

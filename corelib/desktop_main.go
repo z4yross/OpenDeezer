@@ -30,12 +30,14 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -73,8 +75,55 @@ var (
 )
 
 // desktopBG is the colour the window and the bootstrap page show until the UI
-// has painted (the UI's theme-color, #0b0a24).
-var desktopBG = [3]uint8{0x0b, 0x0a, 0x24}
+// has painted: the tile of the logo, which the UI's start-up splash
+// (gui/web/index.html) is drawn on.
+var desktopBG = [3]uint8{0x0b, 0x0a, 0x16}
+
+// splashStart and splashEnd mark the UI's start-up splash in its index.html
+// (gui/web/index.html): a self-contained block of style, markup and script,
+// font included.
+const (
+	splashStart = "<!-- splash:start -->"
+	splashEnd   = "<!-- splash:end -->"
+)
+
+var (
+	splashOnce sync.Once
+	splashHTML string
+)
+
+// desktopSplash is the UI's start-up splash, taken from the embedded UI. The
+// bootstrap page shows it, so the window shows the same poster from its first
+// frame until the UI has its first data, across the hand-over to the loopback
+// server. Empty when the bundle has none: the page is then just desktopBG.
+func desktopSplash() string {
+	splashOnce.Do(func() {
+		static, err := webui.FS()
+		if err != nil {
+			return
+		}
+		page, err := fs.ReadFile(static, "index.html")
+		if err != nil {
+			return
+		}
+		splashHTML = splashBlock(string(page))
+	})
+	return splashHTML
+}
+
+// splashBlock returns the splash block of an index.html, markers included, or
+// "" when there is none.
+func splashBlock(page string) string {
+	start := strings.Index(page, splashStart)
+	if start < 0 {
+		return ""
+	}
+	end := strings.Index(page[start:], splashEnd)
+	if end < 0 {
+		return ""
+	}
+	return page[start : start+end+len(splashEnd)]
+}
 
 // desktopApp owns what main starts and the window callbacks stop.
 type desktopApp struct {
@@ -378,7 +427,8 @@ func (a *desktopApp) bootstrap(w http.ResponseWriter, r *http.Request) {
 // bootstrapPage is the page for the current state: the error, the redirect to
 // the UI, or a "starting" page that reloads itself.
 func (a *desktopApp) bootstrapPage() string {
-	head, body := `<meta http-equiv="refresh" content="1">`, `<p>Starting&hellip;</p>`
+	// Starting: the splash, and another try a second later.
+	head, body := `<meta http-equiv="refresh" content="1">`, desktopSplash()
 	if msg, _ := a.startErr.Load().(string); msg != "" {
 		head = ""
 		// The window has no title bar: the page can be dragged (the Wails
@@ -388,7 +438,7 @@ func (a *desktopApp) bootstrapPage() string {
 	} else if url, _ := a.target.Load().(string); url != "" {
 		// %q of a URL made of digits and dots is a valid JS string literal.
 		head = ""
-		body = fmt.Sprintf(`<script>location.replace(%q)</script>`, url)
+		body = desktopSplash() + fmt.Sprintf(`<script>location.replace(%q)</script>`, url)
 	}
 	return fmt.Sprintf(`<!doctype html><html lang="en"><head><meta charset="utf-8">%s<title>%s</title>`+
 		`<style>html{background:#%02x%02x%02x;color:#fff;font:16px system-ui,sans-serif;min-height:100%%;--wails-draggable:drag}`+

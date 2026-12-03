@@ -13,6 +13,7 @@ import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import type { IconName } from '../components/Icon';
 import { LyricsView, lyricsBadge, useLyrics } from '../components/panels';
+import { ChartsSkeleton, DownloadsSkeleton, HistorySkeleton, KeptSkeleton } from '../components/Skeleton';
 import { Empty, Loaded } from '../components/states';
 import { useSessionDownloads } from '../state/downloads';
 import { player, useCurrentTrack, usePlayer } from '../state/player';
@@ -23,11 +24,17 @@ import { useIsDevice } from '../state/session';
 /** Rows drawn at once in the liked list. "Play all" still plays the whole list. */
 const LIKED_SHOWN = 400;
 
+/** Whether the Kept tab that will open shows tiles (albums, playlists...) rather than rows. The engine opens on liked songs, the demo on albums. */
+function keptShowsTiles(tab: string | undefined): boolean {
+  if (tab === undefined) return isMock;
+  return tab !== 'liked' && tab !== 'downloads';
+}
+
 export function Kept({ tab }: { tab?: string }) {
   const kept = useResource('kept', (signal) => source.kept(signal));
   return (
     <div className="kept">
-      <Loaded resource={kept} label="Loading what you kept" rows={8}>
+      <Loaded resource={kept} skeleton={<KeptSkeleton grid={keptShowsTiles(tab)} />}>
         {(view) => <KeptTabs view={view} tab={tab} />}
       </Loaded>
     </div>
@@ -190,7 +197,7 @@ export function Charts() {
   const charts = useResource(`charts:${tab}`, (signal) => source.charts(tab, signal));
   return (
     <div className="charts">
-      <Loaded resource={charts} label="Loading charts" rows={8}>
+      <Loaded resource={charts} skeleton={<ChartsSkeleton />}>
         {(view) => {
           const active = view.tabs.includes(tab) ? tab : view.tabs[0];
           const ids = view.entries.map((entry) => entry.trackId);
@@ -252,7 +259,7 @@ export function History() {
   const history = useResource('history', (signal) => source.history(signal));
   return (
     <div className="history">
-      <Loaded resource={history} label="Loading history" rows={8}>
+      <Loaded resource={history} skeleton={<HistorySkeleton />}>
         {(view) => {
           const keep = (outcome: HistoryOutcome) => filter === 'all' || outcome === filter;
           const days = view.days
@@ -354,7 +361,7 @@ export function Downloads() {
   const downloads = useResource('downloads', (signal) => source.downloads(signal));
   return (
     <div className="downloads">
-      <Loaded resource={downloads} label="Loading downloads" rows={5}>
+      <Loaded resource={downloads} skeleton={<DownloadsSkeleton usage={isMock} />}>
         {(view) => (
           <>
             {view.usage && (
@@ -419,7 +426,8 @@ const moreLinks: { to: string; label: string; icon: IconName; note: string; comp
   { to: '/history', label: 'History', icon: 'history', note: 'Everything you played', computer: true },
   { to: '/downloads', label: 'Downloads', icon: 'download', note: isMock ? '14.6 GB' : 'Music on this computer', computer: true },
   { to: '/lyrics', label: 'Lyrics', icon: 'queue', note: 'For the playing track' },
-  { to: '/tuned-out', label: 'Not for me', icon: 'block', note: 'Songs, artists and genres kept out of Flow' },
+  // The list is the computer's: a joined device is not shown it (App.tsx sends /tuned-out to Home there).
+  { to: '/tuned-out', label: 'Not for me', icon: 'block', note: 'Songs, artists and genres kept out of Flow', computer: true },
   { to: '/remote', label: 'Remote', icon: 'phone', note: 'Your phone as a remote for this computer', computer: true },
   { to: '/settings', label: 'Settings', icon: 'eq', note: 'Sound, downloads, account' },
 ];

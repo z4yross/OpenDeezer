@@ -16,6 +16,10 @@
          the solid bars of the base theme: it shows Deezer's page, which
          cannot be told about the insets. -->
     <style name="Theme.OpenDeezerWeb.EdgeToEdge">
+        <!-- The start-up splash before Android 12 (from 12 on the system
+             splash shows the same logo); MainActivity holds the window's
+             first draw until the page has drawn its own. -->
+        <item name="android:windowBackground">@drawable/splash_window</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>

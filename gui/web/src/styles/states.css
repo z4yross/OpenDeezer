@@ -44,69 +44,6 @@
   white-space: nowrap;
 }
 
-.state-loading {
-  position: relative;
-  display: grid;
-  gap: 6px;
-}
-
-.state-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 7px 8px;
-  border-radius: var(--radius-row);
-}
-
-.state-row i {
-  flex: none;
-  width: 44px;
-  height: 44px;
-  border-radius: 10px;
-  background: var(--fill-1);
-}
-
-.state-row span {
-  display: grid;
-  gap: 8px;
-  flex: 1;
-}
-
-.state-row b,
-.state-row u {
-  display: block;
-  height: 10px;
-  border-radius: 5px;
-  background: var(--fill-1);
-}
-
-.state-row b {
-  width: min(42%, 260px);
-  background: var(--fill-2);
-}
-
-.state-row u {
-  width: min(26%, 160px);
-}
-
-.state-row i,
-.state-row b,
-.state-row u {
-  animation: state-pulse 1.5s ease-in-out infinite;
-}
-
-.state-row:nth-child(odd) i,
-.state-row:nth-child(odd) b,
-.state-row:nth-child(odd) u {
-  animation-delay: 0.18s;
-}
-
-@keyframes state-pulse {
-  50% {
-    opacity: 0.45;
-  }
-}
-
 /* ---------- outside the shell: connecting, engine not reachable ---------- */
 
 .gate-actions {

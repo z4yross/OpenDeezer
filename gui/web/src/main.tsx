@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { apiBase, engineOnly, fallBackToMock, isMock } from './api/config';
 import { startDesktopShell } from './desktop/shell';
 import { startScale } from './scale';
+import { SPLASH_MAX_MS, hideSplash } from './splash';
 import { ApiError, createHttp } from './api/http';
 import './entry';
 import './styles/fonts.css';
@@ -12,6 +13,7 @@ import './styles/shell.css';
 import './styles/screens.css';
 import './styles/poster.css';
 import './styles/states.css';
+import './styles/skeleton.css';
 import './styles/remote.css';
 import './styles/output.css';
 import './styles/desktop.css';
@@ -40,6 +42,8 @@ async function devFallback(): Promise<void> {
 }
 
 async function start(): Promise<void> {
+  // The splash never outstays a start that went wrong: App takes it away as soon as there is something to show.
+  window.setTimeout(hideSplash, SPLASH_MAX_MS);
   // Before anything is drawn: a big screen gets the whole UI zoomed (see scale.ts).
   startScale();
   await devFallback();

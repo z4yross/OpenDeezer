@@ -7,6 +7,7 @@ import { Link } from '../router';
 import { KeepToggle, TrackRow } from '../components/bits';
 import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
+import { AlbumSkeleton } from '../components/Skeleton';
 import { Empty, Loaded } from '../components/states';
 import { startDownload } from '../state/downloads';
 import { useIsDevice } from '../state/session';
@@ -29,7 +30,7 @@ export function Album({ id, kind = 'album' }: { id: string; kind?: 'album' | 'pl
   const view = useResource(id ? `${kind}:${id}` : null, (signal) => (kind === 'album' ? source.album(id, signal) : source.playlist(id, signal)));
   if (!id) return <NotFound what={kind} />;
   return (
-    <Loaded resource={view} label={`Loading ${kind}`} rows={8}>
+    <Loaded resource={view} skeleton={<AlbumSkeleton kind={kind} />}>
       {(data) => (data ? <AlbumView album={data} /> : <NotFound what={kind} />)}
     </Loaded>
   );

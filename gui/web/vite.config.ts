@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { defineConfig, loadEnv } from 'vite';
+import type { Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
 /** The commit this bundle is built from (short hash): the checkout's, else CI's, else "". */
@@ -22,6 +24,22 @@ function webBuild(env: Record<string, string>): string {
   return [release, commit(env)].filter(Boolean).join(' · ');
 }
 
+/**
+ * The start-up splash in index.html sets its giant letters in Big Shoulders Display. The font goes into the page
+ * itself as a data URL (__SPLASH_FONT_URL__), so the letters can be drawn from the first frame with nothing else to
+ * load, also on the desktop window's start page, which takes the splash from the built index.html.
+ */
+function splashFont(): Plugin {
+  const file = new URL('./public/fonts/big-shoulders-display-900-latin.woff2', import.meta.url);
+  return {
+    name: 'opendeezer-splash-font',
+    transformIndexHtml(html) {
+      const data = readFileSync(file).toString('base64');
+      return html.replaceAll('__SPLASH_FONT_URL__', `data:font/woff2;base64,${data}`);
+    },
+  };
+}
+
 // Relative base so the build can later be embedded (for example inside Wails).
 export default defineConfig(({ mode }) => {
   // An empty prefix loads every variable, from .env files and from the shell alike.
@@ -30,7 +48,7 @@ export default defineConfig(({ mode }) => {
   const engine = env.VITE_API_PROXY || 'http://127.0.0.1:7655';
   return {
     base: './',
-    plugins: [react()],
+    plugins: [react(), splashFont()],
     define: { __WEB_BUILD__: JSON.stringify(webBuild(env)) },
     // A second dev server on the same checkout (another port) needs its own dependency cache.
     cacheDir: env.VITE_CACHE_DIR || undefined,
