@@ -1,0 +1,294 @@
+// Package webapi exposes the OpenDeezer engine as a local JSON + SSE HTTP API
+// for the web UI. It is transport only: every feature is delegated to an
+// Engine, so the handler can be mounted on a plain loopback listener
+// (corelib --serve) or inside another host's asset server, and tested with a
+// fake engine.
+package webapi
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"strings"
+)
+
+// ErrNotLoggedIn is returned by Engine methods that need a Deezer session.
+// The handler maps it to 401.
+var ErrNotLoggedIn = errors.New("not logged in")
+
+// StatusError carries an explicit HTTP status for an engine error.
+type StatusError struct {
+	Code int
+	Err  error
+}
+
+func (e *StatusError) Error() string { return e.Err.Error() }
+func (e *StatusError) Unwrap() error { return e.Err }
+
+// BadRequest marks err as a caller mistake (400).
+func BadRequest(err error) error { return &StatusError{Code: http.StatusBadRequest, Err: err} }
+
+// BadRequestf is BadRequest with a formatted message.
+func BadRequestf(format string, args ...any) error { return BadRequest(fmt.Errorf(format, args...)) }
+
+// Upstreamf marks a failure of the engine or of Deezer whose message is safe
+// to show (502). Only use it with fixed, engine-authored text: anything built
+// from an underlying error must stay unclassified so it is answered with a
+// generic 500 and logged redacted.
+func Upstreamf(format string, args ...any) error {
+	return &StatusError{Code: http.StatusBadGateway, Err: fmt.Errorf(format, args...)}
+}
+
+// Login failure kinds (LoginError.Kind and AuthStatus.LoginError).
+const (
+	LoginExpired = "expired" // ARL invalid or expired: ask for a new one
+	LoginNetwork = "network" // Deezer unreachable: offer a retry
+	LoginOther   = "other"
+)
+
+// LoginError is the error type Engine.Login returns on a failed login. Its
+// message never contains the ARL.
+type LoginError struct {
+	Kind string
+	Msg  string
+}
+
+func (e *LoginError) Error() string { return e.Msg }
+
+// AuthStatus is the body of GET /api/auth/status and the `auth` SSE event.
+type AuthStatus struct {
+	LoggedIn bool `json:"loggedIn"`
+	// LoggingIn is true while a login (e.g. the startup auto-login from the
+	// stored ARL) is in flight.
+	LoggingIn bool `json:"loggingIn"`
+	// Account is the engine account object
+	// {userId,name,offer,canHq,canHifi,premium,loggedIn}, or null.
+	Account any `json:"account"`
+	// LoginError is the kind of the most recent failed login ("" when none).
+	LoginError string `json:"loginError"`
+}
+
+// SleepState describes the sleep timer.
+type SleepState struct {
+	Active      bool  `json:"active"`
+	EndOfTrack  bool  `json:"endOfTrack"`
+	RemainingMS int64 `json:"remainingMs"`
+}
+
+// PlayerState is the body of GET /api/player and the `state` SSE event.
+type PlayerState struct {
+	State       string  `json:"state"` // stopped | loading | playing | paused | error
+	PositionMS  int64   `json:"positionMs"`
+	DurationMS  int64   `json:"durationMs"`
+	Volume      float64 `json:"volume"` // 0..1
+	Format      string  `json:"format"` // raw stream format, e.g. "MP3_320"
+	FormatLabel string  `json:"formatLabel"`
+	IsPreview   bool    `json:"isPreview"` // 30 s preview (free-account fallback)
+	Repeat      string  `json:"repeat"`    // off | all | one
+	Shuffle     bool    `json:"shuffle"`
+	// Track is the now-playing item in the shared track wire shape, or null.
+	Track any `json:"track"`
+	// Kind is "track" or "episode" ("" when nothing is loaded).
+	Kind         string     `json:"kind"`
+	QueueIndex   int        `json:"queueIndex"` // -1 when the queue is empty
+	QueueLength  int        `json:"queueLength"`
+	QueueVersion uint64     `json:"queueVersion"` // bumped on queue content changes
+	Sleep        SleepState `json:"sleep"`
+	Error        string     `json:"error"` // last playback error when state == "error"
+}
+
+// PlayRequest is the body of POST /api/player/play. Exactly one source must be
+// set. Index is the start position for list sources (tracks, album, playlist).
+type PlayRequest struct {
+	TrackID     string          `json:"trackId"`
+	AlbumID     string          `json:"albumId"`
+	PlaylistID  string          `json:"playlistId"`
+	EpisodeID   string          `json:"episodeId"`
+	MixTrackID  string          `json:"mixTrackId"`
+	MixArtistID string          `json:"mixArtistId"`
+	Flow        bool            `json:"flow"`
+	Tracks      json.RawMessage `json:"tracks"` // array of wire tracks
+	Index       int             `json:"index"`
+	DurationMS  int64           `json:"durationMs"` // episodes: known duration
+}
+
+// ids returns the id-valued sources by JSON name.
+func (p PlayRequest) ids() map[string]string {
+	return map[string]string{
+		"trackId": p.TrackID, "albumId": p.AlbumID, "playlistId": p.PlaylistID,
+		"episodeId": p.EpisodeID, "mixTrackId": p.MixTrackID, "mixArtistId": p.MixArtistID,
+	}
+}
+
+// sources counts how many play sources the request names.
+func (p PlayRequest) sources() int {
+	n := 0
+	for _, s := range []string{p.TrackID, p.AlbumID, p.PlaylistID, p.EpisodeID, p.MixTrackID, p.MixArtistID} {
+		if s != "" {
+			n++
+		}
+	}
+	if p.Flow {
+		n++
+	}
+	if len(p.Tracks) > 0 && string(p.Tracks) != "null" {
+		n++
+	}
+	return n
+}
+
+// QueueAddRequest is the body of POST /api/queue/add: either a track id (the
+// engine fetches its metadata) or wire tracks. Next inserts right after the
+// playing row instead of appending.
+type QueueAddRequest struct {
+	TrackID string          `json:"trackId"`
+	Tracks  json.RawMessage `json:"tracks"` // one wire track object or an array
+	Next    bool            `json:"next"`
+}
+
+// Settings is the body of GET /api/settings.
+type Settings struct {
+	Quality      int    `json:"quality"` // 0 = MP3 128, 1 = MP3 320, 2 = FLAC
+	ReplayGain   bool   `json:"replayGain"`
+	Gapless      bool   `json:"gapless"`
+	CrossfadeMS  int    `json:"crossfadeMs"`
+	AdsDisabled  bool   `json:"adsDisabled"`
+	MediaCacheMB int    `json:"mediaCacheMb"`
+	DownloadDir  string `json:"downloadDir"`
+	AudioDevice  string `json:"audioDevice"` // "" = system default
+}
+
+// SettingsPatch is the body of PATCH /api/settings; absent keys are untouched.
+type SettingsPatch struct {
+	Quality      *int    `json:"quality"`
+	ReplayGain   *bool   `json:"replayGain"`
+	Gapless      *bool   `json:"gapless"`
+	CrossfadeMS  *int    `json:"crossfadeMs"`
+	AdsDisabled  *bool   `json:"adsDisabled"`
+	MediaCacheMB *int    `json:"mediaCacheMb"`
+	DownloadDir  *string `json:"downloadDir"`
+	AudioDevice  *string `json:"audioDevice"`
+}
+
+// Limits enforced by SettingsPatch.Validate.
+const (
+	MaxCrossfadeMS  = 12_000    // 12 s
+	MaxMediaCacheMB = 1_048_576 // 1 TiB
+	maxPathLen      = 1024
+)
+
+// Validate checks every field of the patch and normalizes DownloadDir to its
+// cleaned form. It returns a 400 StatusError on the first invalid field, so a
+// caller that validates before applying never applies half a patch.
+func (p *SettingsPatch) Validate() error {
+	if p.Quality != nil && (*p.Quality < 0 || *p.Quality > 2) {
+		return BadRequestf("quality must be 0, 1 or 2")
+	}
+	if p.CrossfadeMS != nil && (*p.CrossfadeMS < 0 || *p.CrossfadeMS > MaxCrossfadeMS) {
+		return BadRequestf("crossfadeMs must be between 0 and %d", MaxCrossfadeMS)
+	}
+	if p.MediaCacheMB != nil && (*p.MediaCacheMB < 0 || *p.MediaCacheMB > MaxMediaCacheMB) {
+		return BadRequestf("mediaCacheMb must be between 0 and %d", MaxMediaCacheMB)
+	}
+	if p.DownloadDir != nil {
+		dir := strings.TrimSpace(*p.DownloadDir)
+		if dir != "" { // "" resets to the default folder
+			if len(dir) > maxPathLen || strings.ContainsRune(dir, 0) || !filepath.IsAbs(dir) {
+				return BadRequestf("downloadDir must be an absolute path")
+			}
+			dir = filepath.Clean(dir)
+		}
+		p.DownloadDir = &dir
+	}
+	if p.AudioDevice != nil && (len(*p.AudioDevice) > maxPathLen || strings.ContainsRune(*p.AudioDevice, 0)) {
+		return BadRequestf("invalid audioDevice")
+	}
+	return nil
+}
+
+// Engine is everything the HTTP layer needs from the playback engine. Methods
+// returning `any` yield a JSON-marshalable value in the engine's own wire
+// shape (see docs/web-api.md); the handler passes it through unchanged.
+// Methods that need a session return ErrNotLoggedIn without one.
+type Engine interface {
+	// Auth. Login must never log, return or echo the ARL.
+	AuthStatus() AuthStatus
+	Login(arl string) error
+	Logout() error
+
+	// Browse.
+	Home() (any, error)
+	Flow() (any, error)
+	Charts() (any, error)
+	Search(query string) (any, error)
+	SearchPodcasts(query string) (any, error)
+	AlbumTracks(id string) (any, error)
+	PlaylistTracks(id string) (any, error)
+	Artist(id string) (any, error)
+	ArtistTop(id string) (any, error)
+	TrackMix(id string) (any, error)
+	ArtistMix(id string) (any, error)
+	PodcastEpisodes(id string) (any, error)
+	Lyrics(trackID string) (any, error)
+
+	// Library.
+	Favorites() (any, error)
+	FavoriteIDs() (any, error)
+	Playlists() (any, error)
+	SetFavorite(trackID string, liked bool) error
+	CreatePlaylist(title string) (any, error)
+	RenamePlaylist(id, title string) error
+	DeletePlaylist(id string) error
+	SetPlaylistTrack(playlistID, trackID string, present bool) error
+
+	// Local listening history.
+	HistoryRecent(limit int) (any, error)
+	HistoryStats(sinceDays int) (any, error)
+
+	// Downloads. kind is "track", "album", "playlist" (decoded files in the
+	// download folder) or "offline" (encrypted media-cache entry). Blocking.
+	Download(kind, id string) (any, error)
+
+	// Player.
+	PlayerState() PlayerState
+	Play(req PlayRequest) error
+	// Commands that act on the audio player return ErrNotLoggedIn while it
+	// does not exist yet (it is created by the first login) instead of
+	// silently doing nothing. Shuffle and repeat live on the queue and always
+	// apply.
+	Pause() error
+	Resume() error
+	TogglePause() error
+	Stop() error
+	Next() error
+	Prev() error
+	SeekTo(positionMS int64) error
+	SetVolume(v float64) error
+	SetShuffle(on bool)
+	SetRepeat(mode string) // off | all | one
+	SetSleepTimer(minutes int, endOfTrack bool) error
+	CancelSleepTimer() error
+
+	// Queue.
+	Queue() (any, error)
+	QueueSet(tracks json.RawMessage, index int) error
+	QueueAdd(req QueueAddRequest) error
+	QueueRemove(index int) error
+	QueueMove(from, to int) error
+	QueueJump(index int) error
+	QueueClear() error
+
+	// Audio and settings. UpdateSettings receives a patch that already passed
+	// SettingsPatch.Validate; it must apply all of it or none of it.
+	AudioDevices() (any, error)
+	Settings() Settings
+	UpdateSettings(patch SettingsPatch) error
+	EQ() (any, error)
+	SetEQ(patch json.RawMessage) error
+
+	// Misc.
+	Version() string
+	CheckUpdate() (any, error)
+}
