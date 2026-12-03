@@ -747,6 +747,17 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /api/auth/profiles", localAPI)
 	mux.Handle("POST /api/auth/profile", localAPI)
 
+	// ---- sign out of Deezer (the desktop UI only) ----
+	// Signing out also switches joining off: the link and every joined phone
+	// go with the account, so whoever uses the computer next starts clean.
+	mux.Handle("POST /api/auth/logout", host(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		s.api.ServeHTTP(rec, r)
+		if rec.status < 300 {
+			s.syncOff()
+		}
+	})))
+
 	// ---- engine API ----
 	// Devices are stopped by their allowlist, tokens by their scopes and
 	// anonymous callers by the middleware; RequireRole is the third lock on the
@@ -1150,4 +1161,15 @@ func (s *Server) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		s.logf("web: %s %s: %s", r.Method, r.URL.Path, webapi.Redact(err.Error()))
 		writeError(w, http.StatusInternalServerError, "internal error")
 	}
+}
+
+// statusWriter remembers the status code a handler wrote.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
 }

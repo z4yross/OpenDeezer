@@ -214,6 +214,7 @@ func TestJoinOffRemovesWhatIsStored(t *testing.T) {
 	for name, off := range map[string]call{
 		"the join switch": local("POST", "/api/remote/sync", `{"enabled":false}`),
 		"the LAN switch":  local("POST", "/api/remote/lan", `{"enabled":false}`),
+		"signing out":     local("POST", "/api/auth/logout", ""),
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()

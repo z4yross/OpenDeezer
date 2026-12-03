@@ -38,6 +38,9 @@ type fakeEngine struct {
 func newFakeEngine() *fakeEngine { return &fakeEngine{idx: -1} }
 
 func (f *fakeEngine) AuthStatus() webapi.AuthStatus { return webapi.AuthStatus{} }
+
+// Logout succeeds: the host only needs to see the sign-out go through.
+func (f *fakeEngine) Logout() error { return nil }
 func (f *fakeEngine) Settings() webapi.Settings {
 	return webapi.Settings{Quality: 1, DownloadDir: `C:\Users\owner\Music`, AudioDevice: "Speakers (owner's DAC)"}
 }
