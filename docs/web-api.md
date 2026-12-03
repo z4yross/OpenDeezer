@@ -202,7 +202,8 @@ request, on both listeners:
 
 ```jsonc
 Track    {"id","name","durationMs","artists":[{"id","name"}],"artistLine","artistId","albumName","artworkUrl","explicit",
-          "lane"}       // lane: the varied-Flow lane a queued row came from; omitted otherwise
+          "lane","noLearn"} // the varied-Flow lane a queued row came from, and whether it stays
+                            // off the record; both omitted otherwise
 Album    {"id","name","artists":[{"id","name"}],"artworkUrl"}
 Artist   {"id","name","artworkUrl","nbFans"}
 Playlist {"id","name","owner","trackCount","artworkUrl"}
@@ -549,6 +550,7 @@ PlayerState {
   "blocklistVersion": 0,       // changes when the Not for me list changes; 0 while logged out
   "sleep": {"active": false, "endOfTrack": false, "remainingMs": 0},
   "private": PrivateState,     // see Private mode
+  "mixesVersion": 0,           // changes when the saved mixes change (see Varied Flow); absent while logged out
   "error": ""                  // last playback error when state == "error"
 }
 ```
@@ -722,10 +724,18 @@ MixImport  {"source":"spotify","at","lanes":[MixLane],"artists","tracks","unmatc
   its next batch. Tracks already in the queue, the Not for me list and the
   versions preference apply as for Flow. Every queued track carries
   `"lane":"<label>"`.
-- **Fetching.** The first refill fetches every lane once, one after the
-  other; every later refill fetches only the lane with the least waiting for
-  its weight, under the same 2 s gap and back-off as any endless source. A
-  lane that fails is left out for a minute; the others keep playing.
+- **Fetching.** `play` fetches the first lane only and starts with a few of
+  its tracks; the other lanes are fetched in the background, 2 s apart. Every
+  refill after that fetches only the lane with the least waiting for its
+  weight, under the same 2 s gap and back-off as any endless source. A lane
+  that fails is left out for a minute; a lane whose fetches add nothing (all
+  on the Not for me list, or only repeats) rests for a few refills. The
+  others keep playing: the 3-in-a-row rule gives way when no other lane has
+  a track to offer.
+- **Not learning.** Tracks of a mix saved with `"learn": false` keep that
+  (`"noLearn": true` on the queue row) even if the mix is edited or deleted
+  before they play. Whether a track is reported and recorded is decided when
+  it starts.
 - **Edits** apply to a mix that is playing from its next refill. Deleting it
   makes the queue finite (its tracks stay).
 - **Profiles.** `profiles` lists the plan's profiles other than the session's
@@ -790,7 +800,9 @@ A one-shot read of the listener's Spotify taste, to suggest seeds lanes:
    artist search; a track by ISRC when Spotify sends one, else by artist and
    title like the playlist importer), groups them by the genre of an album
    and stores the groups as `Mixes.import`. Then the token is dropped; the
-   refresh token is never read or stored.
+   refresh token is never read or stored. A callback that arrives after the
+   Deezer session changed (logout, another account or profile) ends the
+   import with `409` instead.
 
 - The redirect URI registered with the Spotify app is fixed, so the import
   needs the engine on port 7655. On another port `POST` answers `409` with a
