@@ -121,4 +121,5 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     // MediaSessionCompat + MediaStyle notification for the playback service.
     implementation("androidx.media:media:1.7.0")
+    testImplementation("junit:junit:4.13.2")
 }

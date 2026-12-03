@@ -7,11 +7,13 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/config"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/connect"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/webshell"
 )
@@ -207,5 +209,171 @@ func TestShellStateAndCommands(t *testing.T) {
 		if !shellCommand(name, 0) {
 			t.Errorf("command %q was refused", name)
 		}
+	}
+	if st.Remote != nil {
+		t.Errorf("a remote holder with Connect off: %+v", st.Remote)
+	}
+}
+
+// o100: volume keys come faster than a command's round trip. One command is
+// on its way at a time, and the next one carries the latest volume asked for.
+func TestShellRemoteVolumeCoalesces(t *testing.T) {
+	sent := make(chan float64, 8)
+	gate := make(chan struct{})
+	prev := shellVolumeSend
+	shellVolumeSend = func(v float64) error {
+		sent <- v
+		<-gate
+		return nil
+	}
+	t.Cleanup(func() {
+		shellVolumeSend = prev
+		shellVolumeMu.Lock()
+		shellVolumeDone = time.Time{}
+		shellVolumeMu.Unlock()
+	})
+
+	shellRemoteVolume(10)
+	if v := <-sent; v != 0.10 {
+		t.Fatalf("first volume sent %v, want 0.10", v)
+	}
+	// Pressed while the first one is on its way: only the last one goes.
+	for _, v := range []int64{15, 20, 25, 150} {
+		shellRemoteVolume(v)
+	}
+	// Until it has gone, the volume asked for stands for the device's.
+	if v, ok := shellVolumeInFlight(); !ok || v != 100 {
+		t.Fatalf("volume in flight %v %v, want 100", v, ok)
+	}
+	gate <- struct{}{}
+	if v := <-sent; v != 1 {
+		t.Fatalf("second volume sent %v, want 1 (the latest, clamped)", v)
+	}
+	gate <- struct{}{}
+	select {
+	case v := <-sent:
+		t.Fatalf("a skipped volume was sent: %v", v)
+	case <-time.After(100 * time.Millisecond):
+	}
+	shellVolumeMu.Lock()
+	sending := shellVolumeSending
+	shellVolumeMu.Unlock()
+	if sending {
+		t.Fatal("the sender did not stop once nothing waited")
+	}
+	shellVolumeMu.Lock()
+	shellVolumeDone = time.Now().Add(-shellVolumeSettle)
+	shellVolumeMu.Unlock()
+	if _, ok := shellVolumeInFlight(); ok {
+		t.Fatal("the volume asked for still stands once it has settled")
+	}
+}
+
+// o100: the media session's remote-* commands and their Connect commands.
+func TestShellRemoteTransport(t *testing.T) {
+	for _, c := range []struct {
+		name, want, args string
+		arg              int64
+	}{
+		{"remote-resume", connect.CmdResume, "", 0},
+		{"remote-pause", connect.CmdPause, "", 0},
+		{"remote-next", connect.CmdNext, "", 0},
+		{"remote-prev", connect.CmdPrev, "", 0},
+		{"remote-seek", connect.CmdSeek, `{"positionMs":61000}`, 61000},
+		{"remote-seek", connect.CmdSeek, `{"positionMs":0}`, -5},
+	} {
+		got := shellRemoteTransport(c.name, c.arg)
+		if got.Name != c.want || string(got.Args) != c.args {
+			t.Errorf("%s(%d) = %s %s, want %s %s", c.name, c.arg, got.Name, got.Args, c.want, c.args)
+		}
+	}
+	// Connect off: no other device holds the session, nothing is sent.
+	if err := shellRemoteCommand(connect.Command{Name: connect.CmdPause}); err == nil {
+		t.Error("a remote command was sent with no device holding the session")
+	}
+}
+
+// o100: while another device holds the group's session, the shell's state
+// carries that device's player and volume, and the remote commands go to it.
+func TestShellRemoteHolder(t *testing.T) {
+	if testing.Short() {
+		t.Skip("network")
+	}
+	r := newResumeRig(t)
+	h, _ := webTestEngine(t)
+	r.signIn("42")
+	var here atomic.Bool
+	prevHere := connectHereState
+	connectHereState = func() (bool, bool) { return true, here.Load() }
+	t.Cleanup(func() { connectHereState = prevHere })
+	_, phone, pp := pairedPhone(t, h)
+
+	if st := shellState(); st.Remote != nil {
+		t.Fatalf("a holder before anything played: %+v", st.Remote)
+	}
+	pp.status.Store("playing")
+	pp.volume.Store(0.4)
+	phone.Publish()
+	wait(t, "the phone as the remote holder", func() bool {
+		r := shellState().Remote
+		return r != nil && r.State == "playing" && r.Volume == 40 && r.Device == "Phone"
+	})
+
+	if !shellCommand("remote-volume", 65) {
+		t.Fatal("remote-volume was refused")
+	}
+	select {
+	case name := <-pp.commands:
+		if name != connect.CmdVolume {
+			t.Fatalf("the phone got %q, want volume", name)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the phone got no volume")
+	}
+	wait(t, "the phone's volume at 0.65", func() bool {
+		v, _ := pp.volume.Load().(float64)
+		return v == 0.65
+	})
+
+	for _, c := range []struct{ name, want string }{
+		{"remote-pause", connect.CmdPause},
+		{"remote-resume", connect.CmdResume},
+		{"remote-next", connect.CmdNext},
+		{"remote-prev", connect.CmdPrev},
+		{"remote-seek", connect.CmdSeek},
+	} {
+		if !shellCommand(c.name, 1000) {
+			t.Fatalf("%s was refused", c.name)
+		}
+		select {
+		case name := <-pp.commands:
+			if name != c.want {
+				t.Fatalf("%s: the phone got %q, want %q", c.name, name, c.want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the phone got nothing", c.name)
+		}
+	}
+
+	// Paused there: the session is still the phone's, shown paused.
+	pp.status.Store("paused")
+	phone.Publish()
+	wait(t, "the phone as the remote holder, paused", func() bool {
+		r := shellState().Remote
+		return r != nil && r.State == "paused"
+	})
+
+	// Playing here: the keys are this device's again, and what was meant for
+	// the other device is dropped.
+	here.Store(true)
+	if st := shellState(); st.Remote != nil {
+		t.Fatalf("a remote holder while this device plays: %+v", st.Remote)
+	}
+	shellCommand("remote-next", 0)
+	shellCommand("remote-volume", 10)
+	select {
+	case name := <-pp.commands:
+		t.Fatalf("the phone got %q with no session to control there", name)
+	case <-time.After(300 * time.Millisecond):
 	}
 }
