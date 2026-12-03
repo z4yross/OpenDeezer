@@ -327,12 +327,13 @@ func TestTokensSurviveARestart(t *testing.T) {
 		!strings.Contains(string(raw), `"hash"`) || strings.Contains(string(raw), gone) {
 		t.Fatalf("state file: %s", raw)
 	}
-	// Neither the join key nor a device session is ever written.
+	// Neither the join key nor a device session is written to this file (they
+	// have their own, web-join.json: see joinstate_test.go).
 	if strings.Contains(string(raw), joinKey) || strings.Contains(string(raw), device) || strings.Contains(string(raw), "192.168.1.51") {
 		t.Fatal("the state file holds the join key or a device session")
 	}
 	entries, _ := os.ReadDir(dir)
-	if len(entries) != 1 {
+	if len(entries) != 2 || entries[0].Name() != joinFileName || entries[1].Name() != stateFileName {
 		t.Fatalf("leftovers next to the state file: %v", entries)
 	}
 	if fi, err := os.Stat(path); err == nil && os.PathSeparator == '/' && fi.Mode().Perm() != 0o600 {
@@ -351,12 +352,14 @@ func TestTokensSurviveARestart(t *testing.T) {
 	if row["lastSeen"] == nil || row["label"] != "HA" {
 		t.Fatalf("token row after a restart: %v", row)
 	}
-	// Device sessions and the link do not come back, only tokens do.
-	if len(s2.Sessions().Sessions()) != 0 || s2.Sessions().JoinOpen() || currentKey(t, s2) != "" {
-		t.Fatal("a session or the join key survived the restart")
+	// The link and the device it let in come back too (joinstate_test.go).
+	if len(s2.Sessions().Sessions()) != 1 || !s2.Sessions().JoinOpen() {
+		t.Fatal("the session or the join key did not survive the restart")
 	}
-	want(t, exec(t, s2, phone("192.168.1.51", device, "GET", "/api/player", "")), 401, "a device token after a restart")
-	want(t, exec(t, s2, phone("192.168.1.51", "", "POST", "/api/sync/join", joinBody(joinKey))), 401, "the old link after a restart")
+	want(t, exec(t, s2, phone("192.168.1.51", device, "GET", "/api/player", "")), 200, "a device token after a restart")
+	want(t, exec(t, s2, local("POST", "/api/remote/sync", `{"enabled":false}`)), 200, "switch joining off")
+	want(t, exec(t, s2, phone("192.168.1.51", device, "GET", "/api/player", "")), 401, "a device token once joining is off")
+	want(t, exec(t, s2, phone("192.168.1.51", "", "POST", "/api/sync/join", joinBody(joinKey))), 401, "the old link once joining is off")
 	s2.Close()
 
 	// An unreadable file means no tokens, not a crash.

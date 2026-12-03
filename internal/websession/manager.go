@@ -2,7 +2,8 @@
 // devices that joined through the owner's link (a phone used as a remote, or
 // many of them).
 //
-// It provides an in-memory session store, joining with the long random key
+// It provides a session store (in memory; Export and Restore let the web layer
+// carry device sessions across a restart, as hashes), joining with the long random key
 // the owner's link carries, single-use tickets for EventSource connections, a
 // net/http middleware that resolves the caller and enforces the Host/Origin
 // rules, and a reusable token-bucket rate limiter.
@@ -110,7 +111,8 @@ type Config struct {
 	// Clock returns the current time. Default time.Now.
 	Clock func() time.Time
 	// DeviceSessionTTL is the lifetime of a device session. Default 7 days.
-	// Sessions live in memory, so a restart ends them earlier.
+	// Sessions live in memory: a restart ends them earlier unless the web
+	// layer saves them (Export) and brings them back (Restore).
 	DeviceSessionTTL time.Duration
 	// TicketTTL is the lifetime of an SSE ticket. Default 30s.
 	TicketTTL time.Duration
@@ -201,7 +203,8 @@ type ticket struct {
 
 // Manager is the session store plus the join and ticket logic. It is safe
 // for concurrent use. All state lives in memory: restarting the process signs
-// every device out.
+// every device out, unless the web layer carries the sessions over with Export
+// and Restore.
 type Manager struct {
 	cfg Config
 
@@ -382,6 +385,84 @@ func (m *Manager) revokeWhere(match func(*session) bool) []Session {
 	m.notify(ended)
 	m.notify(revoked)
 	return revoked
+}
+
+// ---- carrying sessions across a restart ----
+
+// StoredSession is a device session in the form the web layer may write to
+// disk: its description and the SHA-256 of its token. The token itself is not
+// kept anywhere and cannot be derived from this.
+type StoredSession struct {
+	Session
+	// Hash is the hex SHA-256 of the session token.
+	Hash string `json:"hash"`
+}
+
+// Export returns the live device sessions, oldest first, for the web layer to
+// save. It ends no session and calls no callback, so it may be called from
+// OnSessionEnd.
+func (m *Manager) Export() []StoredSession {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.cfg.Clock()
+	live := make([]*session, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		if s.Role == RoleDevice && now.Before(s.ExpiresAt) {
+			live = append(live, s)
+		}
+	}
+	sort.Slice(live, func(i, j int) bool {
+		if !live[i].CreatedAt.Equal(live[j].CreatedAt) {
+			return live[i].CreatedAt.Before(live[j].CreatedAt)
+		}
+		return live[i].seq < live[j].seq
+	})
+	out := make([]StoredSession, len(live))
+	for i, s := range live {
+		out[i] = StoredSession{Session: s.Session, Hash: hex.EncodeToString(s.hash[:])}
+	}
+	return out
+}
+
+// Restore brings back device sessions saved with Export and returns the ones
+// it took. A session keeps its id, its token (through the hash) and its expiry:
+// it lives for what was left of its lifetime, never longer than
+// DeviceSessionTTL from now. Entries that have expired, are not device
+// sessions, are malformed, repeat an id or a hash, or exceed MaxDevices are
+// dropped; the list comes from a file, so nothing in it is trusted.
+func (m *Manager) Restore(list []StoredSession) []Session {
+	list = append([]StoredSession(nil), list...)
+	sort.SliceStable(list, func(i, j int) bool { return list[i].CreatedAt.Before(list[j].CreatedAt) })
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.cfg.Clock()
+	latest := now.Add(m.cfg.DeviceSessionTTL)
+	var kept []Session
+	for _, st := range list {
+		raw, err := hex.DecodeString(st.Hash)
+		if err != nil || len(raw) != sha256.Size || st.Role != RoleDevice ||
+			st.ID == "" || len(st.ID) > maxTokenLen || !now.Before(st.ExpiresAt) {
+			continue
+		}
+		var hash [sha256.Size]byte
+		copy(hash[:], raw)
+		if m.sessions[st.ID] != nil || m.byHash[hash] != nil || len(m.sessions) >= m.cfg.MaxDevices {
+			continue
+		}
+		s := st.Session
+		if s.ExpiresAt.After(latest) {
+			s.ExpiresAt = latest
+		}
+		if _, err := netip.ParseAddr(s.RemoteIP); err != nil {
+			s.RemoteIP = ""
+		}
+		m.sessionSeq++
+		rec := &session{Session: s, hash: hash, seq: m.sessionSeq}
+		m.sessions[s.ID] = rec
+		m.byHash[hash] = rec
+		kept = append(kept, s)
+	}
+	return kept
 }
 
 // ---- joining ----

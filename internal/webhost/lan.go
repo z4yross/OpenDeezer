@@ -272,13 +272,14 @@ func (s *Server) lanInfo() LANInfo {
 	if !info.Keep {
 		info.KeepAddr = ""
 	}
+	restoring, _ := s.restoreTarget()
 	if info.Candidates == nil {
 		info.Candidates = []string{}
 	}
 	s.lan.mu.Lock()
 	defer s.lan.mu.Unlock()
 	info.Error = s.lan.err
-	if s.lan.srv == nil && info.Keep {
+	if s.lan.srv == nil && restoring {
 		info.Restore = s.lan.restore
 	}
 	if s.lan.srv != nil {
@@ -356,18 +357,20 @@ const (
 )
 
 // restoreLAN turns LAN access back on at startup when the owner asked for it
-// to be kept on. The first attempt is made before New returns; later ones stop
+// to be kept on, or when the join link was on (it needs the listener, and
+// switching it on by hand opens it the same way). The first attempt is made before New returns; later ones stop
 // as soon as one works, the setting is cleared or the server closes.
 //
 // LAN access only comes back on the address it was on when the owner turned
-// "keep" on. A laptop that starts on another network (a cafe, a hotel) does
+// "keep" on (or, without "keep", the one the join link was on: restoreTarget).
+// A laptop that starts on another network (a cafe, a hotel) does
 // not have that address, and the API stays off there until the owner turns it
 // on again; no other address is ever picked in its place. An address that was
 // never remembered (a state file written before this rule) restores nothing
 // either. What this cannot tell apart is two networks that hand out the very
 // same private address.
 func (s *Server) restoreLAN() {
-	if keep, _ := s.tokens.keepLAN(); !keep {
+	if keep, _ := s.restoreTarget(); !keep {
 		return
 	}
 	if s.tryRestoreLAN(true) {
@@ -380,7 +383,7 @@ func (s *Server) restoreLAN() {
 				return
 			case <-time.After(d):
 			}
-			if keep, _ := s.tokens.keepLAN(); !keep || s.lanInfo().Enabled || s.tryRestoreLAN(i < len(lanRestoreDelays)-1) {
+			if keep, _ := s.restoreTarget(); !keep || s.lanInfo().Enabled || s.tryRestoreLAN(i < len(lanRestoreDelays)-1) {
 				return
 			}
 		}
@@ -389,7 +392,7 @@ func (s *Server) restoreLAN() {
 
 // tryRestoreLAN makes one attempt. more says another one follows if it fails.
 func (s *Server) tryRestoreLAN(more bool) bool {
-	_, addr := s.tokens.keepLAN()
+	_, addr := s.restoreTarget()
 	state, why := "", ""
 	switch {
 	case addr == "":

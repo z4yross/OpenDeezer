@@ -18,9 +18,9 @@
 //	no session                                            POST /api/sync/join,
 //	                                                      static files
 //
-// Sessions and the join key are not persisted: a restart signs every device
-// out and switches joining off. Integration tokens and the "keep LAN access
-// on" setting are (Config.StateDir).
+// Everything the owner set up survives a restart (Config.StateDir): the join
+// link and the joined devices (joinstate.go), integration tokens and the "keep
+// LAN access on" setting (tokens.go).
 package webhost
 
 import (
@@ -39,6 +39,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/webapi"
@@ -105,8 +106,9 @@ type Config struct {
 	WebLogin        WebLogin
 	WebLoginTimeout time.Duration
 	// StateDir is where the integration tokens (hashed) and the "keep LAN
-	// access on" setting are kept, in web-remote.json. Empty keeps them in
-	// memory only: nothing survives a restart.
+	// access on" setting are kept, in web-remote.json, and the join link with
+	// the joined devices (their session tokens hashed), in web-join.json.
+	// Empty keeps them in memory only: nothing survives a restart.
 	StateDir string
 	// MaxStreams caps the audio streams served at once and MaxStreamsPerToken
 	// those of one credential (a token with the URLs it signed, a session, the
@@ -159,6 +161,7 @@ type Server struct {
 
 	mu       sync.Mutex // guards the fields below; never held across a call into sessions
 	syncKey  string     // the key in the link; "" while joining is off. Never logged.
+	joinAddr string     // address LAN access was last on while joining is on (joinstate.go)
 	tracks   trackCache
 	ltickets map[string]time.Time
 	labels   map[string]string // device label per session
@@ -167,6 +170,11 @@ type Server struct {
 	events   int               // open engine event streams of remote callers
 	eventsBy map[string]int    // the same per credential
 	meta     map[string]metaEntry
+
+	join joinStore // web-join.json
+	// joinBulk is above zero while many sessions are ended in one go: the join
+	// state is then written once at the end instead of once per session.
+	joinBulk atomic.Int32
 
 	closeOnce sync.Once
 	closed    chan struct{}
@@ -327,6 +335,8 @@ func New(cfg Config) *Server {
 	)
 	s.apiRoot = s.localTickets(mw(limit(websession.DeviceAllowlist(deviceRoutes)(s.scopeGate(s.routes())))))
 
+	s.join = newJoinStore(cfg.StateDir)
+	s.loadJoin() // before restoreLAN: a link that is back needs the listener
 	go s.reapLoop()
 	s.restoreLAN()
 	return s
@@ -354,16 +364,21 @@ func (s *Server) Sessions() *websession.Manager { return s.sessions }
 func (s *Server) Notify() { s.api.Notify() }
 
 // Close stops the LAN listener, switches joining off and signs everybody out.
-// A closed server refuses to open the LAN listener again.
+// A closed server refuses to open the LAN listener again. What is on disk is
+// left as it is: the link and the devices come back with the next server.
 func (s *Server) Close() {
 	s.closeOnce.Do(func() {
 		defer s.stopWebLogin(webLoginCloseWait)
+		s.persistJoin() // the devices' latest lastSeen
 		// closed is set under the same lock EnableLAN checks it under, so it
-		// cannot slip in behind the teardown.
+		// cannot slip in behind the teardown; and under the one persistJoin
+		// writes under, so the teardown below is never written to disk.
+		s.join.mu.Lock()
 		s.lan.mu.Lock()
 		close(s.closed)
 		s.stopLANLocked()
 		s.lan.mu.Unlock()
+		s.join.mu.Unlock()
 		s.syncOff()
 		s.sessions.RevokeAll()
 		s.tokens.flush(true)
@@ -477,15 +492,20 @@ func (s *Server) sessionEnded(sess websession.Session) {
 	s.mu.Lock()
 	delete(s.labels, sess.ID)
 	s.mu.Unlock()
+	if sess.Role == websession.RoleDevice && s.joinBulk.Load() == 0 {
+		s.persistJoin() // a removed or expired device leaves the disk too
+	}
 }
 
 // ---- joining ("Sync") ----
 //
 // One link lets a phone in: <LAN URL>/join#k=<key>. The key is 256 random
 // bits, drawn when the owner switches joining on and again when they ask for
-// a new link; it lives in memory only (here in clear, to draw the QR code
-// again; in websession as a SHA-256) and is never logged. Whoever has seen the
-// link becomes a device: no code to type, no approval.
+// a new link; it is kept here in clear, to draw the QR code again, in
+// websession as a SHA-256, and on disk in clear too so that the same link works
+// after a restart (joinstate.go says why and what else is stored). It is never
+// logged. Whoever has seen the link becomes a device: no code to type, no
+// approval.
 
 // syncOn makes sure there is a join key.
 func (s *Server) syncOn() error {
@@ -513,13 +533,16 @@ func (s *Server) newKeyLocked() error {
 	return nil
 }
 
-// syncOff drops the join key and signs every device out.
+// syncOff drops the join key and signs every device out, on disk as well.
 func (s *Server) syncOff() {
+	s.joinBulk.Add(1)
 	s.mu.Lock()
 	s.syncKey = ""
 	_ = s.sessions.SetJoinKey("")
 	s.mu.Unlock()
 	s.sessions.RevokeRole(websession.RoleDevice)
+	s.joinBulk.Add(-1)
+	s.persistJoin()
 }
 
 // syncRegenerate replaces the link. Every device is signed out with it: the
@@ -533,9 +556,12 @@ func (s *Server) syncRegenerate() error {
 		s.mu.Unlock()
 		return conflict("sync_off")
 	}
+	s.joinBulk.Add(1)
 	err := s.newKeyLocked()
 	s.mu.Unlock()
 	s.sessions.RevokeRole(websession.RoleDevice)
+	s.joinBulk.Add(-1)
+	s.persistJoin() // the new key replaces the stored one; no session is left
 	return err
 }
 
@@ -544,7 +570,11 @@ func (s *Server) syncRegenerate() error {
 // speaker, whoever signed it.
 func (s *Server) revokeDevices() int {
 	s.tokens.rotateKey()
-	return s.sessions.RevokeRole(websession.RoleDevice)
+	s.joinBulk.Add(1)
+	n := s.sessions.RevokeRole(websession.RoleDevice)
+	s.joinBulk.Add(-1)
+	s.persistJoin()
+	return n
 }
 
 // ---- device labels ----
@@ -826,6 +856,7 @@ func (s *Server) handleJoin(r *http.Request, id websession.Identity) (any, error
 		delete(s.labels, sess.ID)
 		s.mu.Unlock()
 	}
+	s.persistJoin() // the token's hash, never the token
 	return map[string]any{"token": token, "role": sess.Role, "expiresAt": sess.ExpiresAt, "label": label}, nil
 }
 
@@ -868,6 +899,7 @@ func (s *Server) handleSync(r *http.Request, _ websession.Identity) (any, error)
 			}
 		}
 	}
+	s.persistJoin()
 	return s.remoteInfo(), nil
 }
 
@@ -992,6 +1024,7 @@ func (s *Server) handleLAN(r *http.Request, id websession.Identity) (any, error)
 			}
 		}
 	}
+	s.persistJoin() // the listener may have moved under a link that is on
 	return s.remoteInfo(), nil
 }
 

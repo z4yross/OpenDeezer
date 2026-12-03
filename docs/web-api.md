@@ -30,12 +30,12 @@ The process always listens on `127.0.0.1`. LAN access is off at startup and
 there is no flag to turn it on: the owner enables it at runtime, by switching
 the join link on (`POST /api/remote/sync`) or, for integrations,
 `POST /api/remote/lan`, which opens a second listener on the LAN address.
-Nothing about sessions or the join link is stored: a restart signs every
-device out and switches the link off. Two things are stored, in
-`<config dir>/opendeezer/web-remote.json`: the integration tokens (their
-SHA-256, never the token) and the "keep LAN access on" setting, which is the
-one way LAN access comes back by itself after a restart (see Integration
-tokens).
+What the owner set up survives a restart. `<config dir>/opendeezer/web-remote.json`
+holds the integration tokens (their SHA-256, never the token) and the "keep
+LAN access on" setting (see Integration tokens). `<config dir>/opendeezer/web-join.json`
+holds the join link and the joined devices while joining is on (see "Joining
+from a phone"). These are the two ways LAN access comes back by itself after
+a restart, and only on the address it was on before.
 
 Tests: `go test ./internal/webapi ./internal/websession ./internal/webhost` (fake engine, no cgo) and `go test -tags webapp ./corelib`
 (real engine, logged out).
@@ -811,11 +811,39 @@ RemoteInfo {
   address bar and the history at once, and posts it to `POST /api/sync/join`
   in the request body. The answer's `token` is the device's session; the key
   is not kept by the page.
-- The server keeps the key in memory only: in clear to draw the QR code
-  again for the desktop UI (`GET /api/remote`, host only), and as a SHA-256
-  in the session store, which compares hashes in constant time. It is never
-  written to disk and never logged. A restart drops it: joining is off until
-  the owner switches it on again, with a new key.
+- The server keeps the key in clear to draw the QR code again for the
+  desktop UI (`GET /api/remote`, host only), and as a SHA-256 in the session
+  store, which compares hashes in constant time. It is never logged.
+- **Restarts.** While joining is on, the link and the joined devices are
+  kept in `<config dir>/opendeezer/web-join.json` (mode 0600, replaced
+  atomically through a temp file and a rename), so after a restart the same
+  QR code and the same phones keep working:
+
+  ```jsonc
+  {
+    "version": 1,
+    "enabled": true,
+    "key": "...",              // the join key, in clear
+    "lanAddr": "192.168.1.20", // the address LAN access was on
+    "devices": [
+      {"id": "...", "role": "device", "createdAt": "...", "expiresAt": "...",
+       "lastSeen": "...", "remoteIp": "...", "hash": "<sha-256 of the token>",
+       "label": "Kitchen phone"}
+    ]
+  }
+  ```
+
+  The key is stored as it is, unlike session and integration tokens (only
+  their SHA-256 is stored): the QR code has to be drawn from it again, and a
+  hash cannot be turned back into a link. The file is readable by the owner's
+  account only, like `arl.txt` next to it. A device keeps what was left of
+  its 7 days; sessions that ran out while the app was closed are dropped when
+  it starts. A new link rewrites the key and drops every device; switching
+  joining off deletes the file; removing a device removes its entry. At
+  startup, if joining was on, LAN access comes back the way it does with
+  "keep LAN access on" (see below): on the stored address only, never on
+  another one. If it cannot, the link stays on but nothing listens on the
+  LAN, and `lan.restore` / `lan.error` say why.
 - A wrong key and a link that was replaced or switched off get the same
   `401 {"error":"invalid_key"}`. Ten wrong keys from one address within
   5 minutes lock that address out of joining for 5 minutes (`429` with
@@ -838,8 +866,8 @@ RemoteInfo {
   `POST /api/pair` and everything under `/api/party` no longer exist: `401`
   for a caller without a session, `403` for a device, `404` for the host.
 
-**Sessions.** A device session lasts 7 days and lives in memory: a restart
-of the app ends it (the phone scans the code again). At most 32 devices, and
+**Sessions.** A device session lasts 7 days and survives a restart of the
+app (only its token's SHA-256 is stored, see "Restarts" above). At most 32 devices, and
 4 sessions per address: a further join from an address ends its oldest
 session. A session's `label` names the device. It is the `name` sent with
 `POST /api/sync/join`, or else read off the `User-Agent` (`"Chrome on
@@ -886,7 +914,7 @@ on. Nothing a device can read contains the ARL or another account secret:
 
 **Keep LAN access on.** `lan.keep` is a persisted setting, off by default.
 While it is on, LAN access is turned on again when the app starts (the join
-link is not: it stays off until the owner switches it on). It exists
+link only comes back if it was on, from `web-join.json`). It exists
 because an integration token is durable and LAN access otherwise is not: an
 integration would lose the player at every restart. Set it with
 `POST /api/remote/lan` (`"enabled":true,"keep":true`; `"keep":false` clears
@@ -918,6 +946,12 @@ In each of these `lan.enabled` is `false`, `lan.keep` stays `true` and
 networks that hand this machine the very same private address cannot be told
 apart, so on such a network LAN access does come back. Do not keep LAN access
 on with a machine that joins networks you do not trust.
+
+A join link that was on when the app closed brings LAN access back by the
+same rules, on the address stored with it (`lanAddr` in `web-join.json`),
+with `keep` off: `lan.keep` is `false` and `lan.restore` reports the same
+states. Switching the link off, or turning LAN access off, removes what was
+stored, so nothing comes back at the next start.
 
 `addr` in the requests is optional and must be one of `lan.candidates` (this
 machine's IPv4 addresses, the default first); use it when the default points
