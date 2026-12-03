@@ -36,6 +36,7 @@ import (
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 	odlog "github.com/Cycl0o0/OpenDeezer/v3/internal/log"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/webapi"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/webhost"
 )
 
 var (
@@ -458,6 +459,76 @@ func (e *webEngine) ConnectTransfer(from, to string) error {
 	return connectError(n.Transfer(ctx, f, t))
 }
 
+// ---- inviting friends to a device ----
+
+var _ webapi.ConnectInviter = (*webEngine)(nil)
+
+// ConnectInvite asks a device of the group for its join link (turning joining
+// on there if it is off): the owner shows its QR code on his phone, and his
+// friends join the device that plays with the ordinary device role.
+func (e *webEngine) ConnectInvite(id string) (webapi.ConnectInvite, error) {
+	return connectInviteCall(id, connect.CmdInviteGet)
+}
+
+// ConnectInviteClose turns joining back off on the device if the invite
+// turned it on.
+func (e *webEngine) ConnectInviteClose(id string) (webapi.ConnectInvite, error) {
+	return connectInviteCall(id, connect.CmdInviteClose)
+}
+
+func connectInviteCall(id, name string) (webapi.ConnectInvite, error) {
+	n, err := runningNode()
+	if err != nil {
+		return webapi.ConnectInvite{}, err
+	}
+	did, err := connectDevice(id)
+	if err != nil {
+		return webapi.ConnectInvite{}, err
+	}
+	var res json.RawMessage
+	if did == n.ID() {
+		inv, err := connectInviteHere(name)
+		if err != nil {
+			return webapi.ConnectInvite{}, err
+		}
+		res, _ = json.Marshal(inv)
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		res, err = n.CommandResult(ctx, did, connect.Command{Name: name})
+		cancel()
+		if err != nil {
+			return webapi.ConnectInvite{}, connectError(err)
+		}
+	}
+	var inv webapi.ConnectInvite
+	if json.Unmarshal(res, &inv) != nil {
+		return webapi.ConnectInvite{}, webapi.Upstreamf("device_%s", connect.ReasonFailed)
+	}
+	return inv, nil
+}
+
+// connectInviteHere opens or closes an invite on this device's web server.
+func connectInviteHere(name string) (connect.Invite, error) {
+	h := webHandler.Load()
+	if h == nil {
+		return connect.Invite{}, &connect.RemoteError{Reason: connect.ReasonUnsupported}
+	}
+	var (
+		inv webhost.Invite
+		err error
+	)
+	if name == connect.CmdInviteGet {
+		inv, err = h.OpenInvite()
+	} else {
+		inv = h.CloseInvite()
+	}
+	if err != nil {
+		odlog.Warn("connect: could not open an invite: %v", err)
+		return connect.Invite{}, &connect.RemoteError{Reason: connect.ReasonFailed}
+	}
+	return connect.Invite{Enabled: inv.Enabled, URL: inv.URL, QR: inv.QR, Opened: inv.Opened}, nil
+}
+
 // ---- one session per group ----
 
 // connectHereState reports whether this device has an audio player and
@@ -518,6 +589,52 @@ func connectResume(toggle bool) {
 	}
 }
 
+// connectActiveOf is the device holding the group's session; tests replace it.
+var connectActiveOf = func(n *connect.Node) (connect.ActiveInfo, bool) { return n.Active() }
+
+// connectQueueWait bounds a queue addition sent to the device holding the
+// session.
+var connectQueueWait = 8 * time.Second
+
+// errHolderOffline answers an addition while the device holding the group's
+// session cannot be reached.
+var errHolderOffline = &webapi.StatusError{Code: http.StatusConflict, Err: errors.New("device_offline")}
+
+// connectQueueAdd sends a queue addition (add, play next) made through this
+// device's API to the device that holds the group's session, when nothing
+// plays here and another device holds it: a friend who joined the computer
+// while the music plays on the phone adds to what plays. It reports whether
+// the addition was dealt with (sent, or refused); false: add it here.
+// A holder that cannot be reached is an error, never an addition here, where
+// nobody would hear it.
+func connectQueueAdd(req webapi.QueueAddRequest) (bool, error) {
+	n := connectLive.Load()
+	if n == nil || !n.Running() || routedRemote() != nil {
+		return false, nil
+	}
+	if _, playing := connectHereState(); playing {
+		return false, nil
+	}
+	a, ok := connectActiveOf(n)
+	if !ok || a.ID == n.ID() {
+		return false, nil
+	}
+	if !a.Online {
+		return true, errHolderOffline
+	}
+	args, err := json.Marshal(req)
+	if err != nil {
+		return true, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), connectQueueWait)
+	defer cancel()
+	if err := n.Command(ctx, a.ID, connect.Command{Name: connect.CmdQueueAdd, Args: args}); err != nil {
+		odlog.Info("connect: could not add to the queue of the device holding the session: %v", err)
+		return true, connectError(err)
+	}
+	return true, nil
+}
+
 // connectPullSession brings the group's session here when another device
 // holds it (connectSessionElsewhere), and plays it: a session that was paused
 // there arrives paused, and is started here. It reports whether it did; when
@@ -558,7 +675,26 @@ func connectSystemResume(toggle bool) {
 
 type connectPlayer struct{}
 
-var _ connect.Handler = connectPlayer{}
+var (
+	_ connect.Handler       = connectPlayer{}
+	_ connect.ResultHandler = connectPlayer{}
+)
+
+// CommandResult answers the commands that have an answer (the invite) and
+// carries the others out as Command does. Only a device of the owner's group
+// gets here: the frames are sealed with the group's key.
+func (p connectPlayer) CommandResult(from connect.PeerInfo, c connect.Command) (json.RawMessage, error) {
+	switch c.Name {
+	case connect.CmdInviteGet, connect.CmdInviteClose:
+		inv, err := connectInviteHere(c.Name)
+		if err != nil {
+			return nil, err
+		}
+		odlog.Info("connect: %s from %s: joining %v", c.Name, from.Name, inv.Enabled)
+		return json.Marshal(inv)
+	}
+	return nil, p.Command(from, c)
+}
 
 func (connectPlayer) State() connect.State {
 	ps := (&webEngine{}).PlayerState()
@@ -697,7 +833,7 @@ func (connectPlayer) run(c connect.Command) error {
 				return webapi.BadRequestf("invalid tracks")
 			}
 		}
-		return e.QueueAdd(req)
+		return e.queueAddHere(req) // a peer's addition is for this queue: never sent on
 	case connect.CmdQueueRemove:
 		i, err := index()
 		if err != nil {
