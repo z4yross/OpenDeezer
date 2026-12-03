@@ -50,6 +50,10 @@ type Track struct {
 	// ComposersKnown: the source carried a contributor list for this track,
 	// so an empty Composers means Deezer files no songwriter for it.
 	ComposersKnown bool
+
+	// Lane is the label of the Flow lane a track of a varied Flow came from
+	// ("My Flow", "Techno"). Display only; empty for every other source.
+	Lane string
 }
 
 // CreditedArtists returns every artist known for the track: Artists followed

@@ -78,6 +78,14 @@ func ImportPlaylist(ctx context.Context, r Resolver, pc PlaylistCreator, title s
 	return res, nil
 }
 
+// Resolve looks one row up the way ImportPlaylist does: ISRC first, then the
+// fuzzy artist+title search. ok is false when nothing matched.
+func Resolve(r Resolver, row Row) (deezer.Track, bool) { return resolveRow(r, row) }
+
+// Normalize is the name normalisation the matching uses (lowercase, accents
+// folded, feat. credits and punctuation dropped).
+func Normalize(s string) string { return normalize(s) }
+
 // resolveRow tries ISRC first (exact, catalog-level id), then a fuzzy
 // artist+title search.
 func resolveRow(r Resolver, row Row) (deezer.Track, bool) {
