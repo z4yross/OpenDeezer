@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -413,6 +414,13 @@ class MainActivity : Activity() {
         app.multicast("screen", false)
         super.onStop()
     }
+
+    /**
+     * While another Connect device plays the group's session, the volume keys
+     * set that device's volume (PlaybackService.dispatchVolumeKey).
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        PlaybackService.dispatchVolumeKey(event) || super.dispatchKeyEvent(event)
 
     /**
      * Back is the page's own back: the UI keeps its screens and panels in the

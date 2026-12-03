@@ -18,12 +18,28 @@ data class NowPlaying(
     val artworkUrl: String = "",
     val positionMs: Long = 0,
     val durationMs: Long = 0,
+    /** Another Connect device's player, while it holds the group's session. */
+    val remote: RemotePlayback? = null,
 ) {
     val isPlaying: Boolean get() = state == "playing"
 
     /** Playing, or about to: the states that need the foreground service. */
     val isActive: Boolean get() = state == "playing" || state == "loading"
+
+    /**
+     * Another device plays the group's session while this one does not: the
+     * media session shows it, and the volume keys act on its volume.
+     */
+    val remoteActive: Boolean get() = remote?.playing?.isActive == true
 }
+
+/** The Connect device that holds the group's session, and what it plays. */
+data class RemotePlayback(
+    val device: String,
+    /** Its player's volume, 0..100. */
+    val volume: Int,
+    val playing: NowPlaying,
+)
 
 /**
  * The in-process engine and the address of its web server. One per process:
@@ -115,19 +131,29 @@ object Engine {
 
     fun state(): NowPlaying = try {
         val o = JSONObject(Native.state())
-        NowPlaying(
-            state = o.optString("state", "stopped"),
-            id = o.optString("id"),
-            title = o.optString("title"),
-            artist = o.optString("artist"),
-            album = o.optString("album"),
-            artworkUrl = o.optString("artworkUrl"),
-            positionMs = o.optLong("positionMs"),
-            durationMs = o.optLong("durationMs"),
+        nowPlaying(o).copy(
+            remote = o.optJSONObject("remote")?.let {
+                RemotePlayback(
+                    device = it.optString("device"),
+                    volume = it.optInt("volume").coerceIn(0, 100),
+                    playing = nowPlaying(it),
+                )
+            },
         )
     } catch (t: Throwable) {
         NowPlaying()
     }
+
+    private fun nowPlaying(o: JSONObject) = NowPlaying(
+        state = o.optString("state", "stopped"),
+        id = o.optString("id"),
+        title = o.optString("title"),
+        artist = o.optString("artist"),
+        album = o.optString("album"),
+        artworkUrl = o.optString("artworkUrl"),
+        positionMs = o.optLong("positionMs"),
+        durationMs = o.optLong("durationMs"),
+    )
 
     /** Runs a transport command off the calling thread. */
     fun command(name: String, arg: Long = 0) {

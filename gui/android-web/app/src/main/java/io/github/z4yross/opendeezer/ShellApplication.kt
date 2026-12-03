@@ -44,12 +44,14 @@ class ShellApplication : Application() {
     var mainActivity: WeakReference<Activity>? = null
 
     /**
-     * Starts the playback service when the engine starts playing. Registered
-     * while the main activity is visible, which is also the only time the
-     * system lets an app start a foreground service.
+     * Starts the playback service when the engine starts playing, or when
+     * another Connect device plays the group's session (the service's media
+     * session then carries that device's volume). Registered while the main
+     * activity is visible, which is also the only time the system lets an app
+     * start a foreground service.
      */
     val playbackStarter = PlayerMonitor.Listener { state ->
-        if (state.isActive && !PlaybackService.running) PlaybackService.start(this)
+        if ((state.isActive || state.remoteActive) && !PlaybackService.running) PlaybackService.start(this)
     }
 
     /** Called once the engine runs. Idempotent. */

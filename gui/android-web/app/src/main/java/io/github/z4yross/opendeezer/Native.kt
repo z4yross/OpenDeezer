@@ -20,7 +20,11 @@ object Native {
     /** Now-playing state for the media notification, as JSON. */
     @JvmStatic external fun state(): String
 
-    /** Transport command: play, pause, toggle, next, prev, stop, seek, suspend-output. */
+    /**
+     * Transport command: play, pause, toggle, next, prev, stop, seek,
+     * suspend-output; remote-pause, remote-next, remote-prev, remote-seek and
+     * remote-volume (0..100) for the Connect device holding the session.
+     */
     @JvmStatic external fun command(name: String, arg: Long): Boolean
 
     /** Blocks until the web UI asks for the sign-in screen; 0 when the engine is gone. */
