@@ -20,8 +20,9 @@ integration tokens (the routes `/api/remote/tokens` and `/api/stream-url`).
 ### 1. On the PC, in OpenDeezer
 
 1. Sign in to Deezer as usual.
-2. Open **Phone & party** (the chip in the top bar, or **More** →
-   **Phone & party**) and choose the tab **Phone & home**.
+2. Open **Phone & party** (the chip at the right of the top bar, or
+   **Settings** → **Phone & party**; on a phone, **More** → **Phone & party**)
+   and choose the tab **Phone & home**.
 3. Switch **Network access** on. If the PC is on more than one network, pick
    the address your Home Assistant can reach.
 4. In the section **Other apps**, press **Connect Home Assistant**. A dialog
