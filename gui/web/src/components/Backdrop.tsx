@@ -116,6 +116,10 @@ export function Backdrop({ content }: { content: BackdropContent }) {
 
   if (shown.current.id !== content.id) {
     setShown({ current: content, leaving: shown.current });
+  } else if (shown.current.inks.join() !== content.inks.join() || shown.current.words.join() !== content.words.join()) {
+    // Same track, settled colours or title: repaint in place, no slide. Without this the
+    // fallback inks used before the cover is sampled stay on the backdrop for the whole track.
+    setShown({ current: content, leaving: shown.leaving });
   }
 
   const { current, leaving } = shown;
