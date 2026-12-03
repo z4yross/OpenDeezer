@@ -47,6 +47,8 @@ type ConnectInviter interface {
 	// ConnectInviteClose turns joining back off on that device if the invite
 	// turned it on; a link the owner switched on there stays.
 	ConnectInviteClose(id string) (ConnectInvite, error)
+	// ConnectInviteStatus is that device's invite as it is, changing nothing.
+	ConnectInviteStatus(id string) (ConnectInvite, error)
 }
 
 // ConnectInvite is the body of POST and DELETE /api/connect/devices/{id}/invite.
@@ -268,7 +270,8 @@ func (h *Handler) connectQueue(r *http.Request) (any, error) {
 	return c.ConnectQueue(id)
 }
 
-func (h *Handler) connectInvite(open bool) endpoint {
+// connectInvite serves the invite routes: POST opens, DELETE closes, GET reads.
+func (h *Handler) connectInvite(method string) endpoint {
 	return func(r *http.Request) (any, error) {
 		_, id, err := h.connectDeviceID(r, "id")
 		if err != nil {
@@ -278,10 +281,13 @@ func (h *Handler) connectInvite(open bool) endpoint {
 		if !ok {
 			return nil, &StatusError{Code: http.StatusNotImplemented, Err: errors.New("invites are not available")}
 		}
-		if open {
+		switch method {
+		case http.MethodPost:
 			return inv.ConnectInvite(id)
+		case http.MethodDelete:
+			return inv.ConnectInviteClose(id)
 		}
-		return inv.ConnectInviteClose(id)
+		return inv.ConnectInviteStatus(id)
 	}
 }
 

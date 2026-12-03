@@ -251,7 +251,8 @@ func connectError(err error) error {
 	case errors.As(err, &re):
 		reason := connect.ReasonFailed
 		switch re.Reason {
-		case connect.ReasonBadRequest, connect.ReasonUnsupported, connect.ReasonBusy, connect.ReasonNothing, reasonNotReady:
+		case connect.ReasonBadRequest, connect.ReasonUnsupported, connect.ReasonBusy, connect.ReasonNothing, reasonNotReady,
+			reasonNoLANAddress, reasonLANListenFailed, reasonShuttingDown:
 			reason = re.Reason
 		}
 		return webapi.Upstreamf("device_%s", reason)
@@ -260,6 +261,13 @@ func connectError(err error) error {
 }
 
 const reasonNotReady = "not_ready"
+
+// Why a device could not open an invite (the codes of its web server).
+const (
+	reasonNoLANAddress    = "no_lan_address"    // no network address (no Wi-Fi)
+	reasonLANListenFailed = "lan_listen_failed" // the port is taken
+	reasonShuttingDown    = "shutting_down"
+)
 
 func connectDevice(s string) (connect.DeviceID, error) {
 	id, ok := connect.ParseDeviceID(s)
@@ -470,6 +478,12 @@ func (e *webEngine) ConnectInvite(id string) (webapi.ConnectInvite, error) {
 	return connectInviteCall(id, connect.CmdInviteGet)
 }
 
+// ConnectInviteStatus is a device's invite as it is, changing nothing: the
+// phone shows an invite that is still open after it restarted.
+func (e *webEngine) ConnectInviteStatus(id string) (webapi.ConnectInvite, error) {
+	return connectInviteCall(id, connect.CmdInviteStatus)
+}
+
 // ConnectInviteClose turns joining back off on the device if the invite
 // turned it on.
 func (e *webEngine) ConnectInviteClose(id string) (webapi.ConnectInvite, error) {
@@ -489,7 +503,7 @@ func connectInviteCall(id, name string) (webapi.ConnectInvite, error) {
 	if did == n.ID() {
 		inv, err := connectInviteHere(name)
 		if err != nil {
-			return webapi.ConnectInvite{}, err
+			return webapi.ConnectInvite{}, connectError(err) // as a peer's: 502 device_*
 		}
 		res, _ = json.Marshal(inv)
 	} else {
@@ -517,14 +531,24 @@ func connectInviteHere(name string) (connect.Invite, error) {
 		inv webhost.Invite
 		err error
 	)
-	if name == connect.CmdInviteGet {
+	switch name {
+	case connect.CmdInviteGet:
 		inv, err = h.OpenInvite()
-	} else {
+	case connect.CmdInviteClose:
 		inv = h.CloseInvite()
+	default: // connect.CmdInviteStatus
+		inv = h.InviteStatus()
 	}
 	if err != nil {
 		odlog.Warn("connect: could not open an invite: %v", err)
-		return connect.Invite{}, &connect.RemoteError{Reason: connect.ReasonFailed}
+		// The web server's short code says why (no Wi-Fi address, the port is
+		// taken), for the owner's phone to say so.
+		reason := connect.ReasonFailed
+		switch code := err.Error(); code {
+		case reasonNoLANAddress, reasonLANListenFailed, reasonShuttingDown:
+			reason = code
+		}
+		return connect.Invite{}, &connect.RemoteError{Reason: reason}
 	}
 	return connect.Invite{Enabled: inv.Enabled, URL: inv.URL, QR: inv.QR, Opened: inv.Opened}, nil
 }
@@ -597,7 +621,7 @@ var connectActiveOf = func(n *connect.Node) (connect.ActiveInfo, bool) { return 
 var connectQueueWait = 8 * time.Second
 
 // errHolderOffline answers an addition while the device holding the group's
-// session cannot be reached.
+// session is shown offline (or has left).
 var errHolderOffline = &webapi.StatusError{Code: http.StatusConflict, Err: errors.New("device_offline")}
 
 // connectQueueAdd sends a queue addition (add, play next) made through this
@@ -628,11 +652,21 @@ func connectQueueAdd(req webapi.QueueAddRequest) (bool, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), connectQueueWait)
 	defer cancel()
-	if err := n.Command(ctx, a.ID, connect.Command{Name: connect.CmdQueueAdd, Args: args}); err != nil {
-		odlog.Info("connect: could not add to the queue of the device holding the session: %v", err)
-		return true, connectError(err)
+	err = n.Command(ctx, a.ID, connect.Command{Name: connect.CmdQueueAdd, Args: args})
+	var re *connect.RemoteError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &re) && re.Reason == reasonNotReady:
+		// The holder is not signed in (any more): it plays nothing, so the
+		// addition is this device's.
+		odlog.Info("connect: the device holding the session is not ready, adding here")
+		return false, nil
+	case errors.Is(err, connect.ErrUnknownPeer):
+		return true, errHolderOffline // gone since it was looked at
 	}
-	return true, nil
+	odlog.Info("connect: could not add to the queue of the device holding the session: %v", err)
+	return true, connectError(err)
 }
 
 // connectPullSession brings the group's session here when another device
@@ -685,7 +719,7 @@ var (
 // gets here: the frames are sealed with the group's key.
 func (p connectPlayer) CommandResult(from connect.PeerInfo, c connect.Command) (json.RawMessage, error) {
 	switch c.Name {
-	case connect.CmdInviteGet, connect.CmdInviteClose:
+	case connect.CmdInviteGet, connect.CmdInviteClose, connect.CmdInviteStatus:
 		inv, err := connectInviteHere(c.Name)
 		if err != nil {
 			return nil, err

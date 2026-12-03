@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -67,12 +68,33 @@ func TestConnectInviteOverLAN(t *testing.T) {
 	if code != 200 || body["enabled"] != true || body["opened"] != true {
 		t.Fatalf("invite here: %d enabled %v opened %v", code, body["enabled"], body["opened"])
 	}
+	// Reading it changes nothing, and says an invite turned it on.
+	for i := 0; i < 2; i++ {
+		if code, body := webDo(t, h, "GET", "/api/connect/devices/"+self+"/invite", ""); code != 200 || body["enabled"] != true || body["opened"] != true {
+			t.Fatalf("status here: %d enabled %v opened %v", code, body["enabled"], body["opened"])
+		}
+	}
+	res, err = phone.CommandResult(ctx, selfID, connect.Command{Name: connect.CmdInviteStatus})
+	if err != nil || json.Unmarshal(res, &inv) != nil || !inv.Enabled || !inv.Opened {
+		t.Fatalf("status over Connect: %v enabled %v opened %v", err, inv.Enabled, inv.Opened)
+	}
 	if code, body := webDo(t, h, "DELETE", "/api/connect/devices/"+self+"/invite", ""); code != 200 || body["enabled"] != false {
 		t.Fatalf("close here: %d %v", code, body)
 	}
 	// The phone's player has no invites (an older build): refused, clearly.
 	if code, body := webDo(t, h, "POST", "/api/connect/devices/"+phone.ID().String()+"/invite", ""); code != http.StatusBadGateway || body["error"] != "device_unsupported" {
 		t.Fatalf("invite on an older device: %d %v", code, body)
+	}
+
+	// A desk with no network address says so, here and to the phone.
+	h2, _ := newWebServer(webhost.Config{Candidates: func() []string { return nil }})
+	if code, body := webDo(t, h2, "POST", "/api/connect/devices/"+self+"/invite", ""); code != http.StatusBadGateway || body["error"] != "device_no_lan_address" {
+		t.Fatalf("invite here without an address: %d %v", code, body)
+	}
+	_, err = phone.CommandResult(ctx, selfID, connect.Command{Name: connect.CmdInviteGet})
+	var re *connect.RemoteError
+	if !errors.As(err, &re) || re.Reason != reasonNoLANAddress {
+		t.Fatalf("invite over Connect without an address: %v", err)
 	}
 }
 
@@ -162,9 +184,22 @@ func TestConnectQueueAddFollowsTheHolder(t *testing.T) {
 	if queueLen() != before {
 		t.Fatal("an addition for an offline holder was queued here")
 	}
+	connectActiveOf = prevActive
+
+	// The holder answers that it is not signed in: it plays nothing, so the
+	// addition is the desk's.
+	pp.notReady.Store(true)
+	if code, body := webDo(t, h, "POST", "/api/queue/add", tracks); code != 200 {
+		t.Fatalf("add with the holder not ready: %d %v", code, body)
+	}
+	pp.notReady.Store(false)
+	<-pp.commands // the refused queue_add
+	if queueLen() != before+1 {
+		t.Fatal("an addition the holder refused as not ready was not added here")
+	}
+	before = queueLen()
 
 	// Music playing here: additions are the desk's again.
-	connectActiveOf = prevActive
 	connectHereState = func() (bool, bool) { return true, true }
 	if code, body := webDo(t, h, "POST", "/api/queue/add", tracks); code != 200 {
 		t.Fatalf("add while playing here: %d %v", code, body)

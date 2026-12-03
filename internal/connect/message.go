@@ -167,6 +167,9 @@ const (
 	// device that predates them refuses them as unsupported.
 	CmdInviteGet   = "invite_get"
 	CmdInviteClose = "invite_close"
+	// CmdInviteStatus answers the recipient's Invite as it is, changing
+	// nothing (whether joining is on, and whether an invite turned it on).
+	CmdInviteStatus = "invite_status"
 )
 
 // Invite is the answer to CmdInviteGet and CmdInviteClose.

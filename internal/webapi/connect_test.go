@@ -49,6 +49,10 @@ func (c *connectEngine) ConnectInvite(id string) (ConnectInvite, error) {
 	c.calls = append(c.calls, "invite "+id)
 	return ConnectInvite{Enabled: true, URL: "http://192.168.1.20:8080/join#k=x", QR: "data:image/png;base64,AA", Opened: true}, nil
 }
+func (c *connectEngine) ConnectInviteStatus(id string) (ConnectInvite, error) {
+	c.calls = append(c.calls, "invite status "+id)
+	return ConnectInvite{}, nil
+}
 func (c *connectEngine) ConnectInviteClose(id string) (ConnectInvite, error) {
 	c.calls = append(c.calls, "invite close "+id)
 	return ConnectInvite{}, nil
@@ -77,6 +81,7 @@ func TestConnectRoutes(t *testing.T) {
 		{"POST", "/api/connect/transfer", `{"from":"` + dev + `","to":"fedcba9876543210"}`, "transfer " + dev + " fedcba9876543210"},
 		{"POST", "/api/connect/devices/" + dev + "/invite", "", "invite " + dev},
 		{"DELETE", "/api/connect/devices/" + dev + "/invite", "", "invite close " + dev},
+		{"GET", "/api/connect/devices/" + dev + "/invite", "", "invite status " + dev},
 	}
 	for _, tc := range ok {
 		before := len(c.calls)
@@ -104,6 +109,7 @@ func TestConnectRoutes(t *testing.T) {
 		// The invite has its own route: never a command.
 		{"POST", "/api/connect/devices/" + dev + "/command", `{"name":"invite_get"}`},
 		{"POST", "/api/connect/devices/" + dev + "/command", `{"name":"invite_close"}`},
+		{"POST", "/api/connect/devices/" + dev + "/command", `{"name":"invite_status"}`},
 	}
 	n := len(c.calls)
 	for _, tc := range bad {
