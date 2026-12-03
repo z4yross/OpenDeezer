@@ -339,6 +339,12 @@ func (r *richPresence) activityFrame(s State) []byte {
 			"large_text":  pad2(trim(firstNonEmpty(s.Album, "OpenDeezer"), 128)),
 		},
 	}
+	// With a cover as the large image, keep the platform visible as a small
+	// OpenDeezer badge on it, since the status line now names the song.
+	if assets := act["assets"].(map[string]any); assets["large_image"] != defaultLargeImage {
+		assets["small_image"] = defaultLargeImage
+		assets["small_text"] = "OpenDeezer"
+	}
 	if b := buttons(s.TrackID); b != nil {
 		act["buttons"] = b
 	}

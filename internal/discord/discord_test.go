@@ -86,6 +86,9 @@ func TestActivityFrameCoverAndButton(t *testing.T) {
 	if assets["large_image"] != cover || assets["large_text"] != "Album" {
 		t.Fatalf("assets = %v", assets)
 	}
+	if assets["small_image"] != "opendeezer" || assets["small_text"] != "OpenDeezer" {
+		t.Fatalf("want the OpenDeezer badge over a cover, assets = %v", assets)
+	}
 	bs, _ := a["buttons"].([]any)
 	if len(bs) != 1 {
 		t.Fatalf("buttons = %v, want one", a["buttons"])
@@ -124,6 +127,9 @@ func TestActivityFrameFallbacks(t *testing.T) {
 		}
 		if assets["large_text"] != "OpenDeezer" {
 			t.Errorf("%s: large_text = %v, want OpenDeezer without an album", tc.name, assets["large_text"])
+		}
+		if _, ok := assets["small_image"]; ok {
+			t.Errorf("%s: unexpected badge %v over the app asset", tc.name, assets["small_image"])
 		}
 		if _, ok := a["buttons"]; ok {
 			t.Errorf("%s: unexpected buttons %v", tc.name, a["buttons"])
