@@ -175,8 +175,8 @@ export function TopBar({ route }: { route: Route }) {
   return (
     <header className="topbar">
       <Link to="/" className="wordmark">
-        <Logo size={26} />
-        OpenDeezer
+        <Logo size={34} />
+        <span className="wordmark-name">OpenDeezer</span>
       </Link>
       <BackButton route={route} />
       <SearchField route={route} />

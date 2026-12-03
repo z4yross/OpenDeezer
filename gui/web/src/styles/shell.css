@@ -213,14 +213,17 @@
   flex: none;
   font-size: 18px;
   font-weight: 700;
-  /* The same chip as the rest of the top bar. */
-  background: var(--glass-chip);
-  padding: 6px 14px 6px 6px;
-  border-radius: var(--radius-chip);
-  margin-right: 10px;
+  /* The logo stands on its own; only the name sits in a chip like the rest of the bar. */
+  margin-right: 4px;
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
+}
+
+.wordmark-name {
+  background: var(--glass-chip);
+  padding: 8px 14px;
+  border-radius: var(--radius-chip);
 }
 
 .find {
