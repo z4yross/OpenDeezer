@@ -426,7 +426,8 @@ const moreLinks: { to: string; label: string; icon: IconName; note: string; comp
   { to: '/history', label: 'History', icon: 'history', note: 'Everything you played', computer: true },
   { to: '/downloads', label: 'Downloads', icon: 'download', note: isMock ? '14.6 GB' : 'Music on this computer', computer: true },
   { to: '/lyrics', label: 'Lyrics', icon: 'queue', note: 'For the playing track' },
-  { to: '/tuned-out', label: 'Not for me', icon: 'block', note: 'Songs, artists and genres kept out of Flow' },
+  // The list is the computer's: a joined device is not shown it (App.tsx sends /tuned-out to Home there).
+  { to: '/tuned-out', label: 'Not for me', icon: 'block', note: 'Songs, artists and genres kept out of Flow', computer: true },
   { to: '/remote', label: 'Remote', icon: 'phone', note: 'Your phone as a remote for this computer', computer: true },
   { to: '/settings', label: 'Settings', icon: 'eq', note: 'Sound, downloads, account' },
 ];
