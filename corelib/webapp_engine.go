@@ -243,11 +243,18 @@ func (e *webEngine) AuthStatus() webapi.AuthStatus {
 
 func (e *webEngine) Login(arl string) error { return e.login(arl, true) }
 
-// autoLogin restores the stored session at startup, if there is one.
+// autoLogin restores the stored session at startup, if there is one. It marks
+// the login as in flight before it returns and runs the login itself in the
+// background, so a UI that asks right after the server starts sees
+// "logging in" instead of a signed-out engine and does not flash the sign-in
+// screen.
 func (e *webEngine) autoLogin() {
-	if arl := storedARL(); arl != "" {
-		_ = e.login(arl, false)
+	arl := storedARL()
+	if arl == "" {
+		return
 	}
+	e.loggingIn.Store(true)
+	go func() { _ = e.login(arl, false) }()
 }
 
 // login runs DZInit (player setup + Deezer login + engine services). On
