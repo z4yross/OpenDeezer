@@ -40,7 +40,8 @@ import (
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/update"
 )
 
-func main() {} // required for buildmode=c-archive
+// main lives in main_lib.go (the empty main the c-archive / c-shared build
+// requires) or, under the `webapp` build tag, in webapp_main.go.
 
 var errNotReady = errors.New("not logged in")
 

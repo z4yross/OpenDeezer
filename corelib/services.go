@@ -125,6 +125,7 @@ func notifyControlState() {
 	if srv != nil {
 		srv.NotifyStateChanged()
 	}
+	notifyWebState() // no-op unless built with the `webapp` tag
 }
 
 // withPlayerNotify runs a state-mutating player action, then pokes the SSE
@@ -913,14 +914,17 @@ func playSuperseded(seq uint64) bool { return playSeq.Load() != seq }
 func enginePlayResolved(c *deezer.Client, p *audio.Player, t deezer.Track) bool {
 	plan, err := preparePlan(c, t.ID)
 	if err != nil {
+		engineTrackFailed(t) // no-op unless built with the `webapp` tag
 		return false
 	}
 	noteTrackTransition(p) // record the outgoing listen before the swap
 	if p.Play(plan, t.DurationMS) != nil {
+		engineTrackFailed(t) // no-op unless built with the `webapp` tag
 		return false
 	}
 	clearPreloadedTrack() // p.Play discarded any pending preload; drop its stash too
 	setCurrentTrack(t)
+	engineTrackStarted(t) // no-op unless built with the `webapp` tag
 	return true
 }
 
@@ -933,6 +937,9 @@ func enginePlayResolved(c *deezer.Client, p *audio.Player, t deezer.Track) bool 
 func enginePlayResolvedGuarded(c *deezer.Client, p *audio.Player, t deezer.Track, seq uint64) bool {
 	plan, err := preparePlan(c, t.ID)
 	if err != nil {
+		if !playSuperseded(seq) {
+			engineTrackFailed(t) // no-op unless built with the `webapp` tag
+		}
 		return false
 	}
 	if playSuperseded(seq) {
@@ -940,10 +947,12 @@ func enginePlayResolvedGuarded(c *deezer.Client, p *audio.Player, t deezer.Track
 	}
 	noteTrackTransition(p) // record the outgoing listen before the swap
 	if p.Play(plan, t.DurationMS) != nil {
+		engineTrackFailed(t) // no-op unless built with the `webapp` tag
 		return false
 	}
 	clearPreloadedTrack() // p.Play discarded any pending preload; drop its stash too
 	setCurrentTrack(t)
+	engineTrackStarted(t) // no-op unless built with the `webapp` tag
 	return true
 }
 
@@ -1078,6 +1087,7 @@ func engineSyncOnGaplessPromote() bool {
 		return false // still not the engine queue's finish; the GUI's own queue advances
 	}
 	setCurrentTrack(next)
+	engineTrackStarted(next) // no-op unless built with the `webapp` tag
 	return true
 }
 
