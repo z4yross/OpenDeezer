@@ -25,6 +25,8 @@ export interface ConnectState {
   queueVersion?: number;
   sourceKind?: string;
   formatLabel?: string;
+  /** When the device last started playback (its claim to be the group's one player); absent before it played. */
+  activeAt?: number;
 }
 
 export interface ConnectDevice {
@@ -81,6 +83,11 @@ export interface ConnectStatus {
   relayPeers?: number;
   /** This group's room public key on a relay (not secret), for the relay's list of admitted rooms. */
   relayRoomKey?: string;
+  /**
+   * The device that holds the group's one session: the one that plays, else the one that played last. The other
+   * devices show that session and act on it. Absent when no device has played since they met (or an older engine).
+   */
+  active?: string;
 }
 
 /** Commands a device takes; the arguments are the bodies of the API routes of the same meaning. */

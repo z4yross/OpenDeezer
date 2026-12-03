@@ -12,7 +12,7 @@ import { livePlayer } from './playerLive';
 import { enterLocal, leaveLocal, localPlayer } from './playerLocal';
 import type { PlaybackActions } from './playerLocal';
 import { mockPlayer } from './playerMock';
-import { followControlled, remoteActive, remotePlayer } from './playerRemote';
+import { followControlled, remoteActive, remotePlayer, setLocalBackend } from './playerRemote';
 import type { PlayerActions, PlayerState } from './store';
 import { store } from './store';
 
@@ -28,12 +28,15 @@ const engine: PlayerActions = isMock ? mockPlayer : livePlayer;
  * (state/playerLocal.ts). In the demo the one simulated player stands in for
  * both, so only the switch itself changes.
  */
+const here = (): PlaybackActions => (!isMock && getOutputMode() === 'local' ? localPlayer : engine);
+
 const playback = (): PlaybackActions => {
-  // Another device of the owner's is controlled from here: the player is that device's.
+  // Another device of the owner's holds the group's session: the player is that session.
   if (remoteActive()) return remotePlayer;
-  return !isMock && getOutputMode() === 'local' ? localPlayer : engine;
+  return here();
 };
 
+setLocalBackend(here);
 followControlled();
 
 /**

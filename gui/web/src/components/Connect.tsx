@@ -3,11 +3,11 @@
  * phone app) on the same network.
  *
  * - ConnectDevices: the device list, inside "Play on" (OutputSwitch) and the
- *   top bar chip. A device can be controlled from here, or the music moved
- *   to it or brought here, with its queue and position.
+ *   top bar chip. The group has one session: picking a device moves it there,
+ *   with its queue and position, and the old device stops.
  * - ConnectChip: the top bar chip that opens that list.
- * - ConnectStrip: "Playing on <device>" at the bottom while this window controls another device; the player
- *   on screen is then that device's.
+ * - ConnectStrip: "Playing on <device>" at the bottom while another device holds the session; the player
+ *   on screen is then that session.
  * - ConnectSetting: the Settings rows (the switch, the name, pairing).
  *
  * The computer's own window only: a phone that joined through the link never
@@ -17,6 +17,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { ConnectDevice, ConnectState, ConnectStatus } from '../api/connect';
 import { connect, otherDevices, useConnect, useControlled } from '../state/connect';
+import { isPlaying, pickDevice } from '../state/oneplayer';
 import { usePlayer } from '../state/player';
 import { useSession } from '../state/session';
 import { Toggle } from './bits';
@@ -39,12 +40,16 @@ function stateLine(state: ConnectState | null): string {
 
 const kindIcon = (d: { kind: string }) => (d.kind === 'phone' ? 'phone' : 'device') as 'phone' | 'device';
 
-/** The devices of the group, with what can be done with each. */
+/**
+ * The devices of the group. The group has one session (state/oneplayer.ts): the device that holds it is
+ * ticked, and picking another moves the session there, queue and position with it; the old device stops.
+ */
 export function ConnectDevices({ onDone }: { onDone?: () => void }) {
   const status = useShown();
-  const target = useConnect((v) => v.target);
   const busy = useConnect((v) => v.busy);
+  const target = useConnect((v) => v.target);
   const hereLoaded = usePlayer((s) => s.currentId !== '');
+  const herePlaying = usePlayer((s) => s.playing);
   if (!status?.enabled) return null;
   const self = status.devices.find((d) => d.self);
   const others = otherDevices(status);
@@ -61,68 +66,42 @@ export function ConnectDevices({ onDone }: { onDone?: () => void }) {
     return <p className="panel-note">No other device of yours is around. Open OpenDeezer on it, signed in to the same Deezer account and on the same Wi-Fi: it shows up here by itself.</p>;
   }
   const moving = busy === 'transfer';
-  const take = async (from: ConnectDevice) => {
-    if (await connect.transfer(from.id, self.id)) onDone?.();
+  // The device that holds the session; this one when none does.
+  const holder = target || self.id;
+  const pick = async (d: ConnectDevice) => {
+    const p = pickDevice(status, d.id, target === '' && hereLoaded);
+    if (p.kind === 'none') return void onDone?.();
+    if (await connect.transfer(p.from, p.to)) onDone?.();
   };
-  const give = async (to: ConnectDevice) => {
-    if (await connect.transfer(self.id, to.id)) {
-      connect.control(to.id);
-      onDone?.();
-    }
+  const row = (d: ConnectDevice, line: string, title: string) => {
+    const on = d.id === holder;
+    return (
+      <button
+        key={d.id}
+        type="button"
+        className={`connect-dev${on ? ' is-on' : ''}`}
+        aria-pressed={on}
+        disabled={moving && !on}
+        title={title}
+        onClick={() => void pick(d)}
+      >
+        <Icon name={kindIcon(d)} />
+        <span>
+          <b>{d.name}</b>
+          <small>{line}</small>
+        </span>
+        {on && <Icon name="check" className="device-check" />}
+      </button>
+    );
   };
+  const selfLine = holder === self.id ? (herePlaying ? 'This device · playing' : 'This device') : 'This device';
   return (
     <div className="connect-list" role="group" aria-label="Your devices">
-      <button
-        type="button"
-        className={`connect-dev${target === '' ? ' is-on' : ''}`}
-        aria-pressed={target === ''}
-        onClick={() => {
-          connect.control('');
-          onDone?.();
-        }}
-      >
-        <Icon name={kindIcon(self)} />
-        <span>
-          <b>{self.name}</b>
-          <small>This device</small>
-        </span>
-        {target === '' && <Icon name="check" className="device-check" />}
-      </button>
+      {row(self, selfLine, holder === self.id ? 'The music is here' : 'Continue the music here')}
       {others.map((d) => {
-        const playing = d.state?.status === 'playing' || d.state?.status === 'loading';
-        const loaded = !!d.state?.track && d.state.status !== 'stopped';
-        return (
-          <div key={d.id} className={`connect-dev${target === d.id ? ' is-on' : ''}`}>
-            <button
-              type="button"
-              className="connect-dev-main"
-              aria-pressed={target === d.id}
-              onClick={() => {
-                // As in Spotify: a device with nothing loaded gets what plays here; one that plays is controlled.
-                if (!loaded && hereLoaded && !moving) return void give(d);
-                connect.control(d.id);
-                onDone?.();
-              }}
-              title={loaded || !hereLoaded ? `Control ${d.name} from here` : `Play on ${d.name}`}
-            >
-              <Icon name={kindIcon(d)} />
-              <span>
-                <b>{d.name}</b>
-                <small>{d.online === false ? 'Reconnecting…' : playing ? `Playing · ${stateLine(d.state)}` : stateLine(d.state)}</small>
-              </span>
-            </button>
-            {loaded && (
-              <button type="button" className="chip" disabled={moving} onClick={() => void take(d)} title={`Continue what ${d.name} plays on this device`}>
-                Play here
-              </button>
-            )}
-            {!loaded && hereLoaded && (
-              <button type="button" className="chip" disabled={moving} onClick={() => void give(d)} title={`Continue on ${d.name} what plays here`}>
-                Move there
-              </button>
-            )}
-          </div>
-        );
+        const playing = isPlaying(d.state);
+        const line = d.online === false ? 'Reconnecting…' : playing ? `Playing · ${stateLine(d.state)}` : d.id === holder ? stateLine(d.state) : 'Ready';
+        return row(d, line, d.id === holder ? `The music is on ${d.name}` : `Continue the music on ${d.name}`);
       })}
       {moving && (
         <p className="panel-note" role="status">
@@ -132,6 +111,7 @@ export function ConnectDevices({ onDone }: { onDone?: () => void }) {
     </div>
   );
 }
+
 
 /** Top bar chip: which device the controls act on, and the list. Hidden while Connect is off or alone. */
 export function ConnectChip() {
@@ -149,13 +129,13 @@ export function ConnectChip() {
     <div className="chip-pop status-wide" ref={root}>
       <button
         type="button"
-        // Icon only until it controls another device: the top bar has no room for one more label.
+        // Icon only while the music is here: the top bar has no room for one more label.
         className={`chip${controlled ? ' is-on' : ' is-icon'}`}
         aria-haspopup="true"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        aria-label={controlled ? `Controlling ${controlled.name}. Pick a device` : 'Your devices. Pick a device'}
-        title="Your devices: control one, or move the music between them"
+        aria-label={controlled ? `Music on ${controlled.name}. Pick a device` : 'Your devices. Pick a device'}
+        title="Your devices: move the music between them"
         onClick={() => setOpen((v) => !v)}
       >
         <Icon name={controlled ? kindIcon(controlled) : 'device'} />
@@ -191,8 +171,8 @@ function useDismiss(open: boolean, close: () => void, root: React.RefObject<HTML
 }
 
 /**
- * While another device is controlled, the player on screen is that device's (state/playerRemote.ts); this
- * strip at the bottom says so, in the accent colour, and opens the device list.
+ * While another device holds the group's session, the player on screen is that session (state/playerRemote.ts);
+ * this strip at the bottom says where it is, in the accent colour, and opens the device list.
  */
 export function ConnectStrip() {
   const status = useShown();
@@ -204,7 +184,7 @@ export function ConnectStrip() {
   useDismiss(open, close, root);
   if (!d || !status) return null;
   const offline = d.online === false;
-  const line = offline ? `Reconnecting to ${d.name}…` : `Playing on ${d.name}`;
+  const line = offline ? `Reconnecting to ${d.name}…` : isPlaying(d.state) ? `Playing on ${d.name}` : `Paused on ${d.name}`;
   return (
     <div className={`connect-strip${offline ? ' is-offline' : ''}`} ref={root}>
       <button

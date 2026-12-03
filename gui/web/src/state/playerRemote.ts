@@ -1,9 +1,15 @@
 /**
- * Remote player: while this window controls another device of the owner's
- * (Connect), the player store shows that device's player and every control
- * acts on it. There is no second player on screen: the now-playing view, the
- * mini bar, the seek bar, the volume and the queue are the other device's
- * until "This device" is picked again.
+ * Remote player: while another device of the owner's holds the group's one
+ * session (Connect, state/oneplayer.ts), the player store shows that device's
+ * player and every control acts on it. There is no second player on screen:
+ * the now-playing view, the mini bar, the seek bar, the volume and the queue
+ * are the session's, wherever it plays.
+ *
+ * While the holder plays, a new start (a track, an album, Flow) goes to it:
+ * the group's music stays where it is and gets the new queue. While nothing
+ * plays, play and a new start happen here: "play" brings the session over
+ * (a hand-over), a new start begins here, and this device holds the session
+ * from then on; the other device stays stopped.
  *
  * The device's player arrives with the Connect status (pushed by the
  * engine). Controls show their effect at once and hold it until the device
@@ -22,7 +28,8 @@ import { nextAnchor, positionAt, viewOf } from '../api/reduce';
 import type { ApiPlayerState, PlayRequest } from '../api/types';
 import { getTrack } from '../data/catalog';
 import { toTrack, toTracks, wireTrack } from '../data/map';
-import { controlledDevice, sendCommand, subscribeConnect } from './connect';
+import { claimHere, connect, controlledDevice, getConnect, sendCommand, subscribeConnect } from './connect';
+import { startsHere } from './oneplayer';
 import { notify } from './notice';
 import { getOutputMode } from './output';
 import { setEngineMuted } from './playerLive';
@@ -63,6 +70,40 @@ const hold = <T>(value: T, ms = HOLD_MS): Hold<T> => ({ value, until: now() + ms
 
 /** Whether the store shows another device. */
 export const remoteActive = (): boolean => active !== '';
+
+/** This device's own player (the engine's, or this browser's): set by state/player.ts. */
+let localBackend: (() => PlaybackActions) | null = null;
+export function setLocalBackend(get: () => PlaybackActions): void {
+  localBackend = get;
+}
+
+/**
+ * A start that happens here rather than on the followed device: take the
+ * session (the store shows this device's player again) and run it on this
+ * device's own player. Reports false when the start belongs to the followed device.
+ */
+function startHere(run: (local: PlaybackActions) => void): boolean {
+  if (!localBackend || !startsHere(controlledDevice())) return false;
+  claimHere();
+  run(localBackend());
+  return true;
+}
+
+/** Play from here while nothing plays: the session comes over from its holder, at its position. */
+function playHere(): void {
+  const device = controlledDevice();
+  const self = getConnect().status?.devices.find((d) => d.self);
+  if (!device || !self || isMock) {
+    startHere((local) => local.toggle());
+    return;
+  }
+  if (device.online === false) {
+    // Out of reach: what this device has plays (the engine tries the hand-over itself first).
+    startHere((local) => local.toggle());
+    return;
+  }
+  void connect.transfer(device.id, self.id);
+}
 
 /* ---------- following the controlled device ---------- */
 
@@ -344,6 +385,8 @@ export const remotePlayer: PlaybackActions = {
   toggle(): void {
     const state = store.get();
     if (!state.currentId) return remotePlayer.play({ kind: 'flow', id: '', label: 'Flow' });
+    // Nothing plays: play here, with the session.
+    if (startsHere(controlledDevice())) return playHere();
     const playing = !state.playing;
     const at = now();
     holdPlaying = hold(playing);
@@ -392,6 +435,7 @@ export const remotePlayer: PlaybackActions = {
 
   playQueue(ids: string[], startIndex = 0, source = ''): void {
     if (ids.length === 0) return;
+    if (startHere((local) => local.playQueue(ids, startIndex, source))) return;
     startOn({ tracks: ids.map(wireTrack), index: Math.min(startIndex, ids.length - 1) }, source);
   },
 
@@ -403,14 +447,18 @@ export const remotePlayer: PlaybackActions = {
       return;
     }
     if (at >= 0 && queueIds.length > 0) {
+      // A row of the session's queue: the session moves on where it is, its queue kept.
       showTrack(at);
       send({ name: 'queue_jump', args: { index: at }, undo: letGo });
       return;
     }
+    // Nothing plays: a track picked here starts here (a new queue for the group).
+    if (startHere((local) => local.playTrack(id))) return;
     send({ name: 'play', args: { tracks: [wireTrack(id)], index: 0 } });
   },
 
   play(ref: PlayRef): void {
+    if (startHere((local) => local.play(ref))) return;
     switch (ref.kind) {
       case 'flow':
       case 'station':

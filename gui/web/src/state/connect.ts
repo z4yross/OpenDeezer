@@ -1,6 +1,13 @@
 /**
  * Connect as the screens see it: the status of "Connect to my other devices",
- * the devices of the group, and which one this window controls.
+ * the devices of the group, and which one this window follows.
+ *
+ * One player for the group (state/oneplayer.ts): while another device holds
+ * the group's session, this window follows it, showing its player and acting
+ * on it; there is no picking a device to control. Picking a device moves the
+ * session there. A start made here while nothing plays takes the session
+ * (claimHere): the window shows this device's player at once, without
+ * waiting for the engine to report it as the holder.
  *
  * The engine pushes the status on its event stream (the "connect" event) the
  * moment a device appears, leaves or reports its player, to the computer's
@@ -15,11 +22,12 @@ import { connectApi, connectError } from '../api/connect';
 import type { ConnectCommand, ConnectDevice, ConnectState, ConnectStatus } from '../api/connect';
 import { isMock } from '../api/config';
 import { notify } from './notice';
+import { followTarget } from './oneplayer';
 import { isDevice } from './role';
 
 export interface ConnectView {
   status: ConnectStatus | null;
-  /** The device this window controls; "" is this device. */
+  /** The device this window follows (the holder of the group's session); "" is this device. */
   target: string;
   /** An action is under way (a hand-over takes a few seconds). */
   busy: string;
@@ -42,8 +50,31 @@ let targetMissingSince = 0;
 /** The controlled device as last seen, for while it is missing. */
 let lastTarget: ConnectDevice | null = null;
 
+/**
+ * A start made here takes the session: until the engine reports this device
+ * as the holder (or this long has passed, the start having failed), the
+ * window shows this device's player.
+ */
+const CLAIM_MS = 8000;
+let claimUntil = 0;
+
+/** The device to follow, from the status. */
+function wanted(status: ConnectStatus | null): string {
+  if (!status) return '';
+  if (claimUntil) {
+    const self = status.devices.find((d) => d.self);
+    if (Date.now() >= claimUntil || (self && status.active === self.id)) claimUntil = 0;
+    else return '';
+  }
+  return followTarget(status);
+}
+
 function set(next: Partial<ConnectView>): void {
   view = { ...view, ...next };
+  const follow = wanted(view.status);
+  // A holder missing from the list for a moment keeps the window on it (TARGET_GRACE_MS below).
+  const missing = !!view.target && !!view.status?.running && !follow && !claimUntil && !view.status.active;
+  if (!missing) view = { ...view, target: follow };
   if (view.target && view.status) {
     const found = view.status.devices.find((d) => d.id === view.target && !d.self);
     if (found) {
@@ -108,7 +139,7 @@ function sample(): ConnectStatus {
       {
         id: '2222222222222222', name: 'Desk', kind: 'desktop', version: 'demo', self: false,
         state: {
-          status: 'playing', positionMs: 83_000, durationMs: 214_000, volume: 0.8, repeat: 'off', shuffle: false,
+          status: 'playing', positionMs: 83_000, durationMs: 214_000, volume: 0.8, repeat: 'off', shuffle: false, activeAt: 1,
           kind: 'track', queueIndex: 4, queueLength: 30, sourceKind: 'flow', formatLabel: 'FLAC · lossless',
           track: {
             id: 'demo-desk', name: 'Night Drive', durationMs: 214_000, artists: null, artistLine: 'Sample Artist',
@@ -119,6 +150,7 @@ function sample(): ConnectStatus {
     ],
     join: { state: 'idle' },
     requests: [],
+    active: '2222222222222222',
   };
 }
 
@@ -144,6 +176,7 @@ function mockCommand(s: ConnectStatus, device: string, name: ConnectCommand, arg
       st.status = 'paused';
       break;
     case 'resume':
+    case 'play':
       st.status = 'playing';
       break;
     case 'next':
@@ -285,21 +318,36 @@ export const connect = {
   /** Send a player command to a device of the group. */
   command: (device: string, name: ConnectCommand, args?: Record<string, unknown>) =>
     act('', () => connectApi.command(device, name, args), (s) => mockCommand(s, device, name, args)),
-  /** Move playback from one device to another; this one is either. */
+  /** Move the group's session from one device to another; this one is either. The old device stops. */
   transfer: async (from: string, to: string) => {
+    const toSelf = !!view.status?.devices.some((d) => d.id === to && d.self);
     const ok = await act('transfer', () => connectApi.transfer(from, to), (s) => {
       const src = s.devices.find((d) => d.id === from);
       const dst = s.devices.find((d) => d.id === to);
-      if (src?.state && dst && !dst.self) dst.state = { ...src.state };
+      if (src?.state && dst && !dst.self) dst.state = { ...src.state, status: 'playing' };
       if (src?.state) src.state = { ...src.state, status: 'paused' };
-      if (dst?.self && src?.state) src.state = { ...src.state, status: 'stopped' };
+      s.active = to;
     });
-    if (ok && view.status?.devices.some((d) => d.id === to && d.self)) set({ target: '' });
+    if (ok && toSelf) claimHere();
     return ok;
   },
-  /** Control another device from this window, or "" for this device again. */
-  control: (device: string) => {
-    set({ target: device });
-    soon();
-  },
 };
+
+/** A start made here: show this device's player now, and keep it until the engine says this device holds the session. */
+export function claimHere(): void {
+  claimUntil = Date.now() + CLAIM_MS;
+  if (isMock) {
+    set({
+      status: mockAct((s) => {
+        // The demo's other devices stop, as the engine's would.
+        s.devices.forEach((d) => {
+          if (!d.self && d.state?.status === 'playing') d.state.status = 'paused';
+        });
+        s.active = s.devices.find((d) => d.self)?.id;
+      }),
+    });
+    return;
+  }
+  set({});
+  soon();
+}
