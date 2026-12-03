@@ -15,6 +15,8 @@ export interface ApiTrack {
   albumName: string;
   artworkUrl: string;
   explicit: boolean;
+  /** The varied-Flow lane a queued row came from ("Techno"); absent otherwise. */
+  lane?: string;
 }
 
 export interface ApiAlbum {
@@ -162,13 +164,15 @@ export interface ApiPlayerState {
   queueVersion: number;
   /** Changes when the "Not for me" list changes; 0 while signed out. Absent on an older engine. */
   blocklistVersion?: number;
+  /** Private mode. Absent on an older engine. */
+  private?: ApiPrivate;
   sleep: ApiSleep;
   error: string;
 }
 
 /** Where the queue came from when that origin goes on by itself (Flow, a mix). */
 export interface ApiQueueSource {
-  kind: 'flow' | 'mix_track' | 'mix_artist' | '';
+  kind: 'flow' | 'mix_track' | 'mix_artist' | 'flow_lanes' | '';
   id?: string;
   endless: boolean;
 }
@@ -203,6 +207,8 @@ export interface PlayRequest {
   playlistId?: string;
   mixTrackId?: string;
   mixArtistId?: string;
+  /** A saved varied Flow (GET /api/mixes). */
+  mixId?: string;
   flow?: boolean;
   tracks?: Pick<ApiTrack, 'id'>[];
   episodeId?: string;
@@ -311,6 +317,83 @@ export interface ApiDiscord {
   enabled: boolean;
   /** A Discord application id is known; without one nothing is shown on Discord. */
   configured: boolean;
+}
+
+/* ---------- varied Flow, private mode, Spotify import (desktop UI only) ---------- */
+
+export interface ApiMixSeed {
+  id: string;
+  name: string;
+}
+
+export type MixLaneKind = 'flow' | 'profile' | 'seeds';
+
+export interface ApiMixLane {
+  id?: string;
+  kind: MixLaneKind;
+  label: string;
+  profileId?: string;
+  artists?: ApiMixSeed[];
+  tracks?: ApiMixSeed[];
+  /** 1..10; absent is 1. */
+  weight?: number;
+}
+
+export interface ApiMix {
+  id: string;
+  name: string;
+  lanes: ApiMixLane[];
+  /** false: plays are not reported to Deezer nor written to the history. */
+  learn: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ApiMixProfile {
+  id: string;
+  name: string;
+  picture: string;
+  label: string;
+  hidden: boolean;
+}
+
+export interface ApiMixImport {
+  source: string;
+  at: string;
+  lanes: ApiMixLane[] | null;
+  artists: number;
+  tracks: number;
+  unmatched: number;
+}
+
+/** GET /api/mixes. */
+export interface ApiMixes {
+  version: number;
+  mixes: ApiMix[] | null;
+  profiles: ApiMixProfile[] | null;
+  suggestion: ApiMix | null;
+  import: ApiMixImport | null;
+}
+
+/** GET/PUT /api/private and PlayerState.private. */
+export interface ApiPrivate {
+  on: boolean;
+  /** Unix ms when it ends; 0 while off. */
+  endsAt: number;
+  /** The queue plays a mix saved with "learn" off. */
+  noLearn: boolean;
+}
+
+export type SpotifyState = 'idle' | 'waiting' | 'running' | 'done' | 'error';
+
+/** GET /api/spotify/import. */
+export interface ApiSpotifyStatus {
+  configured: boolean;
+  state: SpotifyState;
+  done: number;
+  total: number;
+  error?: string;
+  redirectUri: string;
 }
 
 /* ---------- web sessions and the remote ---------- */

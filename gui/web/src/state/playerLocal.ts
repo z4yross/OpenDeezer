@@ -425,6 +425,8 @@ export const localPlayer: PlaybackActions = {
 
   play(ref: PlayRef): void {
     if (ref.kind === 'episode') return notify('Podcast episodes play on the computer only. Switch the output to hear this one.');
+    // A varied Flow interleaves its lanes in the engine: there is no list of it to play here.
+    if (ref.kind === 'mix') return notify('Mixes play on the computer only. Switch the output to hear this one.');
     const c = ensure();
     c.unlock();
     const mine = (loads += 1);

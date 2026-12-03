@@ -19,7 +19,11 @@ import type {
   ApiHistoryStats,
   ApiHome,
   ApiLyrics,
+  ApiMix,
+  ApiMixes,
   ApiPlayerState,
+  ApiPrivate,
+  ApiSpotifyStatus,
   CreatedToken,
   IntegrationToken,
   JoinAnswer,
@@ -236,4 +240,17 @@ export const api = {
   /** Discord Rich Presence (desktop UI only; a device gets 403). */
   discord: (signal?: AbortSignal) => get<ApiDiscord>('/discord', signal),
   setDiscord: (enabled: boolean) => request<ApiDiscord>('/discord', { method: 'PATCH', body: { enabled } }),
+
+  /* varied Flow, private mode, Spotify import (desktop UI only; a device gets 403) */
+  mixes: (signal?: AbortSignal) => get<ApiMixes>('/mixes', signal),
+  mixCreate: (mix: Omit<ApiMix, 'id'>) => post<ApiMix>('/mixes', mix),
+  mixUpdate: (mixId: string, mix: Omit<ApiMix, 'id'>) => request<ApiMix>(`/mixes/${id(mixId)}`, { method: 'PUT', body: mix }),
+  mixDelete: (mixId: string) => request<{ ok: boolean }>(`/mixes/${id(mixId)}`, { method: 'DELETE' }),
+  mixProfile: (profileId: string, patch: { label?: string; hidden?: boolean }) =>
+    request<ApiMixes>(`/mixes/profiles/${id(profileId)}`, { method: 'PATCH', body: patch }),
+  privateMode: (signal?: AbortSignal) => get<ApiPrivate>('/private', signal),
+  setPrivateMode: (on: boolean) => request<ApiPrivate>('/private', { method: 'PUT', body: { on } }),
+  spotifyStatus: (signal?: AbortSignal) => get<ApiSpotifyStatus>('/spotify/import', signal),
+  spotifyStart: () => post<{ authorizeUrl: string }>('/spotify/import', {}),
+  spotifyCancel: () => request<ApiSpotifyStatus>('/spotify/import', { method: 'DELETE' }),
 };
