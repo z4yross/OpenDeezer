@@ -3,5 +3,15 @@
     "play_on": {
       "service": "mdi:speaker-play"
     }
+  },
+  "entity": {
+    "switch": {
+      "ambient_lights": {
+        "default": "mdi:lightbulb-group",
+        "state": {
+          "off": "mdi:lightbulb-group-off"
+        }
+      }
+    }
   }
 }

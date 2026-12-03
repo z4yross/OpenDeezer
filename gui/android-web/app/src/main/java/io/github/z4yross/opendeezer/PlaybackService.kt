@@ -24,11 +24,14 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaControllerCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
+import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.media.VolumeProviderCompat
 import androidx.media.session.MediaButtonReceiver
 import java.net.HttpURLConnection
 import java.net.URL
@@ -60,11 +63,33 @@ class PlaybackService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
+    // While another Connect device holds the group's session (playing or
+    // paused), the media session shows that device and plays "remotely": its
+    // volume provider takes the phone's volume keys and the system's volume
+    // slider, and sends them to that device. Null while the session is local.
+    private var remoteVolume: VolumeProviderCompat? = null
+    // The other device as last shown, and the rule for when it is (RemoteGate).
+    private var lastRemote: RemotePlayback? = null
+    private val remoteGate = RemoteGate(REMOTE_GRACE_MS)
+    // When this device's audio output was parked (0 while it is not): nothing
+    // plays here while another device holds the session, and the engine's
+    // output, started at sign-in, would otherwise stay open playing silence.
+    // Parked, it also leaves AudioManager.isMusicActive to the other apps.
+    private var outputParkedAt = 0L
+    // When the volume was last changed here. The engine reports the volume
+    // asked for until the device has answered; this covers the last poll.
+    private var remoteVolumeSetAt = 0L
+    // Keeps the CPU up for a moment after a command for the other device, so
+    // that it leaves even with the screen off.
+    private var commandLock: PowerManager.WakeLock? = null
+
     // Artwork for the lock screen and the notification. artUrl is the image
     // loaded or loading; artBitmap is set once it is decoded.
     private var artUrl: String? = null
     private var artBitmap: Bitmap? = null
     private var lastState = NowPlaying()
+    // What the media session shows: lastState, or the other device's player.
+    private var lastShown = NowPlaying()
     private val artLoader = Executors.newSingleThreadExecutor { r ->
         Thread(r, "artwork").apply { isDaemon = true }
     }
@@ -89,7 +114,7 @@ class PlaybackService : Service() {
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 hasFocus = true
-                Engine.command("suspend-output", 0)
+                if (outputParkedAt == 0L) Engine.command("suspend-output", 0)
                 if (pausedByFocusLoss) {
                     pausedByFocusLoss = false
                     Engine.command("play")
@@ -113,8 +138,10 @@ class PlaybackService : Service() {
         super.onCreate()
         running = true
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OpenDeezerWeb:playback")
+        val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OpenDeezerWeb:playback")
+            .apply { setReferenceCounted(false) }
+        commandLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OpenDeezerWeb:remote-command")
             .apply { setReferenceCounted(false) }
         @Suppress("DEPRECATION") // WIFI_MODE_FULL_LOW_LATENCY needs API 29 and a visible activity
         wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
@@ -123,11 +150,12 @@ class PlaybackService : Service() {
         createChannel()
         session = MediaSessionCompat(this, "OpenDeezerWeb").apply {
             setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() = Engine.command("play")
-                override fun onPause() = Engine.command("pause")
-                override fun onSkipToNext() = Engine.command("next")
-                override fun onSkipToPrevious() = Engine.command("prev")
-                override fun onSeekTo(pos: Long) = Engine.command("seek", pos)
+                // Remote: resume where the session is, not the hand-over of "play".
+                override fun onPlay() = if (remoteTarget()) transport("resume") else Engine.command("play")
+                override fun onPause() = transport("pause")
+                override fun onSkipToNext() = transport("next")
+                override fun onSkipToPrevious() = transport("prev")
+                override fun onSeekTo(pos: Long) = transport("seek", pos)
                 override fun onStop() = Engine.command("stop")
             })
             isActive = true
@@ -136,7 +164,7 @@ class PlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         session?.let { MediaButtonReceiver.handleIntent(it, intent) }
-        val notif = buildNotification(lastState)
+        val notif = buildNotification(lastShown)
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } else {
@@ -178,7 +206,12 @@ class PlaybackService : Service() {
         // Never leave the output suspended once focus handling goes away.
         Engine.command("suspend-output", 0)
         holdLocks(false)
+        runCatching { commandLock?.let { if (it.isHeld) it.release() } }
         artLoader.shutdownNow()
+        remoteVolume = null
+        remoteKeys = null
+        lastRemote = null
+        outputParkedAt = 0L
         session?.release()
         session = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -192,13 +225,17 @@ class PlaybackService : Service() {
         holdLocks(st.isActive)
         setNoisyReceiver(st.isActive)
         lastState = st
-        ensureArtwork(st.artworkUrl)
-        applyToSession(st)
+        updateRemoteVolume(st)
+        val shown = lastRemote?.takeIf { remoteVolume != null }?.playing ?: st
+        lastShown = shown
+        ensureArtwork(shown.artworkUrl)
+        applyToSession(shown)
 
-        // Nothing has played for a while (and no call is holding a paused
-        // track): let go of the notification and of the process priority.
+        // Nothing has played for a while, here or on the device this one
+        // controls (and no call is holding a paused track): let go of the
+        // notification and of the process priority.
         val now = SystemClock.elapsedRealtime()
-        if (st.isActive || pausedByFocusLoss) {
+        if (st.isActive || (remoteVolume != null && shown.isActive) || pausedByFocusLoss) {
             idleSince = 0L
         } else if (idleSince == 0L) {
             idleSince = now
@@ -206,6 +243,113 @@ class PlaybackService : Service() {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
+    }
+
+    /**
+     * A transport button of the media session: for this device's player, or
+     * for the other device's while the session shows it (remote-[name]).
+     */
+    private fun transport(name: String, arg: Long = 0) {
+        if (remoteTarget()) {
+            commandLock?.acquire(COMMAND_WAKE_MS)
+            Engine.command("remote-$name", arg)
+        } else {
+            Engine.command(name, arg)
+        }
+    }
+
+    /**
+     * Whether the transport buttons go to the other device: the session is
+     * remote and that device still holds the group's session. In the grace
+     * after it dropped out (RemoteGate) they act here, where they would
+     * otherwise do nothing.
+     */
+    private fun remoteTarget(): Boolean = remoteVolume != null && lastState.remoteHeld
+
+    /**
+     * Puts the media session on the other device's volume while that device
+     * holds the group's session, playing or paused ([NowPlaying.remoteHeld]),
+     * and back on this device's media volume when it does not any more (this
+     * device plays, the other one stopped, Connect went away, another app
+     * plays here); see [RemoteGate]. Android sends the volume keys to the
+     * session that plays: with the session remote, they reach [remoteVolume].
+     */
+    private fun updateRemoteVolume(st: NowPlaying) {
+        val s = session ?: return
+        val now = SystemClock.elapsedRealtime()
+        parkOutput(st.remoteHeld && !st.isActive, now)
+        // With this app's output parked for a moment, music that plays on the
+        // phone is another app's. Not known otherwise.
+        val otherAppPlays = if (outputParkedAt != 0L && now - outputParkedAt >= PARK_SETTLE_MS) {
+            audioManager?.isMusicActive == true
+        } else {
+            null
+        }
+        val provider = remoteVolume
+        val wanted = remoteGate.update(now, provider != null, st.remoteHeld, st.isActive, otherAppPlays)
+        if (st.remoteHeld) lastRemote = st.remote
+        val remote = lastRemote
+        if (!wanted || remote == null) {
+            lastRemote = null
+            if (provider != null) {
+                remoteVolume = null
+                remoteKeys = null
+                s.setPlaybackToLocal(AudioManager.STREAM_MUSIC)
+            }
+            return
+        }
+        if (provider == null) {
+            remoteVolume = object : VolumeProviderCompat(VOLUME_CONTROL_ABSOLUTE, VOLUME_MAX, remote.volume) {
+                override fun onAdjustVolume(direction: Int) {
+                    val step = when (direction) {
+                        AudioManager.ADJUST_RAISE -> VOLUME_STEP
+                        AudioManager.ADJUST_LOWER -> -VOLUME_STEP
+                        else -> return
+                    }
+                    // Read when it runs: presses in a row each start from the one before.
+                    main.post { remoteVolume?.let { setRemoteVolume(it.currentVolume + step) } }
+                }
+
+                override fun onSetVolumeTo(volume: Int) {
+                    main.post { setRemoteVolume(volume) }
+                }
+            }.also { s.setPlaybackToRemote(it) }
+            remoteKeys = s.controller
+            remoteVolumeSetAt = 0L
+        } else if (provider.currentVolume != remote.volume &&
+            SystemClock.elapsedRealtime() - remoteVolumeSetAt > VOLUME_ECHO_MS
+        ) {
+            // Changed on the other device, or anywhere else.
+            provider.currentVolume = remote.volume
+        }
+    }
+
+    /**
+     * Parks this device's audio output while another device holds the
+     * session and nothing plays here, and takes it back when that ends (not
+     * while a call holds it, see [focusListener]). A start here while parked
+     * is heard from the next state read, a second at most.
+     */
+    private fun parkOutput(on: Boolean, now: Long) {
+        if (on == (outputParkedAt != 0L)) return
+        if (on) {
+            outputParkedAt = now
+            Engine.command("suspend-output", 1)
+        } else {
+            outputParkedAt = 0L
+            if (!pausedByFocusLoss) Engine.command("suspend-output", 0)
+        }
+    }
+
+    /** Main thread. Sets the other device's volume (0..[VOLUME_MAX]); the engine sends the latest one. */
+    private fun setRemoteVolume(volume: Int) {
+        val provider = remoteVolume ?: return
+        val v = volume.coerceIn(0, VOLUME_MAX)
+        remoteVolumeSetAt = SystemClock.elapsedRealtime()
+        if (v == provider.currentVolume) return
+        provider.currentVolume = v
+        commandLock?.acquire(COMMAND_WAKE_MS)
+        Engine.command("remote-volume", v.toLong())
     }
 
     @SuppressLint("WakelockTimeout")
@@ -297,7 +441,7 @@ class PlaybackService : Service() {
                 main.post {
                     if (artUrl == url && session != null) {
                         artBitmap = bmp
-                        applyToSession(lastState)
+                        applyToSession(lastShown)
                     }
                 }
             }
@@ -418,6 +562,38 @@ class PlaybackService : Service() {
         private const val NOTIF_ID = 1
         private const val IDLE_STOP_MS = 10 * 60 * 1000L
         private const val MAX_ART_BYTES = 4 * 1024 * 1024
+
+        // The other device's volume in percent; a volume key moves it by 5.
+        private const val VOLUME_MAX = 100
+        private const val VOLUME_STEP = 5
+        private const val VOLUME_ECHO_MS = 2500L
+        private const val REMOTE_GRACE_MS = 5000L
+        private const val PARK_SETTLE_MS = 1500L
+        private const val COMMAND_WAKE_MS = 10_000L
+
+        /**
+         * The media session's controller while it carries another device's
+         * volume (main thread). The activity hands it the volume keys: the
+         * system sends them to a remote session on its own only on some
+         * devices (b/228021646), but always through its controller.
+         */
+        private var remoteKeys: MediaControllerCompat? = null
+
+        /**
+         * Main thread. Sends a volume key pressed in the app to the other
+         * device while it plays the group's session; false when the key is
+         * this device's as usual.
+         */
+        fun dispatchVolumeKey(event: KeyEvent): Boolean {
+            val c = remoteKeys ?: return false
+            val direction = when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP -> AudioManager.ADJUST_RAISE
+                KeyEvent.KEYCODE_VOLUME_DOWN -> AudioManager.ADJUST_LOWER
+                else -> return false
+            }
+            if (event.action == KeyEvent.ACTION_DOWN) c.adjustVolume(direction, AudioManager.FLAG_SHOW_UI)
+            return true
+        }
 
         fun start(context: Context) {
             // Refused by the system when the app is not in the foreground:

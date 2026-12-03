@@ -95,7 +95,8 @@ request, on both listeners:
   `control` is still real control of what the owner hears: it starts and
   stops playback, replaces the queue, and sets the volume, shuffle, repeat
   and the sleep timer (`POST /api/player/volume`, `shuffle`, `repeat`,
-  `sleep`). What it cannot touch is `PATCH /api/settings` (quality, download
+  `sleep`), and it switches the ambient lights (`PATCH /api/ambient`), which
+  only decides whether the colours of the cover are published. What it cannot touch is `PATCH /api/settings` (quality, download
   folder, audio device, ...) and the equaliser. Only the desktop UI
   itself manages tokens. A token is useless from the network while LAN
   access is off; it does not turn LAN access on.
@@ -1127,6 +1128,40 @@ work before login. They are for the desktop UI only: a joined device and an
 integration token get `403`. An engine built without the presence answers
 `501`.
 
+#### Ambient lights
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/api/ambient` | | `AmbientStatus` |
+| PATCH | `/api/ambient` | `{"enabled":bool}` (required) | `AmbientStatus` |
+
+```jsonc
+AmbientStatus {
+  "enabled": false,   // the owner's switch (persisted in ambient.json; off when missing or damaged)
+  "trackId": "3135556", // the track the inks belong to; "" while idle
+  "inks": ["#ff5a36", "#3d39e0", "#ffb347"] // [] while off and until the first cover is read
+}
+```
+
+While on, the engine reads the cover of the playing track and publishes its
+three inks, the colours the web UI tints its background with (the same
+algorithm, `internal/ambient`, a port of `gui/web/src/cover/inks.ts`), for a
+home automation integration to put on the owner's lights. It fetches the
+cover itself, so the colours do not depend on a window being open. On a track
+change the previous inks stay until the new cover has been read, at most
+1.5 s, then a cover that could not be read gets a fallback palette, as in the
+UI: the colours change once per track. While off, no cover is fetched.
+Only covers on Deezer's image hosts are downloaded (`https`, `*.dzcdn.net` or
+`*.deezer.com`, no port, redirects held to the same rule, one download at a
+time): the cover URL of a queue can come from a client, so any other cover
+gets its fallback palette without a request.
+
+The status is also pushed as the `ambient` event and is the `ambient` key of
+`GET /api/state`. The desktop UI and a `control` token may read and switch
+it (the Home Assistant integration mirrors the switch both ways); a joined
+device gets `403`. `PATCH` without `enabled` is a `400`. An engine built
+without it answers `501` and has no `ambient` in its events or state.
+
 ### Misc
 
 | Method | Path | Response |
@@ -1360,7 +1395,8 @@ host): a joined device gets `403 forbidden_for_devices`, a token `403 forbidden_
 
 ```jsonc
 Token {"id":"9f2c41d07ab35e18","label":"Home Assistant","scopes":["control","stream"],
-       "createdAt":"2026-12-02T10:00:00Z","lastSeen":null}   // lastSeen: RFC 3339 once used
+       "createdAt":"2026-12-02T10:00:00Z","lastSeen":null,   // lastSeen: RFC 3339 once used
+       "connected":false}   // GET only: the token holds an event stream open right now
 ```
 
 - **The secret** is `odt_` followed by 43 base64url characters (256 random
@@ -1392,7 +1428,7 @@ Token {"id":"9f2c41d07ab35e18","label":"Home Assistant","scopes":["control","str
 
 | Scope | Reaches |
 | --- | --- |
-| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`, `/api/tracks/{id}/album-facts`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress` |
+| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`, `/api/ambient`; `PATCH /api/ambient`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`, `/api/tracks/{id}/album-facts`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress` |
 | `stream` | `GET /api/session`, `GET /api/now-playing`, `GET`/`HEAD /api/stream/{trackId}`, `POST /api/stream-url`, `GET /api/track/{id}` |
 | neither, ever | `POST /api/auth/login`, `logout`, the sign-in window, `GET /api/auth/profiles`, `POST /api/auth/profile`; `PATCH /api/settings`, `/api/eq`, `/api/audio/devices`; library writes (likes, playlists); the "not for me" list (`/api/blocklist`, every route and method); history; downloads; `/api/update`; everything under `/api/remote`; `DELETE /api/session`; `POST /api/sync/join` (public, a token is not needed there) |
 
@@ -1877,6 +1913,7 @@ changed:
 | `auth` | `AuthStatus` | login, logout, login in flight |
 | `queue` | the queue body | its `version` or `index` changed |
 | `state` | `PlayerState` | anything in it changed |
+| `ambient` | `AmbientStatus` | the ambient lights switch or the inks changed (engines with the switch only) |
 | `connect` | `ConnectStatus` (`GET /api/connect`) | a device appeared, left, went offline or reported its player; the desktop UI's own streams only (never a joined device's or a token's) |
 
 Engine changes (track change, play/pause, seek, volume, queue edits, end of
@@ -1897,7 +1934,8 @@ The same data as the event stream, in one document, for clients that cannot
 use SSE:
 
 ```jsonc
-{ "auth": AuthStatus, "queue": {"version","index","tracks","source"}, "state": PlayerState }
+{ "auth": AuthStatus, "queue": {"version","index","tracks","source"}, "state": PlayerState,
+  "ambient": AmbientStatus }   // ambient: engines with the ambient lights switch only
 ```
 
 The response carries an `ETag` (a hash of the body). Send it back in

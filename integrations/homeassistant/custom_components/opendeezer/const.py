@@ -15,6 +15,19 @@ DEFAULT_PORT: Final = 7655
 CONF_STREAM_QUALITY: Final = "stream_quality"
 CONF_STREAM_BASE_URL: Final = "stream_base_url"
 
+# Ambient lights: the lights that follow the cover's colours, whether lights
+# that are off are switched on, and the colour transition in seconds.
+CONF_AMBIENT_LIGHTS: Final = "ambient_lights"
+CONF_AMBIENT_TURN_ON: Final = "ambient_turn_on"
+CONF_AMBIENT_TRANSITION: Final = "ambient_transition"
+DEFAULT_AMBIENT_TRANSITION: Final = 2.0
+MAX_AMBIENT_TRANSITION: Final = 30.0
+# At most one colour change of the lights in this many seconds; a newer
+# colour waits and replaces any older one still waiting.
+AMBIENT_MIN_INTERVAL: Final = 2.0
+# The lights are put back when the engine has not answered for this long.
+AMBIENT_ENGINE_LOST_AFTER: Final = 120.0
+
 QUALITY_DEFAULT: Final = "default"
 STREAM_QUALITIES: Final = (QUALITY_DEFAULT, "mp3_128", "mp3_320", "flac")
 

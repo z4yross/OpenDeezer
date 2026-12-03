@@ -6,11 +6,23 @@ from collections.abc import Mapping
 from typing import Any
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
-from homeassistant.const import CONF_HOST, CONF_PORT, CONF_TOKEN
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PORT,
+    CONF_TOKEN,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    BooleanSelector,
+    EntitySelector,
+    EntitySelectorConfig,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
@@ -21,6 +33,7 @@ from homeassistant.helpers.selector import (
 import voluptuous as vol
 from yarl import URL
 
+from .ambient import supports_color
 from .api import (
     OpenDeezerApiError,
     OpenDeezerAuthError,
@@ -30,11 +43,16 @@ from .api import (
     OpenDeezerForbiddenError,
 )
 from .const import (
+    CONF_AMBIENT_LIGHTS,
+    CONF_AMBIENT_TRANSITION,
+    CONF_AMBIENT_TURN_ON,
     CONF_STREAM_BASE_URL,
     CONF_STREAM_QUALITY,
+    DEFAULT_AMBIENT_TRANSITION,
     DEFAULT_PORT,
     DOMAIN,
     LOGGER,
+    MAX_AMBIENT_TRANSITION,
     QUALITY_DEFAULT,
     STREAM_QUALITIES,
 )
@@ -211,23 +229,67 @@ class OpenDeezerConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
+def _color_lights(hass: HomeAssistant) -> list[str]:
+    """Return the lights that can take a colour."""
+    return sorted(
+        state.entity_id
+        for state in hass.states.async_all("light")
+        if supports_color(state.attributes)
+    )
+
+
+def _not_color(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
+    """Return the chosen lights known to have no colour.
+
+    A light that is unavailable right now does not report its colour modes;
+    it is kept.
+    """
+    out = []
+    for entity_id in entity_ids:
+        state = hass.states.get(entity_id)
+        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            continue
+        if not supports_color(state.attributes):
+            out.append(entity_id)
+    return out
+
+
 class OpenDeezerOptionsFlow(OptionsFlow):
-    """Options for playing on other media players."""
+    """Options for playing on other media players and the ambient lights."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage the options."""
         errors: dict[str, str] = {}
+        placeholders = {"lights": ""}
         if user_input is not None:
             base = (user_input.get(CONF_STREAM_BASE_URL) or "").strip().rstrip("/")
+            lights = list(user_input.get(CONF_AMBIENT_LIGHTS) or [])
             if base and not _valid_base_url(base):
                 errors[CONF_STREAM_BASE_URL] = "invalid_url"
+            elif bad := _not_color(self.hass, lights):
+                errors[CONF_AMBIENT_LIGHTS] = "not_color_light"
+                placeholders["lights"] = ", ".join(bad)
             else:
-                options = {CONF_STREAM_QUALITY: user_input[CONF_STREAM_QUALITY]}
+                options: dict[str, Any] = {
+                    CONF_STREAM_QUALITY: user_input[CONF_STREAM_QUALITY],
+                    CONF_AMBIENT_LIGHTS: lights,
+                    CONF_AMBIENT_TURN_ON: bool(
+                        user_input.get(CONF_AMBIENT_TURN_ON, False)
+                    ),
+                    CONF_AMBIENT_TRANSITION: float(
+                        user_input.get(
+                            CONF_AMBIENT_TRANSITION, DEFAULT_AMBIENT_TRANSITION
+                        )
+                    ),
+                }
                 if base:
                     options[CONF_STREAM_BASE_URL] = base
                 return self.async_create_entry(data=options)
+
+        chosen = list(self.config_entry.options.get(CONF_AMBIENT_LIGHTS) or [])
+        pickable = sorted(set(_color_lights(self.hass)) | set(chosen))
 
         schema = vol.Schema(
             {
@@ -243,6 +305,23 @@ class OpenDeezerOptionsFlow(OptionsFlow):
                 vol.Optional(CONF_STREAM_BASE_URL): TextSelector(
                     TextSelectorConfig(type=TextSelectorType.URL)
                 ),
+                vol.Optional(CONF_AMBIENT_LIGHTS, default=[]): EntitySelector(
+                    EntitySelectorConfig(
+                        domain="light", multiple=True, include_entities=pickable
+                    )
+                ),
+                vol.Optional(CONF_AMBIENT_TURN_ON, default=False): BooleanSelector(),
+                vol.Optional(
+                    CONF_AMBIENT_TRANSITION, default=DEFAULT_AMBIENT_TRANSITION
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=0,
+                        max=MAX_AMBIENT_TRANSITION,
+                        step=0.5,
+                        mode=NumberSelectorMode.BOX,
+                        unit_of_measurement="s",
+                    )
+                ),
             }
         )
         return self.async_show_form(
@@ -251,6 +330,7 @@ class OpenDeezerOptionsFlow(OptionsFlow):
                 schema, user_input or self.config_entry.options
             ),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
 

@@ -314,6 +314,20 @@ class OpenDeezerClient:
             raise OpenDeezerApiError(200, "unexpected state document")
         return doc, resp_headers.get("ETag")
 
+    # -- ambient lights ----------------------------------------------------
+
+    async def async_get_ambient(self) -> dict[str, Any]:
+        """Return the AmbientStatus ``{"enabled", "trackId", "inks"}``."""
+        doc = await self._get("/api/ambient")
+        return doc if isinstance(doc, dict) else {}
+
+    async def async_set_ambient(self, enabled: bool) -> dict[str, Any]:
+        """Switch the ambient lights on or off; returns the new AmbientStatus."""
+        doc, _ = await self._request(
+            "PATCH", "/api/ambient", body={"enabled": bool(enabled)}
+        )
+        return doc if isinstance(doc, dict) else {}
+
     # -- player ------------------------------------------------------------
 
     async def async_player_command(

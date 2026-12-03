@@ -1,7 +1,7 @@
 # OpenDeezer for Home Assistant
 
 A custom integration that connects Home Assistant to the OpenDeezer desktop
-app over your home network. It does two things:
+app over your home network. It does three things:
 
 1. **Shows and controls the OpenDeezer player on your PC** as a media player:
    what is playing, cover art, position, volume, shuffle and repeat,
@@ -11,6 +11,9 @@ app over your home network. It does two things:
    any other Home Assistant media player): browse your library in the media
    browser and pick a speaker, or use the `opendeezer.play_on` action in
    automations.
+3. **Ambient lights**: while a switch is on, the colour lights you choose take
+   the colours of the playing cover, the ones the app paints its background
+   with, and go back to how they were when it is off.
 
 Requires Home Assistant 2026.2 or newer and an OpenDeezer desktop build with
 integration tokens (the routes `/api/remote/tokens` and `/api/stream-url`).
@@ -110,6 +113,45 @@ data:
 `shuffle`, `send_url`, `config_entry_id` (only with more than one
 OpenDeezer).
 
+### Ambient lights
+
+1. *Configure* on the integration and pick the **Ambient lights**: only
+   lights that can show a colour are offered (colour modes hs, rgb, rgbw,
+   rgbww or xy).
+2. Turn on the switch **Ambient lights** of the OpenDeezer device, or the same
+   switch in the app (**Settings** → **Account**, or the **Lights** chip in the
+   top bar, which shows while Home Assistant is connected). Both are the same
+   setting, kept by the app: switching one switches the other.
+
+While it is on:
+
+- OpenDeezer works out three colours from the cover of the playing track,
+  the same ones its background shows, and the integration hands them out:
+  the first light you picked gets the first colour, the second the second,
+  the third the third, the fourth the first again, and so on.
+- On a track change the lights fade to the new colours (**Colour transition**,
+  2 seconds by default). They change at most once every 2 seconds; skipping
+  through tracks quickly lands on the last one.
+- A light that is off stays off, unless **Switch on lights that are off** is
+  set.
+
+Before the first colour, the integration saves the chosen lights as they are
+(`scene.create` with `snapshot_entities`, a scene named
+`scene.opendeezer_ambient_<entry id>`). A light that is unavailable then is
+saved in a scene of its own (`..._2`, `..._3`) once it is back, before it gets
+a colour; a light that could not be saved is never coloured. When the switch
+goes off, the integration is unloaded, or OpenDeezer has not answered for two
+minutes (the PC was shut down), those scenes are applied, so the lights go
+back to their colour, brightness and on/off state, and then removed. When
+OpenDeezer answers again with the switch still on, the lights follow again.
+Changing the chosen lights while it is on puts the old ones back first; other
+options apply with the next colours.
+
+Limits: the saved state lives in memory. If Home Assistant restarts while
+ambient lights are on, the lights are saved again as they are then (already
+coloured), so switching off afterwards leaves them that way. The switch is
+unavailable with an OpenDeezer version that does not have ambient lights.
+
 ### Options
 
 *Configure* on the integration:
@@ -117,6 +159,8 @@ OpenDeezer).
 - **Stream quality** for other speakers: the player's own setting, MP3 128,
   MP3 320 or FLAC. Deezer caps it to what the account may play.
 - **Stream address override**: see the first limit below.
+- **Ambient lights**, **Switch on lights that are off**, **Colour
+  transition**: see above.
 
 ## Limits you should know about
 
@@ -183,8 +227,9 @@ OpenDeezer).
 ## Security notes
 
 - A token with `control` can drive playback and read your library and
-  playlists; `stream` can fetch audio through your Deezer account. Neither
-  can change settings, sign the account in or out, or create other tokens.
+  playlists, and switch the ambient lights; `stream` can fetch audio through
+  your Deezer account. Neither can change other settings, sign the account in
+  or out, or create other tokens.
 - The token is stored in Home Assistant's config entry storage
   (`.storage/core.config_entries`), like any integration credential. It is
   redacted in diagnostics and never written to the log, and neither are

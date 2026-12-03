@@ -260,3 +260,26 @@ func TestDiscordSettingsRoundTrip(t *testing.T) {
 		t.Fatal("saved on, loaded off")
 	}
 }
+
+// TestAmbientSettings: off unless ambient.json says on; a damaged file is off.
+func TestAmbientSettings(t *testing.T) {
+	dir := isolateConfigDir(t)
+	if LoadAmbientSettings().Enabled {
+		t.Fatal("missing ambient.json must mean off")
+	}
+	if err := SaveAmbientSettings(AmbientSettings{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !LoadAmbientSettings().Enabled {
+		t.Fatal("saved on, loaded off")
+	}
+	path := filepath.Join(dir, "ambient.json")
+	for _, body := range []string{`{"enabled":tr`, ``, `{}`, `{"enabled":"yes"}`} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if LoadAmbientSettings().Enabled {
+			t.Errorf("ambient.json %q loaded as on", body)
+		}
+	}
+}

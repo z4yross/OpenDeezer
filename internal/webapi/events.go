@@ -61,6 +61,8 @@ func (h *Handler) unsubscribe(ch chan struct{}) {
 //	connect ConnectStatus  on connect, then whenever it changes (the devices'
 //	                       players included); only to callers the host lets
 //	                       read GET /api/connect (Options.ConnectEvents)
+//	ambient AmbientStatus  on connect, then whenever it changes; only from an
+//	                       engine with the ambient lights switch (Ambient)
 //
 // A host whose ResponseWriter cannot flush (some embedded asset servers buffer
 // the whole response) gets 501 with a JSON error up front instead of a stream
@@ -93,7 +95,7 @@ func (h *Handler) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return err
 	}
 
-	var lastState, lastAuth, lastConnect string
+	var lastState, lastAuth, lastConnect, lastAmbient string
 	var conn Connect
 	if c, ok := h.eng.(Connect); ok && h.connectEvents != nil && h.connectEvents(r) {
 		conn = c
@@ -123,6 +125,14 @@ func (h *Handler) handleEvents(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			lastState = string(b)
+		}
+		if amb := h.ambientStatus(); amb != nil {
+			if b, err := json.Marshal(amb); err == nil && string(b) != lastAmbient {
+				if err := write("event: ambient\ndata: " + string(b) + "\n\n"); err != nil {
+					return err
+				}
+				lastAmbient = string(b)
+			}
 		}
 		if conn != nil {
 			if b, err := json.Marshal(conn.ConnectStatus()); err == nil && string(b) != lastConnect {
@@ -188,13 +198,15 @@ type StateSnapshot struct {
 	Auth  AuthStatus  `json:"auth"`
 	Queue any         `json:"queue"`
 	State PlayerState `json:"state"`
+	// Ambient is there when the engine has the ambient lights switch.
+	Ambient *AmbientStatus `json:"ambient,omitempty"`
 }
 
 // handleState serves GET /api/state, the polling alternative to /api/events.
 // The ETag is a hash of the body: a poll with If-None-Match set to the last
 // ETag answers 304 with no body when nothing changed.
 func (h *Handler) handleState(w http.ResponseWriter, r *http.Request) {
-	snap := StateSnapshot{Auth: h.eng.AuthStatus(), State: h.eng.PlayerState()}
+	snap := StateSnapshot{Auth: h.eng.AuthStatus(), State: h.eng.PlayerState(), Ambient: h.ambientStatus()}
 	q, err := h.eng.Queue()
 	if err != nil {
 		h.writeEngineError(w, r, err)

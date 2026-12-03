@@ -49,19 +49,27 @@
   "options": {
     "step": {
       "init": {
-        "title": "Playing on other speakers",
+        "title": "OpenDeezer options",
         "data": {
           "stream_quality": "Stream quality",
-          "stream_base_url": "Stream address override"
+          "stream_base_url": "Stream address override",
+          "ambient_lights": "Ambient lights",
+          "ambient_turn_on": "Switch on lights that are off",
+          "ambient_transition": "Colour transition"
         },
         "data_description": {
           "stream_quality": "Quality of the audio sent to other media players. It is capped by what the Deezer account allows.",
-          "stream_base_url": "Only when speakers cannot reach the address OpenDeezer puts in its stream links, for example http://192.168.1.20:7655. Leave empty otherwise."
-        }
+          "stream_base_url": "Only when speakers cannot reach the address OpenDeezer puts in its stream links, for example http://192.168.1.20:7655. Leave empty otherwise.",
+          "ambient_lights": "Lights that follow the colours of the cover. Only lights with colour are listed. The first light gets the main colour, the second the next one, and so on.",
+          "ambient_turn_on": "Off: a light that is off stays off. On: it is switched on with the colour, and off again when the ambient lights stop.",
+          "ambient_transition": "How long a light takes to fade to the next colour, in seconds."
+        },
+        "description": "Ambient lights: while the “Ambient lights” switch is on (here or in the OpenDeezer app), the lights you choose take the colours of the playing cover. They are put back as they were when it goes off."
       }
     },
     "error": {
-      "invalid_url": "Enter an address like http://192.168.1.20:7655, without a path."
+      "invalid_url": "Enter an address like http://192.168.1.20:7655, without a path.",
+      "not_color_light": "These lights cannot show a colour: {lights}"
     }
   },
   "selector": {
@@ -149,6 +157,13 @@
     },
     "target_not_found": {
       "message": "{entity_id} is not an available media player."
+    }
+  },
+  "entity": {
+    "switch": {
+      "ambient_lights": {
+        "name": "Ambient lights"
+      }
     }
   }
 }
