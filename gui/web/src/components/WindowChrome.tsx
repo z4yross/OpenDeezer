@@ -1,6 +1,6 @@
 /** The desktop window's own frame: the drag handle at the top and the window buttons (see desktop/shell.ts). */
 import { desktopWindow, inDesktopShell, useMaximised, useSeeThrough } from '../desktop/shell';
-import { setSeeThrough } from '../desktop/seeThrough';
+import { seeThroughAvailable, setSeeThrough } from '../desktop/seeThrough';
 import { Icon } from './Icon';
 
 /**
@@ -33,7 +33,7 @@ export function WindowControls({ floating = false }: { floating?: boolean }) {
   if (!inDesktopShell()) return null;
   return (
     <div className={`win-controls${floating ? ' is-floating' : ''}`} role="group" aria-label="Window">
-      <SeeThroughButton />
+      {seeThroughAvailable() && <SeeThroughButton />}
       <button type="button" className="chip is-icon win-btn" aria-label="Minimise" title="Minimise" onClick={desktopWindow.minimise}>
         <Icon name="minimise" size={16} />
       </button>

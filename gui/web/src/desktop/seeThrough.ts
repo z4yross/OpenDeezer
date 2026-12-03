@@ -3,10 +3,11 @@
  * desktop shows through; the giant backdrop letters stay in translucent white over translucent
  * gradients of the cover's colours, and text, covers, icons and controls stay as they are.
  *
- * The window itself is always created able to show through (corelib/desktop_main.go): Windows only
- * takes that when the window is made, so the switch lives here, in the page's backgrounds. Off, the
- * page paints an opaque ground and nothing changes. On, `<html data-see-through="on">` and
- * `--see-through` (0 to 1, how much of the background is left) drive styles/desktop.css.
+ * Where it is offered, the window is created able to show through (corelib/desktop_main.go; Windows
+ * only takes that when the window is made) but keeps an opaque ground of its own. The switch has two
+ * halves: the window's ground, cleared while the mode is on (the `onWindow` hook, which the desktop
+ * shell turns into a window event), and the page's backgrounds: `<html data-see-through="on">`
+ * and `--see-through` (0 to 1, how much of the background is left) drive styles/desktop.css.
  *
  * Remembered in localStorage, like the other choices of this window. No imports, so it runs under
  * `node --test` as it is.
@@ -61,6 +62,8 @@ function browserStore(): SeeThroughStore | null {
 let storage: SeeThroughStore | null = browserStore();
 let state: SeeThrough = SEE_THROUGH_OFF;
 let page: { dataset: DOMStringMap; style: CSSStyleDeclaration } | null = null;
+let windowGround: ((clear: boolean) => void) | null = null;
+let groundClear: boolean | null = null;
 const listeners = new Set<() => void>();
 
 function apply(): void {
@@ -68,14 +71,23 @@ function apply(): void {
   if (state.on) page.dataset.seeThrough = 'on';
   else delete page.dataset.seeThrough;
   page.style.setProperty('--see-through', String(state.opacity / 100));
+  // Told only when it changes: the slider moves the page's backgrounds, not the window's.
+  if (windowGround && groundClear !== state.on) {
+    groundClear = state.on;
+    windowGround(state.on);
+  }
 }
 
 /**
- * Takes the remembered choice and applies it to `root` (the page's <html>). Called by the desktop
- * shell only, before the app is drawn: a browser, the Android app and the demo data never get it.
+ * Takes the remembered choice and applies it to `root` (the page's <html>), and to the window
+ * through `onWindow` (true: clear the window's own ground, false: make it opaque again). Called by
+ * the desktop shell only, where the window can show through, before the app is drawn: a browser,
+ * the Android app, the demo data and a window that cannot show through never get it.
  */
-export function startSeeThrough(root: HTMLElement): void {
+export function startSeeThrough(root: HTMLElement, onWindow?: (clear: boolean) => void): void {
   page = root;
+  windowGround = onWindow ?? null;
+  groundClear = null;
   try {
     state = parseSeeThrough(storage?.getItem(SEE_THROUGH_KEY) ?? null);
   } catch {
@@ -115,4 +127,6 @@ export function useSeeThroughStore(next: SeeThroughStore | null): void {
   storage = next;
   state = SEE_THROUGH_OFF;
   page = null;
+  windowGround = null;
+  groundClear = null;
 }

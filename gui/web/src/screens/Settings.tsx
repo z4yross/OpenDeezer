@@ -14,8 +14,8 @@ import { Icon } from '../components/Icon';
 import { TunedOutSetting } from '../components/NotForMe';
 import { OutputList, PresetChips } from '../components/panels';
 import { ProfileSetting } from '../components/ProfileSwitch';
-import { inDesktopShell, useSeeThrough } from '../desktop/shell';
-import { setSeeThrough } from '../desktop/seeThrough';
+import { useSeeThrough } from '../desktop/shell';
+import { seeThroughAvailable, setSeeThrough } from '../desktop/seeThrough';
 import { player, useEqPreset, usePlayer } from '../state/player';
 import { session, useSession } from '../state/session';
 
@@ -29,8 +29,8 @@ const settingsTabs = [
 
 type SettingsTab = (typeof settingsTabs)[number]['id'];
 
-/** The tabs this page offers: Window only in the desktop app, the one place it applies. */
-const shownTabs = () => settingsTabs.filter((t) => t.id !== 'window' || inDesktopShell());
+/** The tabs this page offers: Window only in a desktop window that can show through. */
+const shownTabs = () => settingsTabs.filter((t) => t.id !== 'window' || seeThroughAvailable());
 
 /** Minutes; 0 is off. "Change" walks through them. */
 const sleepSteps = [30, 45, 60, 0];
@@ -314,7 +314,7 @@ function Account() {
   );
 }
 
-/** The desktop window's own look (desktop/seeThrough.ts). Offered in the desktop app only. */
+/** The desktop window's own look (desktop/seeThrough.ts). Offered only where the window can show through. */
 function WindowSettings() {
   const { on, opacity } = useSeeThrough();
   return (
@@ -439,7 +439,7 @@ export function Settings() {
       {tab === 'sound' && <Sound />}
       {tab === 'downloads' && (isMock ? <DemoDownloads /> : <EngineDownloads />)}
       {tab === 'account' && <Account />}
-      {tab === 'window' && inDesktopShell() && <WindowSettings />}
+      {tab === 'window' && seeThroughAvailable() && <WindowSettings />}
       {tab === 'about' && <About />}
     </div>
   );

@@ -12,6 +12,9 @@
  *   "Wm" / "Wt"       minimise / toggle maximise
  *   "Q"               close: the same path as the title bar's close button,
  *                     so the engine stops and the queue is kept for the next start
+ *   "EE{name,data}"   a window event: "opendeezer:seeThrough" with [true] while the
+ *                     transparent mode (seeThrough.ts) is on, [false] while it is off;
+ *                     the app clears or restores the window's own grounds
  *   "C{...}"          a runtime call; the answer comes back on window.wails.Callback
  *
  * A drag region is any element whose computed `--wails-draggable` is `drag`,
@@ -47,6 +50,18 @@ declare global {
 }
 
 const DRAG_PROPERTY = '--wails-draggable';
+
+/** The window event of the transparent mode (seeThroughEvent in corelib/desktop_main.go). */
+const SEE_THROUGH_EVENT = 'opendeezer:seeThrough';
+
+/**
+ * Whether the window can show through: the app says so on the address it opens (windowURL in
+ * desktop_main.go), only on a Windows build where that costs nothing while the mode is off.
+ */
+function windowCanSeeThrough(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  return params.get('seeThrough') === '1' || params.get('shell') === 'desktop';
+}
 const DRAG_VALUE = 'drag';
 
 let host: HostWebView | null = null;
@@ -205,7 +220,11 @@ export function startDesktopShell(): void {
   if (!host) return;
   document.documentElement.dataset.shell = 'desktop';
   // Before the first paint, so a transparent window does not flash its opaque ground.
-  startSeeThrough(document.documentElement);
+  if (windowCanSeeThrough()) {
+    startSeeThrough(document.documentElement, (clear) =>
+      send('EE' + JSON.stringify({ name: SEE_THROUGH_EVENT, data: [clear] })),
+    );
+  }
   // The host sets window.wails.flags.enableResize itself (off in full screen) and answers calls here.
   window.wails = { flags: { enableResize: true }, Callback: onCallback };
   listen();

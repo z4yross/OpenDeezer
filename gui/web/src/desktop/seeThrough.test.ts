@@ -87,3 +87,16 @@ test('storage that throws keeps the choice for the page', () => {
   assert.equal(dataset.seeThrough, 'on');
   assert.deepEqual(getSeeThrough(), { on: true, opacity: 50 });
 });
+
+test('the window is told to clear its ground when the mode turns on, and only then', () => {
+  useSeeThroughStore(memoryStore({ [SEE_THROUGH_KEY]: '{"on":false,"opacity":30}' }));
+  const calls: boolean[] = [];
+  startSeeThrough(fakeRoot().root, (clear) => calls.push(clear));
+  assert.deepEqual(calls, [false]); // at start: the window keeps its opaque ground
+  setSeeThrough({ on: true });
+  setSeeThrough({ opacity: 0 });
+  setSeeThrough({ opacity: 70 });
+  assert.deepEqual(calls, [false, true]); // the slider does not touch the window
+  setSeeThrough({ on: false });
+  assert.deepEqual(calls, [false, true, false]);
+});
