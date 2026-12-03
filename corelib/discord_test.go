@@ -39,13 +39,70 @@ func TestLocalDiscordState(t *testing.T) {
 func TestRemoteDiscordState(t *testing.T) {
 	ds := remoteDiscordState(control.State{
 		State: "playing", PositionMS: 1000, DurationMS: 1,
-		Track: &control.Track{ID: "42", Title: "Song", Artist: "A", Album: "Al", DurationMS: 90000, ArtworkURL: smallCover},
+		Track: &control.Track{ID: "42", Title: "Song", Artist: "A", Album: "Al", DurationMS: 90000, ArtworkURL: smallCover, Kind: control.KindTrack},
 	})
 	if ds.Status != "playing" || ds.Title != "Song" || ds.DurationMS != 90000 || ds.CoverURL != bigCover || ds.TrackID != "42" {
 		t.Fatalf("state = %+v", ds)
 	}
 	if s := remoteDiscordState(control.State{State: "loading"}); s.Status != "stopped" || s.Title != "" {
 		t.Fatalf("no track = %+v", s)
+	}
+}
+
+// TestRemoteDiscordStateEpisode: a remote podcast episode, or a remote that
+// does not say what it plays (a peer built before Track.Kind), gets no
+// "Open in Deezer" track link; the cover still shows.
+func TestRemoteDiscordStateEpisode(t *testing.T) {
+	for _, kind := range []string{control.KindEpisode, ""} {
+		ds := remoteDiscordState(control.State{
+			State: "playing",
+			Track: &control.Track{ID: "600123456", Title: "Episode 12", ArtworkURL: smallCover, Kind: kind},
+		})
+		if ds.TrackID != "" {
+			t.Errorf("kind %q: track id %q, want none", kind, ds.TrackID)
+		}
+		if ds.CoverURL != bigCover || ds.Title != "Episode 12" {
+			t.Errorf("kind %q: state = %+v", kind, ds)
+		}
+	}
+}
+
+// TestDiscordSwitchStartupKeepsPatch: a PATCH /api/discord that lands before
+// the first login's startServices is not overwritten by the file value.
+func TestDiscordSwitchStartupKeepsPatch(t *testing.T) {
+	config.SetBaseDir(t.TempDir())
+	t.Cleanup(func() { config.SetBaseDir("") })
+	prevOn, prevSet := discordOn.Load(), discordSet
+	t.Cleanup(func() {
+		discordMu.Lock()
+		discordOn.Store(prevOn)
+		discordSet = prevSet
+		discordMu.Unlock()
+	})
+	discordMu.Lock()
+	discordSet = false
+	discordMu.Unlock()
+
+	if err := setDiscordEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	// Whatever the file says by the time startServices runs, the switch the
+	// owner just set wins.
+	if err := config.SaveDiscordSettings(config.DiscordSettings{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	initDiscordSwitch()
+	if discordOn.Load() {
+		t.Fatal("startup load overwrote the switch set before it")
+	}
+
+	// With nothing set yet, startup loads the file.
+	discordMu.Lock()
+	discordSet = false
+	discordMu.Unlock()
+	initDiscordSwitch()
+	if !discordOn.Load() {
+		t.Fatal("startup did not load the persisted switch")
 	}
 }
 

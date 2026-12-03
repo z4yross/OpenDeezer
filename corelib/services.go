@@ -373,7 +373,7 @@ func engineEQ() *control.EQ {
 func startServices(c *deezer.Client) {
 	servicesOnce.Do(func() {
 		appID := config.LoadDiscordAppID()
-		discordOn.Store(config.LoadDiscordSettings().Enabled)
+		initDiscordSwitch()
 		dp = discord.New(appID)
 		if appID == "" {
 			odlog.Info("discord: rich presence disabled (no app id; set discord-app-id.txt)")
@@ -576,9 +576,12 @@ func remoteDiscordState(st control.State) discord.State {
 			ds.DurationMS = st.Track.DurationMS
 		}
 		ds.CoverURL = deezer.LargeArtworkURL(st.Track.ArtworkURL)
-		// The control snapshot carries no media kind; the presence only
-		// links ids that look like Deezer track ids (see discord.buttons).
-		ds.TrackID = st.Track.ID
+		// Only a known song gets the track link: an episode id is not a
+		// track page, and a peer that does not report the kind may be
+		// playing either.
+		if st.Track.Kind == control.KindTrack {
+			ds.TrackID = st.Track.ID
+		}
 	}
 	switch st.State {
 	case "playing":
@@ -612,21 +615,48 @@ func localDiscordState(cur deezer.Track, kind string, state audio.State, posMS i
 	return ds
 }
 
-// discordOn is the Rich Presence switch (discord.json), loaded by
-// startServices and changed by setDiscordEnabled.
+// discordOn is the Rich Presence switch (discord.json), loaded once by
+// initDiscordSwitch and changed by setDiscordEnabled. Readers load it without
+// a lock; writers hold discordMu.
 var discordOn atomic.Bool
+
+var (
+	// discordMu orders the first load against PATCH /api/discord, and
+	// concurrent PATCHes against each other (file and flag change together).
+	discordMu sync.Mutex
+	// discordSet: discordOn holds the owner's choice (loaded or just set).
+	discordSet bool
+)
 
 // discordKick wakes serviceTicker right away after the switch changed.
 var discordKick = make(chan struct{}, 1)
+
+// initDiscordSwitch loads the persisted switch unless it is already set, so
+// a PATCH that landed before the first login is never overwritten by the
+// file value read at startServices.
+func initDiscordSwitch() {
+	discordMu.Lock()
+	defer discordMu.Unlock()
+	if !discordSet {
+		discordOn.Store(config.LoadDiscordSettings().Enabled)
+		discordSet = true
+	}
+}
 
 // setDiscordEnabled persists the switch and applies it at once: off clears the
 // presence, on publishes the current track again. The 1 s ticker would do the
 // same within a second; the kick only saves the wait.
 func setDiscordEnabled(on bool) error {
-	if err := config.SaveDiscordSettings(config.DiscordSettings{Enabled: on}); err != nil {
+	discordMu.Lock()
+	err := config.SaveDiscordSettings(config.DiscordSettings{Enabled: on})
+	if err == nil {
+		discordOn.Store(on)
+		discordSet = true
+	}
+	discordMu.Unlock()
+	if err != nil {
 		return err
 	}
-	discordOn.Store(on)
 	select {
 	case discordKick <- struct{}{}:
 	default:
@@ -671,8 +701,12 @@ func engineState() control.State {
 	default:
 		st.State = "stopped"
 	}
-	if cur := currentTrack(); cur.ID != "" {
+	if cur, kind := currentTrackSnapshot(); cur.ID != "" {
 		ct := toControlTrack(cur)
+		ct.Kind = control.KindTrack
+		if kind == history.KindEpisode {
+			ct.Kind = control.KindEpisode
+		}
 		st.Track = &ct
 	}
 	return st

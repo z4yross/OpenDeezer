@@ -410,6 +410,10 @@ func (m *Model) publishControl() {
 	}
 	if t, ok := m.q.Current(); ok {
 		st.Track = ctrlTrack(t)
+		st.Track.Kind = control.KindTrack
+		if m.episodeMode {
+			st.Track.Kind = control.KindEpisode
+		}
 	}
 	st.PositionMS = m.player.PositionMS()
 	st.DurationMS = m.player.DurationMS()
