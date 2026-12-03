@@ -21,6 +21,12 @@
  * The logo's gradient over the letters: blobs of the cover's three inks, each
  * on a row of another colour, so the stripes melt into each other. Colour
  * blend only, so the dark gaps between the letters stay dark.
+ *
+ * No blur filter: the gradients already fade out over most of their radius, so
+ * it changed little, but the inks animate on every track change (tokens.css) and
+ * each frame re-rasterised this whole blurred, oversized layer while the letters
+ * slid underneath. At 4K the GPU fell behind and dropped tiles across the window,
+ * which read as flicker (ticket o76).
  */
 .backdrop::before {
   content: '';
@@ -32,7 +38,6 @@
     radial-gradient(45% 55% at 10% 95%, var(--ink-1), transparent 70%),
     radial-gradient(40% 45% at 15% 15%, var(--ink-2), transparent 70%),
     radial-gradient(40% 45% at 85% 90%, var(--ink-2), transparent 70%);
-  filter: blur(50px);
   mix-blend-mode: color;
 }
 
@@ -56,6 +61,8 @@
   position: absolute;
   left: 50%;
   top: 0;
+  /* When the cover's colours settle after the letters are in (Backdrop.tsx), they fade instead of snapping. */
+  transition: color var(--tint-duration) ease-out;
 }
 
 .backdrop-fit {
@@ -134,7 +141,10 @@ html[data-phone-fx~='blend'] .backdrop::before {
 }
 
 /* The cover's colours arrive at once: one repaint instead of one per frame for 900ms. */
-html[data-phone-fx~='inks'] {
+html[data-phone-fx~='inks'] .backdrop,
+html[data-phone-fx~='inks'] .app,
+html[data-phone-fx~='inks'] body,
+html[data-phone-fx~='inks'] .backdrop-word {
   transition: none;
 }
 

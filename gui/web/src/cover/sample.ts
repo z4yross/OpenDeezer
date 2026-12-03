@@ -14,6 +14,12 @@ const SAMPLE_SIZE = 32;
 const CACHE_LIMIT = 400;
 /** How long the backdrop waits for a cover before settling for a fallback. */
 const WAIT_MS = 1500;
+/**
+ * How long it waits for a track that has no cover yet (not in the catalog yet, or a sparse copy). Settling at once
+ * would slide in the fallback colours (and maybe "Unknown track"), then repaint the whole backdrop in place a moment
+ * later when the real track arrives, which reads as a flash (ticket o76).
+ */
+const COVERLESS_WAIT_MS = 600;
 
 const cache = new Map<string, Inks>();
 const pending = new Map<string, Promise<Inks>>();
@@ -67,9 +73,13 @@ export function sampleInks(url: string): Promise<Inks> {
 function inksNow(track: Track): Inks | undefined {
   if (track.inks) return track.inks;
   if (track.id === '') return IDLE_INKS;
+  if (track.cover === '') return undefined;
   if (!isArtworkUrl(track.cover)) return fallbackInks(track.id);
   return cache.get(track.cover);
 }
+
+/** The colours to settle for when the cover is too slow or there is none. */
+const fallbackFor = (track: Track): Inks => fallbackInks(isArtworkUrl(track.cover) ? track.cover : track.id);
 
 export interface Settled {
   track: Track;
@@ -82,7 +92,7 @@ export interface Settled {
  * together, once.
  */
 export function useSettledInks(track: Track): Settled {
-  const [shown, setShown] = useState<Settled>(() => ({ track, inks: inksNow(track) ?? fallbackInks(track.id) }));
+  const [shown, setShown] = useState<Settled>(() => ({ track, inks: inksNow(track) ?? fallbackFor(track) }));
 
   useEffect(() => {
     const ready = inksNow(track);
@@ -91,11 +101,22 @@ export function useSettledInks(track: Track): Settled {
       return;
     }
     let alive = true;
-    const timer = window.setTimeout(() => {
-      // Too slow: settle now. The sample still lands in the cache for next time.
-      if (alive) setShown({ track, inks: fallbackInks(track.cover) });
-      alive = false;
-    }, WAIT_MS);
+    const artwork = isArtworkUrl(track.cover);
+    const timer = window.setTimeout(
+      () => {
+        // Too slow: settle now. The sample still lands in the cache for next time.
+        if (alive) setShown({ track, inks: fallbackFor(track) });
+        alive = false;
+      },
+      artwork ? WAIT_MS : COVERLESS_WAIT_MS,
+    );
+    // No cover yet: the timer settles, unless the track's cover arrives first (this effect then runs again).
+    if (!artwork) {
+      return () => {
+        alive = false;
+        window.clearTimeout(timer);
+      };
+    }
     void sampleInks(track.cover).then((inks) => {
       if (!alive) return;
       window.clearTimeout(timer);

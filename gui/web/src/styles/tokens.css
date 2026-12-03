@@ -116,11 +116,34 @@
   --swap-stagger: 110ms;
   --swap-ease: cubic-bezier(0.16, 1, 0.3, 1);
   --tint-duration: 900ms;
+  --tint-delay: 500ms; /* the sheets and the ground re-tint once the letters' fast start is over */
+}
 
+/*
+ * The inks are set at once on :root and animate per region, not on :root
+ * itself: an animated ink there repaints the backdrop and every sheet on every
+ * frame of the letters' slide, and at 4K the GPU fell behind and dropped tiles
+ * across the window (ticket o76). The letters' blobs follow the cover straight
+ * away; the sheets and the ground follow a little later, when the letters have
+ * mostly landed. Each region needs its own transition: a region inside another
+ * would restart its own transition on every frame of the outer one.
+ */
+.backdrop {
   transition:
     --ink-1 var(--tint-duration) ease-out,
     --ink-2 var(--tint-duration) ease-out,
     --ink-3 var(--tint-duration) ease-out;
+}
+
+.app {
+  transition:
+    --ink-1 var(--tint-duration) ease-out var(--tint-delay),
+    --ink-2 var(--tint-duration) ease-out var(--tint-delay),
+    --ink-3 var(--tint-duration) ease-out var(--tint-delay);
+}
+
+body {
+  transition: background-color var(--tint-duration) ease-out var(--tint-delay);
 }
 
 @supports (height: 1dvh) {
