@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import type { CoverRef, Track } from '../data/types';
 import { albumFacts } from '../data/albumFacts';
-import { albumOf } from '../data/catalog';
+import { albumOf, getTrack } from '../data/catalog';
 import { formatClock, formatDay, formatMinutes, plural } from '../data/format';
 import { source, useResource } from '../data/useResource';
 import { Link } from '../router';
@@ -17,7 +17,7 @@ import { Icon } from '../components/Icon';
 import { artworkAt } from '../cover/size';
 import { player, useCurrentTrack, usePlayer } from '../state/player';
 import { useLyricsOnScreen } from '../state/lyricsOnScreen';
-import { stagePlanWithNotes } from './stagePlan';
+import { LISTS_MIN, stagePlanWithNotes } from './stagePlan';
 
 /** Artwork sizes asked for, so a window being resized does not fetch a new picture on every step. */
 const ART_STEPS = [500, 1000];
@@ -143,25 +143,37 @@ const FACT_MAX_LINES = 6;
  * Whether the notes beside the cover show the fun fact. When they cannot, the stage gives the notes the room the
  * spread and the lyric strip leave (stagePlan.ts), so the fun fact has a second home before it is dropped.
  */
-let besideFact = false;
-const besideListeners = new Set<() => void>();
-
-function setBesideFact(on: boolean): void {
-  if (on === besideFact) return;
-  besideFact = on;
-  besideListeners.forEach((fn) => fn());
-}
-
-function useBesideFact(): boolean {
-  return useSyncExternalStore(
-    (fn) => {
-      besideListeners.add(fn);
-      return () => besideListeners.delete(fn);
+/** A yes or no the notes beside the cover report after each layout, for the stage to read. */
+function besideFlag(): { set: (on: boolean) => void; use: () => boolean } {
+  let value = false;
+  const listeners = new Set<() => void>();
+  return {
+    set(on) {
+      if (on === value) return;
+      value = on;
+      listeners.forEach((fn) => fn());
     },
-    () => besideFact,
-    () => false,
-  );
+    use: () =>
+      useSyncExternalStore(
+        (fn) => {
+          listeners.add(fn);
+          return () => listeners.delete(fn);
+        },
+        () => value,
+        () => false,
+      ),
+  };
 }
+
+const besideFact = besideFlag();
+const setBesideFact = besideFact.set;
+const useBesideFact = besideFact.use;
+
+/*
+ * Whether the notes beside the cover show the album's tracks. When they cannot, a narrow tall card lists them in
+ * the stage, in the height the rest of the stage leaves (PosterStage, `fill`).
+ */
+const besideTracks = besideFlag();
 
 /** Whether `block` sits in the visible first column of `inner` (poster.css wraps what does not fit out of sight). */
 const inFirstColumn = (inner: HTMLElement, block: HTMLElement | null): boolean =>
@@ -233,6 +245,80 @@ function useRowsThatFit(list: RefObject<HTMLElement | null>, count: number): num
   return rows;
 }
 
+interface ListRow {
+  id: string;
+  title: string;
+  /** Shown after the title, dimmed: the artist, on Up next. */
+  by?: string;
+  /** Seconds. */
+  duration: number;
+}
+
+/**
+ * A titled list of tracks as the notes draw them: as many whole rows as the box has room for; the row
+ * at `at` is the playing one. A tap plays a row.
+ */
+function TrackRows({ kicker, rows, at = -1 }: { kicker: string; rows: ListRow[]; at?: number }) {
+  const listBox = useRef<HTMLOListElement>(null);
+  const fit = useRowsThatFit(listBox, rows.length);
+  // A window of the list around the playing row: the one before it, then what comes after.
+  const shown = Math.min(fit, rows.length);
+  const start = Math.max(0, Math.min(at - 1, rows.length - shown));
+  return (
+    <div className="flow-notes-block flow-notes-tracks">
+      <span className="flow-kicker">{kicker}</span>
+      <ol ref={listBox}>
+        {rows.slice(start, start + Math.max(shown, 1)).map((t, i) => {
+          const n = start + i;
+          const playing = n === at;
+          return (
+            <li key={`${t.id}-${n}`} className={playing ? 'is-now' : undefined} aria-current={playing ? 'true' : undefined}>
+              <button type="button" disabled={playing} onClick={() => player.playTrack(t.id)} aria-label={playing ? `${t.title}, playing` : `Play ${t.title}`}>
+                <span className="flow-notes-n">{playing ? <Icon name="volume" size={14} /> : n + 1}</span>
+                <span className="flow-notes-t">
+                  {t.title}
+                  {t.by && <small> · {t.by}</small>}
+                </span>
+                <span className="flow-notes-d">{t.duration > 0 ? formatClock(t.duration) : ''}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+/** The album's tracks, the playing one marked. */
+function AlbumTrackList() {
+  const { track, facts } = useNotesFacts();
+  const list = facts?.list && facts.list.length > 1 ? facts.list : [];
+  if (list.length === 0) return null;
+  const now = list.findIndex((t) => t.id === track.id);
+  const at = now >= 0 ? now : facts?.place ? facts.place - 1 : -1;
+  return <TrackRows kicker="On the album" rows={list} at={at} />;
+}
+
+/** How many tracks the Up next list looks at, at most. */
+const UP_NEXT_MOST = 20;
+
+/** What plays after this track, in order. */
+function useUpNext(): ListRow[] {
+  const queue = usePlayer((s) => s.queue);
+  const index = usePlayer((s) => s.index);
+  return queue.slice(index + 1, index + 1 + UP_NEXT_MOST).map((id) => {
+    const t = getTrack(id);
+    return { id: t.id, title: t.title, by: t.artistName, duration: t.duration };
+  });
+}
+
+/** The queue after this track, for a card with no side sheet to show it in. */
+function UpNextList() {
+  const rows = useUpNext();
+  if (rows.length === 0) return null;
+  return <TrackRows kicker="Up next" rows={rows} />;
+}
+
 /** The playing track's album facts, for the notes; nothing for an episode. */
 function useNotesFacts() {
   const track = useCurrentTrack();
@@ -255,19 +341,12 @@ function useNotesFacts() {
  * track list right.
  */
 export function AlbumNotes({ beside = false, split = false }: { beside?: boolean; split?: boolean }) {
-  const { track, facts, told } = useNotesFacts();
+  const { facts, told } = useNotesFacts();
   const genres = facts?.genres.slice(0, 4) ?? [];
   const list = facts?.list && facts.list.length > 1 ? facts.list : [];
   const inner = useRef<HTMLDivElement>(null);
-  const listBox = useRef<HTMLOListElement>(null);
   const { lines, factFirst } = useFactLines(inner, `${told[0] ?? ''}|${genres.join('|')}|${split}`, beside ? setBesideFact : undefined);
   useEffect(() => (beside ? () => setBesideFact(false) : undefined), [beside]);
-  const fit = useRowsThatFit(listBox, list.length);
-  // A window of the list around the playing track: the one before it, then what comes after.
-  const now = list.findIndex((t) => t.id === track.id);
-  const at = now >= 0 ? now : facts?.place ? facts.place - 1 : -1;
-  const shown = Math.min(fit, list.length);
-  const start = Math.max(0, Math.min(at - 1, list.length - shown));
   const style = { '--fact-lines': lines } as CSSProperties;
   const genreBlock = genres.length > 0 && (
     <div className="flow-notes-block flow-notes-genre" data-lead={beside} style={beside && factFirst ? { order: 1 } : undefined}>
@@ -300,26 +379,20 @@ export function AlbumNotes({ beside = false, split = false }: { beside?: boolean
       {!beside && genreBlock}
     </>
   );
-  const tracks = list.length > 0 && (
-    <div className="flow-notes-block flow-notes-tracks">
-      <span className="flow-kicker">On the album</span>
-      <ol ref={listBox}>
-        {list.slice(start, start + Math.max(shown, 1)).map((t, i) => {
-          const n = start + i;
-          const playing = n === at;
-          return (
-            <li key={t.id} className={playing ? 'is-now' : undefined} aria-current={playing ? 'true' : undefined}>
-              <button type="button" disabled={playing} onClick={() => player.playTrack(t.id)} aria-label={playing ? `${t.title}, playing` : `Play ${t.title}`}>
-                <span className="flow-notes-n">{playing ? <Icon name="volume" size={14} /> : n + 1}</span>
-                <span className="flow-notes-t">{t.title}</span>
-                <span className="flow-notes-d">{t.duration > 0 ? formatClock(t.duration) : ''}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ol>
-    </div>
-  );
+  const tracks = list.length > 0 && <AlbumTrackList />;
+  // Beside the cover: say whether the track list shows, so a narrow tall card can list it in the stage instead.
+  useLayoutEffect(() => {
+    const el = inner.current;
+    if (!beside || !el) return;
+    const report = () => besideTracks.set(el.clientHeight > 0 && inFirstColumn(el, el.querySelector<HTMLElement>('.flow-notes-tracks')));
+    report();
+    const ro = new ResizeObserver(report);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      besideTracks.set(false);
+    };
+  }, [beside, list.length, lines, factFirst, told[0]]);
   const place = beside ? '' : ' is-stage';
   if (split && tracks) {
     return (
@@ -517,8 +590,14 @@ const SPREAD_FACT_WIDTH = 820;
  * The space under the controls. It takes whatever height the card has left and never more, so the card does not
  * scroll; what shows in it is decided by that height (stagePlan.ts): the spread, the lyric strip, both, or nothing,
  * and the album notes under them when the notes beside the cover cannot show the fun fact.
+ *
+ * `timed`: the lyrics have timed lines (or are still loading). Untimed lyrics get no strip: its room goes to the
+ * rest of the poster, and Lyrics stays a tap away (the side sheet's tab, or the card's own button).
+ *
+ * `fill`: a card with no side sheet (a narrow tall window). The height the plan leaves lists the album's tracks,
+ * when the notes beside the cover could not, and what plays next: whole rows, or nothing.
  */
-export function PosterStage({ strip }: { strip: ReactNode }) {
+export function PosterStage({ strip, timed = true, fill = false }: { strip: ReactNode; timed?: boolean; fill?: boolean }) {
   const track = useCurrentTrack();
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ height: 0, width: 0 });
@@ -536,10 +615,21 @@ export function PosterStage({ strip }: { strip: ReactNode }) {
   // The lyrics already on screen in their own sheet or panel: the strip would only repeat them.
   const lyricsElsewhere = useLyricsOnScreen();
   const wanted = useNotesWanted() && playing;
-  const plan = stagePlanWithNotes(box.height, playing, !lyricsElsewhere, wanted);
-  useNotesMoved(ref, plan.notes > 0);
+  const lyricsHere = timed && !lyricsElsewhere;
+  const notesPlan = stagePlanWithNotes(box.height, playing, lyricsHere, wanted);
+  useNotesMoved(ref, notesPlan.notes > 0);
   // No height for the notes anywhere: on a wide stage the spread gives the fun fact a column of its own.
-  const factInSpread = wanted && plan.notes === 0 && plan.spread > 0 && box.width >= SPREAD_FACT_WIDTH;
+  const factInSpread = wanted && notesPlan.notes === 0 && notesPlan.spread > 0 && box.width >= SPREAD_FACT_WIDTH;
+  // A card with no side sheet: the lists take the height left after that, as the notes would (the spread gives up
+  // some of its height for them, never the strip).
+  const { facts } = useNotesFacts();
+  const tracksBeside = besideTracks.use();
+  const upNext = useUpNext().length > 0;
+  const albumTracks = !tracksBeside && (facts?.list?.length ?? 0) > 1;
+  const listsWanted = fill && playing && notesPlan.notes === 0 && (albumTracks || upNext);
+  const listsPlan = listsWanted ? stagePlanWithNotes(box.height, playing, lyricsHere, true, LISTS_MIN) : notesPlan;
+  const lists = listsWanted ? listsPlan.notes : 0;
+  const plan = lists > 0 ? listsPlan : notesPlan;
   return (
     <div className="flow-stage" ref={ref}>
       {plan.spread > 0 && <Spread height={plan.spread} fact={factInSpread} />}
@@ -548,11 +638,44 @@ export function PosterStage({ strip }: { strip: ReactNode }) {
           {strip}
         </div>
       )}
-      {plan.notes > 0 && (
-        <div className="flow-stage-box flow-stage-notes" style={{ height: plan.notes }}>
+      {notesPlan.notes > 0 && (
+        <div className="flow-stage-box flow-stage-notes" style={{ height: notesPlan.notes }}>
           <AlbumNotes split={box.width >= NOTES_SPLIT} />
         </div>
       )}
+      {lists > 0 && (
+        <div className="flow-stage-box flow-stage-notes" style={{ height: lists }}>
+          <StageLists album={albumTracks} upNext={upNext} split={box.width >= NOTES_SPLIT} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The album's tracks and Up next under the rest of the stage: side by side on a wide stage, else the album first. */
+function StageLists({ album, upNext, split }: { album: boolean; upNext: boolean; split: boolean }) {
+  if (split && album && upNext) {
+    return (
+      <div className="flow-notes is-stage is-split" aria-label="Tracks">
+        <div className="flow-notes-col">
+          <div className="flow-notes-in">
+            <AlbumTrackList />
+          </div>
+        </div>
+        <div className="flow-notes-col">
+          <div className="flow-notes-in">
+            <UpNextList />
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="flow-notes is-stage" aria-label="Tracks">
+      <div className="flow-notes-in">
+        {album && <AlbumTrackList />}
+        {upNext && <UpNextList />}
+      </div>
     </div>
   );
 }

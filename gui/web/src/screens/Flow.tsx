@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CoverRef } from '../data/types';
 import { isMock } from '../api/config';
 import { albumOf } from '../data/catalog';
-import { useBreakpoint } from '../hooks';
+import { useBreakpoint, useViewport } from '../hooks';
 import { Link } from '../router';
 import { AlbumLink, ArtistLink } from '../components/bits';
 import { Cover, coverReady } from '../components/Cover';
@@ -90,17 +90,25 @@ function FlowDesktop() {
   const bp = useBreakpoint();
   const { idle, moreLikeThis, download, startFlow } = useTrackActions();
   const error = usePlayer((s) => s.error);
-  // A desktop window or a TV: the sheet is a poster (FlowPoster.tsx). Compact windows keep the plain strip.
-  const poster = bp === 'desktop' || bp === 'large';
+  const viewport = useViewport();
+  // A compact window much taller than wide (a portrait half screen) has the height for the poster too, and the
+  // plain strip would leave most of it empty.
+  const narrowTall = bp === 'compact' && viewport.height >= viewport.width * NARROW_TALL;
+  // A desktop window or a TV: the sheet is a poster (FlowPoster.tsx). Other compact windows keep the plain strip.
+  const poster = bp === 'desktop' || bp === 'large' || narrowTall;
   const coverBox = useRef<HTMLSpanElement>(null);
   const sharp = useSharpCover(poster ? track.cover : '', coverBox);
   const bleed = useDrawableCover(track.cover);
+  const lyrics = useLyrics();
+  // The strip is kept for timed lines (and while they load); untimed lyrics leave its room to the rest of the poster.
+  const timed = lyrics.status === 'loading' || lyricsBadge(lyrics, '') === 'Synced';
   return (
-    <div className={`flow${poster ? ' is-poster' : ''}`}>
+    <div className={`flow${poster ? ' is-poster' : ''}${narrowTall ? ' is-narrow' : ''}`}>
       {poster && <Bleed cover={bleed} className="flow-poster-bleed" />}
       <div className="flow-top">
         <MoodChips />
         <NotForMeChip />
+        {narrowTall && <SheetButtons />}
       </div>
       <div className="flow-now">
         <AlbumLink track={track} labelled className="flow-cover">
@@ -159,7 +167,31 @@ function FlowDesktop() {
         <Transport size={60} />
         <Seek />
       </div>
-      {poster ? <PosterStage strip={<LyricStrip />} /> : <LyricStrip />}
+      {poster ? <PosterStage strip={<LyricStrip />} timed={timed} fill={narrowTall} /> : <LyricStrip />}
+    </div>
+  );
+}
+
+/** Height to width ratio from which a compact window gets the poster (FlowDesktop). */
+const NARROW_TALL = 1.3;
+
+/**
+ * Lyrics and Up next, for the poster in a compact window: the card has its own transport there, so the mini bar
+ * that otherwise opens them is hidden (poster.css).
+ */
+function SheetButtons() {
+  const { openPanel } = useShell();
+  const upNext = usePlayer((s) => s.queue.length - s.index - 1);
+  return (
+    <div className="flow-sheet-btns">
+      <button type="button" className="chip" aria-label="Lyrics" title="Lyrics" onClick={() => openPanel('lyrics')}>
+        <Icon name="lyrics" />
+        Lyrics
+      </button>
+      <button type="button" className="chip" aria-label={`Up next: ${upNext} tracks`} title="Up next" onClick={() => openPanel('queue')}>
+        <Icon name="queue" />
+        Up next
+      </button>
     </div>
   );
 }

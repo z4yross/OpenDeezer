@@ -4,9 +4,30 @@
    .flow.is-poster or the classes only the poster renders. */
 
 /* Holds the bleed: it paints over the glass and under everything else in the sheet. */
-.app:is([data-bp='desktop'], [data-bp='large']) .main-sheet.screen-flow {
+.app:is([data-bp='desktop'], [data-bp='large']) .main-sheet.screen-flow,
+.app[data-bp='compact'] .main-sheet.screen-flow:has(> .flow.is-poster) {
   position: relative;
   isolation: isolate;
+}
+
+/* ---------- a compact window much taller than wide (Flow.tsx, narrowTall) ---------- */
+
+/* The card has its own transport: the mini bar under it would repeat it, as the side sheet's now playing would on
+   a desktop window. Lyrics and Up next, which the mini bar opened, sit in the card's top row instead. The mini bar
+   comes back with the panel, which replaces the card, to close it again. */
+.app[data-bp='compact']:has(> .main-sheet .flow.is-poster) {
+  grid-template-rows: var(--topbar-h) minmax(0, 1fr);
+  grid-auto-rows: auto;
+}
+
+.app[data-bp='compact']:has(> .main-sheet .flow.is-poster) > .mini-player {
+  display: none;
+}
+
+.flow-sheet-btns {
+  display: flex;
+  flex: none;
+  gap: 8px;
 }
 
 /* The wrapper the cover is measured on, so the artwork can be asked for at the size it is drawn. */
@@ -146,6 +167,13 @@
   grid-template-columns: min(100%, calc(var(--sheet-h) * 0.4), max(100% - 320px, 420px)) minmax(0, 1fr);
   grid-template-rows: auto auto;
   gap: 28px;
+}
+
+/* A compact window has no side sheet to show the notes in: under 740px or so the cover gives up some width so the
+   notes keep the 200px they need to show at all (poster.css, @container flow-notes), rather than leave a blank
+   strip right of it. */
+.app[data-bp] .flow.is-poster.is-narrow[data-shape='tall'] .flow-now {
+  grid-template-columns: min(100%, calc(var(--sheet-h) * 0.4), max(100% - 320px, min(420px, 100% - 232px))) minmax(0, 1fr);
 }
 
 .app .flow.is-poster[data-shape='tall'] .flow-cover {
@@ -322,6 +350,12 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Up next: the artist after the title, a step quieter. */
+.flow-notes-t small {
+  font-size: inherit;
+  opacity: 0.7;
 }
 
 .flow-notes-d {
@@ -517,7 +551,8 @@
 .flow-portrait {
   display: block;
   align-self: end;
-  width: min(calc(var(--spread-h) - 18px), 260px);
+  /* On a narrow stage (a desktop window just past the compact width) the circle gives way, so the artist keeps a column. */
+  width: min(calc(var(--spread-h) - 18px), 260px, 24cqw);
 }
 
 .flow-portrait > span {
