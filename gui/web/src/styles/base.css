@@ -62,6 +62,23 @@ h1 {
   text-wrap: balance;
 }
 
+/* A large title that fits its box (FitTitle.tsx): it steps down in size to fit --title-lines, and only a title too
+   long even at the smallest step is cut at a word, with an ellipsis. While it is measured nothing clamps it, and
+   (sizes first) no word breaks, so a word wider than the box counts as too wide. */
+.fit-title {
+  overflow-wrap: anywhere;
+}
+
+.fit-title[data-fitting] {
+  display: block !important;
+  -webkit-line-clamp: none !important;
+  line-clamp: none !important;
+}
+
+.fit-title[data-fitting='size'] {
+  overflow-wrap: normal !important;
+}
+
 h2 {
   font-size: var(--fs-h2);
   font-weight: 700;

@@ -467,10 +467,21 @@ html[data-phone-fx~='grain'] .backdrop::after {
 }
 
 .mini-title {
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
   font-size: var(--fs-lead);
   font-weight: 700;
   color: var(--text);
+}
+
+.mini-by {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .side-panel .transport {

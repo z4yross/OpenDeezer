@@ -6,6 +6,8 @@ import { useBreakpoint } from '../hooks';
 import { Link } from '../router';
 import { KeepToggle, TrackRow } from '../components/bits';
 import { Cover } from '../components/Cover';
+import { FitTitle } from '../components/FitTitle';
+import { notesLine, titleParts } from '../data/titleParts';
 import { Icon } from '../components/Icon';
 import { AlbumSkeleton } from '../components/Skeleton';
 import { Empty, Loaded } from '../components/states';
@@ -98,12 +100,17 @@ function AlbumView({ album }: { album: AlbumData }) {
     </div>
   );
 
+  // A long name keeps its notes ("Deluxe Edition, Remastered 2024") for a small line under the large part.
+  const head = titleParts(album.title);
+  const headNote = notesLine(head);
+
   return (
     <div className="album">
       <div className="album-head">
         <Cover id={album.cover} radius={mobile ? 16 : 22} />
         <div>
-          <h1>{album.title}</h1>
+          <FitTitle text={head.main} full={album.title} />
+          {headNote && <p className="title-version">{headNote}</p>}
           {album.by && (
             <div className="album-by">
               {album.by.link ? (

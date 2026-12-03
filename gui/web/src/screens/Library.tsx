@@ -2,13 +2,14 @@
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import { isMock } from '../api/config';
-import { getTrack } from '../data/catalog';
+import { albumOf, artistOf, getTrack } from '../data/catalog';
 import { formatClock } from '../data/format';
 import type { KeptTabInfo, KeptView } from '../data/source';
 import type { DownloadItem, HistoryOutcome } from '../data/types';
 import { source, useResource } from '../data/useResource';
 import { Link, goBack, navigate } from '../router';
 import { AlbumLink, KeepToggle, MoreButton, Tabs, TrackRow, byline } from '../components/bits';
+import { titleParts, withNotes } from '../data/titleParts';
 import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import type { IconName } from '../components/Icon';
@@ -392,6 +393,7 @@ export function Downloads() {
 
 export function Lyrics() {
   const track = useCurrentTrack();
+  const parts = titleParts(track.title);
   const lyrics = useLyrics();
   return (
     <div className="lyrics-screen">
@@ -400,8 +402,9 @@ export function Lyrics() {
           <Cover id={track.cover} size={64} radius={12} />
         </AlbumLink>
         <div>
-          <h1>{track.title}</h1>
-          <span>{byline(track)}</span>
+          {/* The notes cut off the title are on the line under it: they are read there, once. */}
+          <h1 title={parts.main !== track.title ? track.title : undefined}>{parts.main}</h1>
+          <span>{[withNotes(artistOf(track).name, parts), albumOf(track).title].filter(Boolean).join(' · ')}</span>
         </div>
         <div className="actions">
           <span className="pill is-static">{lyricsBadge(lyrics, lyrics.status === 'loading' && track.id ? 'Loading' : 'No lyrics')}</span>

@@ -148,6 +148,16 @@ const albumSeeds: AlbumSeed[] = [
       ['cenit', 'Cenit', '4:15', 1],
     ],
   },
+  {
+    // Long names on purpose: a featuring credit, a version suffix and a long album title, to check how they fit.
+    id: 'this-is-your-life', title: 'This Is Your Life: A Tribute to the Late-Night Ballrooms (Deluxe Edition, Remastered 2024)',
+    artistId: 'dovetail-union', year: 2014, cover: 'c9', kept: false,
+    format: 'FLAC 16/44.1',
+    tracks: [
+      ['rainbow-in-the-dark', 'Rainbow in the Dark (feat. Jason Christopher, Christian Martucci, Roy Mayorga, Satchel)', '4:16', 6],
+      ['night-people', 'Night People - Remastered 2011', '4:12', 2],
+    ],
+  },
 ];
 
 function seconds(clock: string): number {
@@ -218,6 +228,7 @@ export const albums: Album[] = albumSeeds.map(({ tracks: seeds, ...album }) => (
 /** Flow as it stands when the app opens: the first entry is playing. */
 export const flowQueue: string[] = [
   'harbour-lights',
+  'rainbow-in-the-dark',
   'paper-boats',
   'ceniza-track',
   'night-bus-north-track',
