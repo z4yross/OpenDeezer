@@ -37,7 +37,7 @@
   --glass: color-mix(in srgb, var(--ink-3) var(--glass-tint), var(--glass-base));
   --glass-chip: color-mix(in srgb, var(--ink-3) var(--glass-tint), rgba(12, 12, 20, 0.68));
   /* Film grain, as in the logo, on the ground behind the backdrop letters only. */
-  --backdrop-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0.6 0 0 0 -0.2'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)'/%3E%3C/svg%3E");
+  --backdrop-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0.33 0 0 0 -0.11'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)'/%3E%3C/svg%3E");
   --backdrop-grain-size: 220px 220px;
   --glass-border: rgba(255, 255, 255, 0.24);
   --glass-highlight: rgba(255, 255, 255, 0.28);
@@ -77,7 +77,7 @@
   --fs-title: 54px; /* album, party */
   --fs-flow: 68px; /* the playing title on Flow */
   --fs-flow-large: 84px; /* same, on large desktop */
-  --fs-artist: clamp(54px, 6.4vw, 92px);
+  --fs-artist: clamp(54px, 6.4 * var(--vw), 92px);
 
   /* Layout */
   --pad-x: 28px;
@@ -104,6 +104,13 @@
   --large-side-w: 428px;
   --sheet-pad: 30px 34px;
 
+  /* Viewport units that stay right when a big screen zooms the UI (src/scale.ts): zoom does not
+     divide vh/dvh/vw, so use calc(N * var(--dvh)) etc. instead of the raw units. --vp-fix is 1
+     unless the UI is zoomed. */
+  --vh: calc(1vh / var(--vp-fix, 1));
+  --dvh: var(--vh); /* 1dvh where the engine has it, below */
+  --vw: calc(1vw / var(--vp-fix, 1));
+
   /* Motion: one ease-out slide per backdrop row, staggered. Sheets never move. */
   --swap-duration: 700ms;
   --swap-stagger: 110ms;
@@ -114,4 +121,10 @@
     --ink-1 var(--tint-duration) ease-out,
     --ink-2 var(--tint-duration) ease-out,
     --ink-3 var(--tint-duration) ease-out;
+}
+
+@supports (height: 1dvh) {
+  :root {
+    --dvh: calc(1dvh / var(--vp-fix, 1));
+  }
 }
