@@ -119,3 +119,21 @@ func TestUIOriginMatchesThePage(t *testing.T) {
 		}
 	}
 }
+
+// The bootstrap page shows the UI's own splash, cut from its index.html.
+func TestSplashBlock(t *testing.T) {
+	page := `<html><body><!-- about splash:start --><p>` + splashStart + `<div id="splash"></div>` + splashEnd + `<div id="root"></div></body></html>`
+	if got, want := splashBlock(page), splashStart+`<div id="splash"></div>`+splashEnd; got != want {
+		t.Fatalf("splashBlock = %q, want %q", got, want)
+	}
+	if got := splashBlock(`<html></html>`); got != "" {
+		t.Fatalf("no markers: %q", got)
+	}
+	if got := splashBlock(splashStart + `<div>`); got != "" {
+		t.Fatalf("no end marker: %q", got)
+	}
+	// The embedded UI has one, with its font inside: the page needs nothing from the loopback server.
+	if b := desktopSplash(); !strings.Contains(b, `id="splash"`) || !strings.Contains(b, "data:font/woff2;base64,") {
+		t.Fatalf("embedded splash: %.200q", b)
+	}
+}

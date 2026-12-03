@@ -30,12 +30,14 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -77,20 +79,51 @@ var (
 // (gui/web/index.html) is drawn on.
 var desktopBG = [3]uint8{0x0b, 0x0a, 0x16}
 
-// desktopSplash is the UI's start-up splash (gui/web/index.html): the logo,
-// 144px, centred on desktopBG. The bootstrap page draws the same, so the
-// window shows one unchanging logo from its first frame until the UI has its
-// first data, across the hand-over to the loopback server.
-const desktopSplash = `<div id="splash" role="status" aria-label="Starting OpenDeezer">` +
-	`<svg viewBox="0 0 240 240" width="144" height="144" aria-hidden="true"><defs>` +
-	`<clipPath id="t"><rect width="240" height="240" rx="54"/></clipPath>` +
-	`<clipPath id="c"><path clip-rule="evenodd" d="M-20-14h124a134 134 0 0 1 0 268H-20zM112 54a42 42 0 0 0-42 42v48a42 42 0 0 0 84 0V96a42 42 0 0 0-42-42z"/></clipPath>` +
-	`<filter id="b" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="26"/></filter>` +
-	`<filter id="g" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".75" numOctaves="3" seed="11"/>` +
-	`<feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  2.4 0 0 0 -.9"/></filter></defs>` +
-	`<g clip-path="url(#t)"><g clip-path="url(#c)"><rect width="240" height="240" fill="#16132a"/>` +
-	`<g filter="url(#b)"><circle cx="230" cy="120" r="110" fill="#ff5a36"/><circle cx="150" cy="250" r="80" fill="#3d39e0"/><circle cx="170" cy="-10" r="70" fill="#ffb347"/></g>` +
-	`<rect width="240" height="240" filter="url(#g)" opacity=".7" style="mix-blend-mode:overlay"/></g></g></svg></div>`
+// splashStart and splashEnd mark the UI's start-up splash in its index.html
+// (gui/web/index.html): a self-contained block of style, markup and script,
+// font included.
+const (
+	splashStart = "<!-- splash:start -->"
+	splashEnd   = "<!-- splash:end -->"
+)
+
+var (
+	splashOnce sync.Once
+	splashHTML string
+)
+
+// desktopSplash is the UI's start-up splash, taken from the embedded UI. The
+// bootstrap page shows it, so the window shows the same poster from its first
+// frame until the UI has its first data, across the hand-over to the loopback
+// server. Empty when the bundle has none: the page is then just desktopBG.
+func desktopSplash() string {
+	splashOnce.Do(func() {
+		static, err := webui.FS()
+		if err != nil {
+			return
+		}
+		page, err := fs.ReadFile(static, "index.html")
+		if err != nil {
+			return
+		}
+		splashHTML = splashBlock(string(page))
+	})
+	return splashHTML
+}
+
+// splashBlock returns the splash block of an index.html, markers included, or
+// "" when there is none.
+func splashBlock(page string) string {
+	start := strings.Index(page, splashStart)
+	if start < 0 {
+		return ""
+	}
+	end := strings.Index(page[start:], splashEnd)
+	if end < 0 {
+		return ""
+	}
+	return page[start : start+end+len(splashEnd)]
+}
 
 // desktopApp owns what main starts and the window callbacks stop.
 type desktopApp struct {
@@ -395,7 +428,7 @@ func (a *desktopApp) bootstrap(w http.ResponseWriter, r *http.Request) {
 // the UI, or a "starting" page that reloads itself.
 func (a *desktopApp) bootstrapPage() string {
 	// Starting: the splash, and another try a second later.
-	head, body := `<meta http-equiv="refresh" content="1">`, desktopSplash
+	head, body := `<meta http-equiv="refresh" content="1">`, desktopSplash()
 	if msg, _ := a.startErr.Load().(string); msg != "" {
 		head = ""
 		// The window has no title bar: the page can be dragged (the Wails
@@ -405,13 +438,13 @@ func (a *desktopApp) bootstrapPage() string {
 	} else if url, _ := a.target.Load().(string); url != "" {
 		// %q of a URL made of digits and dots is a valid JS string literal.
 		head = ""
-		body = desktopSplash + fmt.Sprintf(`<script>location.replace(%q)</script>`, url)
+		body = desktopSplash() + fmt.Sprintf(`<script>location.replace(%q)</script>`, url)
 	}
 	return fmt.Sprintf(`<!doctype html><html lang="en"><head><meta charset="utf-8">%s<title>%s</title>`+
 		`<style>html{background:#%02x%02x%02x;color:#fff;font:16px system-ui,sans-serif;min-height:100%%;--wails-draggable:drag}`+
 		`body{margin:2rem}h1{font-size:1.25rem}p,pre{opacity:.8}pre{font:13px ui-monospace,Consolas,monospace;white-space:pre-wrap}`+
 		`button{--wails-draggable:no-drag;font:inherit;color:inherit;background:#ffffff1f;border:0;border-radius:999px;padding:8px 18px;cursor:pointer}`+
-		`button:hover{background:#c42b1c}#splash{position:fixed;inset:0;display:grid;place-items:center}#splash svg{display:block}</style>`+
+		`button:hover{background:#c42b1c}</style>`+
 		`</head><body>%s</body></html>`,
 		head, html.EscapeString(desktopTitle), desktopBG[0], desktopBG[1], desktopBG[2], body)
 }
