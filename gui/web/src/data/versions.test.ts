@@ -1,7 +1,7 @@
 /** The versions preferences as plain data. Runs on Node's own test runner (`pnpm test`). */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { changeNotice, coversKnowable, entryLine, labelText, newestVersions, relationTag, versionsBadge, versionsLead, withVersion } from './versions.ts';
+import { changeNotice, coversKnowable, entryLine, labelText, newestVersions, noCoversLine, relationTag, versionsBadge, versionsLead, withVersion } from './versions.ts';
 import type { TrackVersions, VersionEntry, VersionTrack } from './versions.ts';
 
 const track = (over: Partial<VersionTrack> = {}): VersionTrack => ({
@@ -86,6 +86,18 @@ test('entry lines, tags and notices', () => {
   assert.equal(changeNotice('prefer', 'Hurt', { swapped: 1, removed: 0 }), 'Flow and mixes will play this version of Hurt. 1 upcoming track was changed.');
   assert.equal(changeNotice('noCovers', 'Hurt', { swapped: 0, removed: 0 }), 'No covers of Hurt in Flow and mixes.');
   assert.equal(changeNotice('any', 'Hurt', { swapped: 0, removed: 0 }), 'Any version of Hurt plays again.');
+  assert.equal(
+    changeNotice('noCovers', 'Hallelujah', { swapped: 0, removed: 1 }, 'Leonard Cohen'),
+    'No covers of Hallelujah in Flow and mixes. Now playing Leonard Cohen’s recording. 1 upcoming track was changed.',
+  );
+  assert.equal(changeNotice('prefer', 'Hurt', { swapped: 0, removed: 0 }, 'Nine Inch Nails'), 'Flow and mixes will play this version of Hurt. Now playing Nine Inch Nails’s recording.');
+});
+
+test('no covers says what happens to a playing cover', () => {
+  const original = track({ id: '1', artistId: '10', artist: 'Leonard Cohen', original: true });
+  assert.equal(noCoversLine({ likely: 'cover', original }, 'Jeff Buckley'), 'Switches to Leonard Cohen’s recording now, and keeps covers out.');
+  assert.equal(noCoversLine({ likely: 'cover', original: null }, 'Jeff Buckley'), 'Keeps Jeff Buckley and the songwriters’ own recordings.');
+  assert.equal(noCoversLine({ likely: '', original: null }, 'Leonard Cohen'), 'Keeps Leonard Cohen and the songwriters’ own recordings.');
 });
 
 test('one entry per song, newest first', () => {

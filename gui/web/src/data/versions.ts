@@ -9,6 +9,9 @@
 
 export type VersionMode = 'prefer' | 'noCovers';
 
+/** POST /api/versions `replace`: swap the engine's playing track, or only answer what replaces it. */
+export type VersionReplace = 'engine' | 'answer';
+
 /** The preference for one song. */
 export interface VersionEntry {
   id: string;
@@ -35,6 +38,13 @@ export interface VersionsChange {
   swapped: number;
   /** Upcoming rows taken out. */
   removed: number;
+  /**
+   * Asked with `replace`: the recording the new preference plays instead of
+   * the track it was made on (absent when that track stays).
+   */
+  replacement?: VersionTrack | null;
+  /** The engine's own playing track was swapped for `replacement`. */
+  replaced?: boolean;
 }
 
 /** How a recording relates to the asked one. "" is the same title and nothing more known. */
@@ -121,13 +131,23 @@ export function relationTag(t: Pick<VersionTrack, 'original' | 'relation' | 'lab
   return 'Same title';
 }
 
-/** The answer to a change, for the notice. */
-export function changeNotice(mode: VersionMode | 'any', title: string, change: Pick<VersionsChange, 'swapped' | 'removed'>): string {
+/**
+ * The answer to a change, for the notice. `nowPlaying` names the artist of
+ * the recording that took the playing track's place, when one did.
+ */
+export function changeNotice(mode: VersionMode | 'any', title: string, change: Pick<VersionsChange, 'swapped' | 'removed'>, nowPlaying = ''): string {
   const queue = change.swapped + change.removed;
   const tail = queue > 0 ? ` ${queue} upcoming ${queue === 1 ? 'track was' : 'tracks were'} changed.` : '';
+  const now = nowPlaying ? ` Now playing ${nowPlaying}’s recording.` : '';
   if (mode === 'any') return `Any version of ${title} plays again.`;
-  if (mode === 'noCovers') return `No covers of ${title} in Flow and mixes.${tail}`;
-  return `Flow and mixes will play this version of ${title}.${tail}`;
+  if (mode === 'noCovers') return `No covers of ${title} in Flow and mixes.${now}${tail}`;
+  return `Flow and mixes will play this version of ${title}.${now}${tail}`;
+}
+
+/** What "No covers of this song" does, under the option, for the track it is offered on. */
+export function noCoversLine(report: Pick<TrackVersions, 'likely' | 'original'>, artist: string): string {
+  if (report.likely === 'cover' && report.original) return `Switches to ${report.original.artist}’s recording now, and keeps covers out.`;
+  return `Keeps ${artist} and the songwriters’ own recordings.`;
 }
 
 /** Newest first. */

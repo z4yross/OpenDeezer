@@ -1,6 +1,6 @@
 /** Typed client for the local engine API (docs/web-api.md). */
 import type { BlockArt, BlockChange, BlockGenre, BlockKind, BlockOptions } from '../data/blocklist';
-import type { TrackVersions, VersionMode, VersionsChange } from '../data/versions';
+import type { TrackVersions, VersionMode, VersionReplace, VersionsChange } from '../data/versions';
 import { apiBase } from './config';
 import { ApiError, createHttp } from './http';
 import { getToken } from './token';
@@ -211,8 +211,12 @@ export const api = {
   /* versions: which recording of a song Flow and the mixes send; every change answers with the list */
   versions: (signal?: AbortSignal) => get<VersionsChange>('/versions', signal),
   /** `preferId` absent: the track itself. */
-  versionsAdd: (trackId: string, mode: VersionMode, preferId?: string) =>
-    post<VersionsChange>('/versions', preferId ? { trackId, mode, preferId } : { trackId, mode }),
+  /**
+   * `replace`: answer the recording the new preference plays instead of `trackId`; with "engine" the
+   * engine's playing track, when it is `trackId`, is swapped for it too.
+   */
+  versionsAdd: (trackId: string, mode: VersionMode, preferId?: string, replace?: VersionReplace) =>
+    post<VersionsChange>('/versions', { trackId, mode, ...(preferId ? { preferId } : {}), ...(replace ? { replace } : {}) }),
   versionsSetEnabled: (entryId: string, enabled: boolean) => request<VersionsChange>(`/versions/${id(entryId)}`, { method: 'PATCH', body: { enabled } }),
   versionsRemove: (entryId: string) => request<VersionsChange>(`/versions/${id(entryId)}`, { method: 'DELETE' }),
   /** What the engine makes of a track; with `candidates`, its other recordings found by search. */

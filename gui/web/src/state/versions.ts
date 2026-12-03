@@ -2,15 +2,25 @@
  * The versions preferences as the screens use them: one store, the same
  * actions with the engine behind them or, in the demo, a list kept in memory.
  * The engine applies them itself (to Flow, the mixes and its endless queue).
+ *
+ * Set from the menu of the playing track, a preference that names another
+ * recording of the song also swaps the playing track for it, wherever it
+ * plays: the engine does it itself (`replace`), this browser's own player and
+ * a controlled device are told here. The rest of the queue stays.
  */
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import { isMock } from '../api/config';
 import { getTrack } from '../data/catalog';
+import { toTrack } from '../data/map';
 import { mockTrackVersions, mockVersionEntries } from '../data/mock';
 import { changeNotice, withVersion } from '../data/versions';
-import type { TrackVersions, VersionEntry, VersionMode, VersionsChange } from '../data/versions';
+import type { TrackVersions, VersionEntry, VersionMode, VersionReplace, VersionsChange, VersionTrack } from '../data/versions';
 import { notify } from './notice';
+import { getOutputMode } from './output';
+import { replaceLocalCurrent } from './playerLocal';
+import { remoteActive, replaceRemoteCurrent } from './playerRemote';
+import { store as playerStore } from './store';
 import { isDevice } from './role';
 
 export interface VersionsState {
@@ -36,7 +46,7 @@ function subscribe(listener: () => void): () => void {
 
 interface Backend {
   list(): Promise<VersionsChange>;
-  add(trackId: string, mode: VersionMode, preferId?: string): Promise<VersionsChange>;
+  add(trackId: string, mode: VersionMode, preferId?: string, replace?: VersionReplace): Promise<VersionsChange>;
   setEnabled(id: string, enabled: boolean): Promise<VersionsChange>;
   remove(id: string): Promise<VersionsChange>;
   report(trackId: string, candidates: boolean, signal?: AbortSignal): Promise<TrackVersions>;
@@ -44,7 +54,7 @@ interface Backend {
 
 const live: Backend = {
   list: () => api.versions(),
-  add: (trackId, mode, preferId) => api.versionsAdd(trackId, mode, preferId),
+  add: (trackId, mode, preferId, replace) => api.versionsAdd(trackId, mode, preferId, replace),
   setEnabled: (id, enabled) => api.versionsSetEnabled(id, enabled),
   remove: (id) => api.versionsRemove(id),
   report: (trackId, candidates, signal) => api.trackVersions(trackId, candidates, signal),
@@ -103,6 +113,42 @@ const backend = (): Backend => (isMock ? demo : live);
 
 /* ---------- loading and actions ---------- */
 
+/* ---------- swapping the playing track ---------- */
+
+/** Where the music this window shows comes out. */
+type Where = 'engine' | 'local' | 'remote';
+
+const playsWhere = (): Where => (remoteActive() ? 'remote' : !isMock && getOutputMode() === 'local' ? 'local' : 'engine');
+
+/** The recording, known to the screens (its title, artist and artwork). */
+function register(t: VersionTrack): void {
+  toTrack({
+    id: t.id,
+    name: t.title,
+    durationMs: t.durationMs,
+    artists: t.artistId ? [{ id: t.artistId, name: t.artist }] : null,
+    artistLine: t.artist,
+    artistId: t.artistId,
+    albumName: t.album,
+    artworkUrl: t.image,
+    explicit: false,
+  });
+}
+
+/**
+ * Swap the playing `from` for the recording the engine named, where the
+ * engine does not play it itself. Returns the artist now playing, or "".
+ */
+function swapElsewhere(where: Where, from: string, change: VersionsChange): string {
+  const to = change.replacement;
+  if (!to) return '';
+  register(to);
+  if (where === 'engine') return change.replaced ? to.artist : '';
+  if (playerStore.get().currentId !== from) return '';
+  const done = where === 'local' ? replaceLocalCurrent(from, to.id) : replaceRemoteCurrent(from, to.id);
+  return done ? to.artist : '';
+}
+
 /** Bumped by every change, so a report on screen asks again. */
 let changes = 0;
 
@@ -143,14 +189,20 @@ export const versions = {
   /**
    * Set the preference for the song of `trackId`, say so, and offer to take
    * it back: `previous` (the song's preference before) is put back, or the
-   * new entry goes.
+   * new entry goes. With `replace` (the menu of the playing track) the
+   * playing track gives way to the recording the preference plays instead;
+   * undo puts the preference back, not the track.
    */
-  async set(trackId: string, title: string, mode: VersionMode, preferId?: string, previous?: VersionEntry | null): Promise<void> {
+  async set(trackId: string, title: string, mode: VersionMode, preferId?: string, previous?: VersionEntry | null, replace = false): Promise<void> {
     const before = new Set(state.entries.map((e) => e.id));
-    const done = await run(backend().add(trackId, mode, preferId));
+    const where = playsWhere();
+    const asked = replace && !isMock;
+    const done = await run(backend().add(trackId, mode, preferId, asked ? (where === 'engine' ? 'engine' : 'answer') : undefined));
     if (!done) return;
+    // The track still has to be the one playing: the engine checks that itself.
+    const now = asked ? swapElsewhere(where, trackId, done) : '';
     const made = previous ? undefined : done.entries.find((e) => !before.has(e.id));
-    notify(changeNotice(mode, title, done), {
+    notify(changeNotice(mode, title, done, now), {
       label: 'Undo',
       run: () => {
         if (previous) void run(backend().add(trackId, previous.mode, previous.mode === 'prefer' ? previous.preferId : undefined));

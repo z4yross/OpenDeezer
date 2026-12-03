@@ -332,6 +332,15 @@ export function pruneLocal(blocked: ReadonlySet<string>, skip: boolean): { skipp
   return { skipped, removed };
 }
 
+/**
+ * A versions preference names another recording of the song this browser
+ * plays: it takes the playing row (state/versions.ts). False when this
+ * browser is not the player, or plays something else by now.
+ */
+export function replaceLocalCurrent(from: string, to: string): boolean {
+  return active && core !== null && core.replaceCurrent(from, to);
+}
+
 /* ---------- controls ---------- */
 
 function failed(error: unknown): void {

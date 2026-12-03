@@ -12,11 +12,15 @@
  * artwork), no covers of this song, any version. The whole list is on the
  * "Not for me" screen. All of it is the computer's: a joined device is shown
  * none of it.
+ *
+ * The menu is about the playing track: picking another recording, or "no
+ * covers" on a cover, also swaps the playing track for the recording the
+ * preference plays (state/versions.ts); the rest of the queue stays.
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { coversKnowable, labelText, relationTag, versionsBadge, versionsLead } from '../data/versions';
+import { coversKnowable, labelText, noCoversLine, relationTag, versionsBadge, versionsLead } from '../data/versions';
 import type { TrackVersions, VersionEntry, VersionTrack } from '../data/versions';
 import type { Track } from '../data/types';
 import { useViewport } from '../hooks';
@@ -131,7 +135,8 @@ function MainView({ track, report, failed, onPick, onClose }: { track: Track; re
   const preferOther = rule?.mode === 'prefer' && rule.preferId !== track.id;
   const lead = report ? versionsLead(report) : failed ? 'What Deezer files for this track could not be read right now.' : 'Looking at this recording…';
   const set = (mode: 'prefer' | 'noCovers') => {
-    void versions.set(track.id, track.title, mode, undefined, report?.rule);
+    // "Prefer this version" keeps what plays; "no covers" on a cover swaps it for the original.
+    void versions.set(track.id, track.title, mode, undefined, report?.rule, mode === 'noCovers');
     onClose();
   };
   return (
@@ -159,7 +164,7 @@ function MainView({ track, report, failed, onPick, onClose }: { track: Track; re
                 ? 'Songwriters could not be checked right now.'
                 : 'Checking the songwriters…'
               : knowable
-                ? `Keeps ${track.artistName} and the songwriters’ own recordings.`
+                ? noCoversLine(report, track.artistName)
                 : 'Deezer lists no songwriter for this song, so covers cannot be told apart.'
           }
           on={rule?.mode === 'noCovers'}
@@ -200,7 +205,8 @@ function PickView({
   const candidates = report?.candidates ?? [];
   const chosen = report?.rule?.enabled && report.rule.mode === 'prefer' ? report.rule.preferId : undefined;
   const pick = (c: VersionTrack) => {
-    void versions.set(track.id, track.title, 'prefer', c.id, report?.rule);
+    // The picked recording also takes the playing track's place.
+    void versions.set(track.id, track.title, 'prefer', c.id, report?.rule, true);
     onClose();
   };
   return (

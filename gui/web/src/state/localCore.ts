@@ -630,6 +630,26 @@ export function createLocalPlayer(deps: LocalDeps) {
     },
 
     /**
+     * Put `to` in the playing row in place of `from` (another recording of
+     * the same song): the rest of the queue, the rows played and the way back
+     * stay. It starts from the beginning, playing or paused as before.
+     * False when `from` is no longer the playing track.
+     */
+    replaceCurrent(from: string, to: string): boolean {
+      const at = state.index;
+      if (at < 0 || !to || to === from || state.queue[at] !== from) return false;
+      const playing = wantPlay;
+      const queue = [...state.queue];
+      queue[at] = to;
+      failures = 0;
+      recoveries = 0;
+      state = { ...state, queue };
+      replan();
+      goTo(at, 0, playing);
+      return true;
+    },
+
+    /**
      * Ask for more tracks now, ahead of the end of the queue (a queue view
      * scrolled near its end). Resolves to whether the queue grew.
      */

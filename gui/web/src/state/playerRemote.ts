@@ -379,6 +379,42 @@ const letGo = () => {
   if (device) mirror(device);
 };
 
+/**
+ * A versions preference names another recording of the song the controlled
+ * device plays: it takes the playing row, through the commands every device
+ * knows (add it after the playing row, jump to it, take the old row out;
+ * paused again when it was paused). Each step waits for the one before. False
+ * when no device is controlled, its queue is not known, or it plays
+ * something else by now.
+ */
+export function replaceRemoteCurrent(from: string, to: string): boolean {
+  const { index, currentId, playing } = store.get();
+  if (!active || !to || to === from || currentId !== from || index < 0 || queueIds[index] !== from) return false;
+  const reload = () => void loadQueue();
+  send({
+    name: 'queue_add',
+    args: { trackId: to, next: true },
+    undo: reload,
+    then: () =>
+      send({
+        name: 'queue_jump',
+        args: { index: index + 1 },
+        undo: reload,
+        then: () =>
+          send({
+            name: 'queue_remove',
+            args: { index },
+            then: () => {
+              if (!playing) send({ name: 'pause' });
+              reload();
+            },
+            undo: reload,
+          }),
+      }),
+  });
+  return true;
+}
+
 export const remotePlayer: PlaybackActions = {
   tickMs: 250,
 

@@ -559,6 +559,34 @@ test('play one track: jump to it when queued, otherwise slot it in after the pla
   assert.equal(h.state().status, 'stopped');
 });
 
+test('another recording takes the playing row: the rest of the queue stays, playing or paused as before', async () => {
+  const h = harness();
+  h.player.setQueue(['a', 'b', 'c'], 1, { play: true });
+  await settle();
+  h.holding('b')!.start(200);
+  h.player.seek(60);
+  assert.equal(h.player.replaceCurrent('a', 'z'), false, 'only the playing track is replaced');
+  assert.equal(h.player.replaceCurrent('b', 'z'), true);
+  assert.deepEqual(h.state().queue, ['a', 'z', 'c']);
+  assert.equal(h.state().index, 1);
+  assert.equal(h.state().position, 0);
+  await settle();
+  const audio = h.holding('z')!;
+  assert.ok(audio, 'the new recording is signed and plays');
+  audio.start(180);
+  assert.equal(h.state().status, 'playing');
+  assert.equal(h.holding('b'), undefined, 'the old one is let go');
+
+  h.player.pause();
+  const minted = h.minted.length;
+  assert.equal(h.player.replaceCurrent('z', 'y'), true);
+  await settle();
+  assert.equal(h.state().status, 'paused');
+  assert.equal(h.minted.length, minted, 'paused: nothing is fetched until play');
+  h.player.next();
+  assert.equal(h.state().index, 2, 'what comes next is unchanged');
+});
+
 test('Flow goes on: when the queue runs out more tracks are asked for, once per dry answer', async () => {
   const batches = [['b', 'c', 'a'], []];
   let asked = 0;
