@@ -131,5 +131,27 @@ finally {
 }
 
 $apkDir = Join-Path $here ("app\build\outputs\apk\" + $variant.ToLower())
+
+# 4. Stable name, next to Gradle's own:
+#   release, signed:  OpenDeezer-web-android-<versionName>.apk
+#   debug:            OpenDeezer-web-debug-android-<versionName>.apk
+# An unsigned release keeps Gradle's name (app-release-unsigned.apk) only, so
+# that it cannot be mistaken for something to publish.
+# Gradle records what it built; the version name is read from there, not guessed.
+$metadata = Get-Content (Join-Path $apkDir 'output-metadata.json') -Raw | ConvertFrom-Json
+$versionName = $metadata.elements[0].versionName
+if (-not $versionName) { throw "no versionName in $apkDir\output-metadata.json" }
+Get-ChildItem $apkDir -Filter 'OpenDeezer-web-*.apk' | Remove-Item -Force
+if (-not $Release) {
+    $plain = $versionName -replace '-debug$', ''
+    Copy-Item (Join-Path $apkDir 'app-debug.apk') (Join-Path $apkDir "OpenDeezer-web-debug-android-$plain.apk")
+}
+elseif (Test-Path (Join-Path $apkDir 'app-release.apk')) {
+    Copy-Item (Join-Path $apkDir 'app-release.apk') (Join-Path $apkDir "OpenDeezer-web-android-$versionName.apk")
+}
+else {
+    Write-Host '==> No signing key (ANDROID_KEYSTORE_FILE): the release APK is unsigned and cannot be installed.'
+}
+
 Write-Host '==> Done:'
 Get-ChildItem $apkDir -Filter *.apk | ForEach-Object { Write-Host "    $($_.FullName)" }

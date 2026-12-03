@@ -61,15 +61,20 @@ Windows:
 ./build.ps1 -Abis arm64-v8a   # default: arm64-v8a, x86_64 (emulator)
 ```
 
-Linux / macOS:
+Linux / macOS (and Git Bash on Windows):
 
 ```sh
 ./build.sh
 ABIS="arm64-v8a armeabi-v7a" VARIANT=Release WEB_REVISION=2 ./build.sh
 ```
 
-The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Install it
-with `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+The APK is written to `app/build/outputs/apk/debug/app-debug.apk`, with a
+copy under a stable name next to it:
+`OpenDeezer-web-debug-android-<version>.apk` for a debug build,
+`OpenDeezer-web-android-<version>.apk` for a signed release. An unsigned
+release keeps Gradle's name, `app-release-unsigned.apk`, and cannot be
+installed. Install a debug build with
+`adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 
 Nothing generated is committed: the engine library (`app/src/main/jniLibs`),
 the bundle copy (`webui/dist`) and the Gradle output are ignored.
@@ -99,6 +104,91 @@ The keystore is the app's identity: an update signed with another key does not
 install over the existing app. Keep it out of the repository and keep backups.
 See `docs/ANDROID_SIGNING.md` for how upstream handles its own key; this app
 needs a key of its own.
+
+## Releases and Obtainium
+
+Signed releases are built by `.github/workflows/android-web-release.yml` on
+the fork and published as GitHub releases.
+
+### Cutting a release
+
+1. Pick the next revision for the current upstream version
+   (`internal/version`). It must be higher than the last published one, or
+   Android will not take the APK as an update. When upstream bumps its
+   version, the revision may start again at 0.
+2. Tag the commit and push the tag:
+
+   ```sh
+   git tag web-3.1.4-web.2
+   git push origin web-3.1.4-web.2
+   ```
+
+The tag is `web-<upstream version>-web.<revision>`. The workflow refuses a tag
+whose version is not the one in `internal/version`. The `web-` prefix keeps
+these tags away from the upstream release workflow, which runs on `v*` tags
+and needs the upstream key. Tags ending in `-debug` are ignored.
+
+The workflow builds `arm64-v8a` and `armeabi-v7a`, signs the APK, checks it
+(signature schemes v2 and v3, signing certificate, package id, version code
+and name, ABIs, not debuggable) and creates the release with one asset,
+`OpenDeezer-web-android-<versionName>.apk`, plus `SHA256SUMS.txt`. The notes
+list the commits since the previous `web-*` release. A published version is
+never replaced: to fix a release, raise the revision.
+
+To try the pipeline without publishing, run the workflow by hand (Actions,
+"Android web app release", Run workflow) with a revision and "dry run" on:
+the signed, verified APK is kept as a workflow artifact for 14 days. With
+"dry run" off the same run publishes, creating the tag on the commit it built.
+
+### Obtainium
+
+- Source: `https://github.com/z4yross/OpenDeezer` (GitHub).
+- "Include prereleases": off. Debug builds are published as pre-releases.
+- "Filter APKs by regular expression":
+
+  ```
+  ^OpenDeezer-web-android-\d+\.\d+\.\d+-web\.\d+\.apk$
+  ```
+
+  It matches the signed release asset only. Debug builds made by the build
+  scripts are named `OpenDeezer-web-debug-android-<version>.apk`; the two
+  early debug pre-releases, named `OpenDeezer-web-android-<version>-debug.apk`,
+  do not match either.
+
+A release install (`io.github.z4yross.opendeezer`) and a debug install
+(`io.github.z4yross.opendeezer.debug`) are different apps to Android: one
+does not update the other, and each has its own sign-in.
+
+### The signing key
+
+The keystore is kept outside the repository. The workflow gets it from the
+fork's Actions secrets (Settings, Secrets and variables, Actions):
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | base64 of the PKCS12 keystore |
+| `ANDROID_KEYSTORE_PASSWORD` | its password |
+| `ANDROID_KEY_ALIAS` | the key's alias (`opendeezer-web`) |
+| `ANDROID_KEY_PASSWORD` | the same password |
+
+A run fails before building when one of them is missing. The optional
+repository variable `ANDROID_EXPECTED_CERT_SHA256` pins the signing
+certificate: when it is set, a run fails if the APK is signed by any other
+certificate. Every run prints the certificate's SHA-256 in its summary; that
+is the value to put in the variable.
+
+GitHub secrets cannot be read back, so they are not a backup. Keep the
+keystore and its password in at least two safe places.
+
+- **If the key is lost**, no update can be installed over the existing app
+  any more. A new key means a new app to Android: users uninstall, install
+  again and sign in again.
+- **To replace a key you still have**, `apksigner rotate` can make a signing
+  lineage that lets Android 9+ accept the new key as an update; older
+  devices need the reinstall. Update the four secrets and the variable
+  together.
+- **If the key leaks**, anyone can sign an APK that installs over the app.
+  Replace it as above and tell users to check the certificate fingerprint.
 
 ## Known limits
 

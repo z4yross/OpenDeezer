@@ -11,7 +11,7 @@ plugins {
 //   versionCode = major*1_000_000 + minor*10_000 + patch*100 + revision
 //
 // The revision (0..99) comes from -PwebRevision, which the release workflow
-// takes from the tag (v3.1.4-web.2). Every release must raise the version
+// takes from the tag (web-3.1.4-web.2). Every release must raise the version
 // code, or Android (and Obtainium) will not see it as an update.
 val upstreamVersion: String = run {
     val src = rootProject.file("../../internal/version/version.go").readText()
