@@ -592,6 +592,20 @@ var apiRoutes = []struct {
 	{"PATCH", "/api/discord", false, false},
 	{"GET", "/api/version", true, false},
 	{"GET", "/api/update", false, false},
+	// The varied Flow, private mode and the Spotify import are the owner's:
+	// the host's alone (they name the Family profiles, the owner's taste and
+	// record, and hold Spotify tokens).
+	{"GET", "/api/mixes", false, false},
+	{"POST", "/api/mixes", false, false},
+	{"PUT", "/api/mixes/m1", false, false},
+	{"DELETE", "/api/mixes/m1", false, false},
+	{"PATCH", "/api/mixes/profiles/5", false, false},
+	{"GET", "/api/private", false, false},
+	{"PUT", "/api/private", false, false},
+	{"GET", "/api/spotify/import", false, false},
+	{"POST", "/api/spotify/import", false, false},
+	{"DELETE", "/api/spotify/import", false, false},
+	{"GET", "/api/spotify/callback", false, false},
 	// engine: Connect (the owner's other devices) is the host's alone: no
 	// token sees the devices, pairs one or moves playback between them.
 	{"GET", "/api/connect", false, false},
