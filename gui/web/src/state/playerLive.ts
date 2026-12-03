@@ -219,8 +219,8 @@ const sentence = (text: string): string => {
 };
 
 /** Run a player command and fold the state it answers with. */
-function command(call: () => Promise<ApiPlayerState>): void {
-  call().then(applyState, failed);
+function command(call: () => Promise<ApiPlayerState>): Promise<void> {
+  return call().then(applyState, failed);
 }
 
 function queueCommand(call: () => Promise<ApiQueue>): Promise<void> {
@@ -276,12 +276,12 @@ export const livePlayer: PlayerActions = {
     command(() => api.command(playing ? 'resume' : 'pause'));
   },
 
-  next(): void {
-    command(() => api.command('next'));
+  next(): Promise<void> {
+    return command(() => api.command('next'));
   },
 
-  prev(): void {
-    command(() => api.command('prev'));
+  prev(): Promise<void> {
+    return command(() => api.command('prev'));
   },
 
   seek(seconds: number): void {

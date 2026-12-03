@@ -221,6 +221,46 @@
   display: block;
 }
 
+/* The cover between its neighbours, for swiping to the next or the previous track (components/CoverSwipe.tsx).
+   Vertical moves stay the browser's; the neighbours only show while the cover moves. */
+.cover-swipe {
+  position: relative;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.cover-swipe-ghost {
+  position: absolute;
+  top: 0;
+  width: 100%;
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 520ms var(--swap-ease);
+}
+
+.cover-swipe-ghost.is-prev {
+  right: calc(100% + var(--cover-swipe-gap));
+}
+
+.cover-swipe-ghost.is-next {
+  left: calc(100% + var(--cover-swipe-gap));
+}
+
+.cover-swipe.is-moving .cover-swipe-ghost {
+  visibility: visible;
+}
+
+.cover-swipe-ghost .cover {
+  display: block;
+  box-shadow: 0 30px 60px -18px rgba(0, 0, 0, 0.7);
+}
+
+.flow-mobile[data-playing='false'] .cover-swipe-ghost {
+  transform: scale(0.9);
+}
+
 .flow-mobile-eyebrow {
   margin: 0 0 8px;
   font-size: var(--fs-micro);
@@ -572,6 +612,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .flow-mobile-cover,
+  .cover-swipe-ghost,
   .flow-mobile-sleeve,
   .flow-mobile-act,
   .flow-mobile .play-btn {
@@ -579,6 +620,7 @@
   }
 
   .flow-mobile[data-playing='false'] .flow-mobile-cover,
+  .flow-mobile[data-playing='false'] .cover-swipe-ghost,
   .flow-mobile[data-playing='false'] .flow-mobile-sleeve {
     transform: none;
   }
