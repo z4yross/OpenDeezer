@@ -160,7 +160,7 @@ func main() {
 			app.startErr.Store(err.Error())
 		} else {
 			app.ln, app.lnNote = ln, note
-			allowedOrigin = "http://" + ln.Addr().String()
+			allowedOrigin = uiOrigin(ln)
 		}
 	}
 
@@ -217,6 +217,12 @@ func (a *desktopApp) startup(ctx context.Context) {
 	if a.lnNote != "" {
 		odlog.Warn("desktop: %s", a.lnNote)
 	}
+	if a.ln != nil {
+		// The window buttons and the drag handle only work for this origin.
+		// Wails logs what it refuses ("Blocked request from unauthorized
+		// origin") as an error, through wailsLog.
+		odlog.Info("desktop: window messages accepted from %s", uiOrigin(a.ln))
+	}
 	if err := a.serve(); err != nil {
 		odlog.Error("desktop: %v", err)
 		a.startErr.Store(err.Error())
@@ -268,10 +274,17 @@ func (a *desktopApp) serve() error {
 	if !a.noAutoLogin {
 		go eng.autoLogin()
 	}
-	url := "http://" + ln.Addr().String() + "/"
+	url := uiOrigin(ln) + "/"
 	odlog.Info("desktop: web UI on %s", url)
 	a.target.Store(url)
 	return nil
+}
+
+// uiOrigin is the origin of the UI on ln: what the webview reports as the
+// source of the page's messages, in the form Wails compares
+// BindingsAllowedOrigins with (scheme://host:port, no trailing slash).
+func uiOrigin(ln net.Listener) string {
+	return "http://" + ln.Addr().String()
 }
 
 // listenLoopback binds 127.0.0.1:port, or a free port when that one is taken

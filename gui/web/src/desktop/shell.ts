@@ -166,10 +166,15 @@ function listen(): void {
     'mousedown',
     (e) => {
       if (e.button !== 0) return;
-      if (edge && canResize()) {
+      // The edge under the press itself, not the one the last mousemove left behind: a pointer
+      // that crossed the top band and reached a button without another move reported (a jump,
+      // a coalesced move) would otherwise have its click taken for a resize.
+      const pressed = canResize() ? edgeAt(e.clientX, e.clientY, window.innerWidth, window.innerHeight) : null;
+      setEdge(pressed);
+      if (pressed) {
         e.preventDefault();
         e.stopPropagation();
-        send(`resize:${edge}`);
+        send(`resize:${pressed}`);
         setEdge(null);
         return;
       }
@@ -200,7 +205,11 @@ export function startDesktopShell(): void {
   // The host sets window.wails.flags.enableResize itself (off in full screen) and answers calls here.
   window.wails = { flags: { enableResize: true }, Callback: onCallback };
   listen();
-  refreshMaximised();
+  // Also tells whether the window takes this page's messages at all: a refused origin gets no answer.
+  void call(':wails:WindowIsMaximised').then((value) => {
+    if (typeof value === 'boolean') setMaximised(value);
+    else console.warn('[opendeezer] the window does not answer: its buttons and handle will do nothing (opendeezer.log says why)');
+  });
 }
 
 /** True inside the desktop app's window. Settled before the app is drawn. */

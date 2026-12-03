@@ -4,8 +4,10 @@ package main
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -91,5 +93,29 @@ func TestBootstrapWaitsForStartup(t *testing.T) {
 	c.bootstrap(rr, httptest.NewRequest(http.MethodGet, "/other", nil))
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("other paths: %d", rr.Code)
+	}
+}
+
+// The origin handed to the Wails IPC must be exactly what Wails derives from
+// the page's address (scheme + "://" + host, see its originvalidator), or the
+// window buttons and the drag handle are silently ignored.
+func TestUIOriginMatchesThePage(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	origin := uiOrigin(ln)
+	if strings.HasSuffix(origin, "/") || !strings.HasPrefix(origin, "http://127.0.0.1:") {
+		t.Fatalf("origin %q", origin)
+	}
+	for _, page := range []string{origin + "/", origin + "/#/flow", origin + "/?x=1#/search?q=a"} {
+		u, err := url.Parse(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := u.Scheme + "://" + u.Host; got != origin {
+			t.Fatalf("page %s has origin %s, allowed is %s", page, got, origin)
+		}
 	}
 }
