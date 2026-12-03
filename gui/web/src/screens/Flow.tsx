@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { isMock } from '../api/config';
 import { albumOf } from '../data/catalog';
 import { useBreakpoint } from '../hooks';
@@ -6,7 +7,7 @@ import { AlbumLink, ArtistLink } from '../components/bits';
 import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import { NotForMeChip } from '../components/NotForMe';
-import { OutputSwitch, useLocalName } from '../components/OutputSwitch';
+import { useLocalName } from '../components/OutputSwitch';
 import { lyricsBadge, useCurrentLyric, useLyrics } from '../components/panels';
 import { MoodChips, useShell } from '../components/shell';
 import { TrackMenu, VersionsPill } from '../components/Versions';
@@ -15,14 +16,14 @@ import { startDownload } from '../state/downloads';
 import { useIsDevice } from '../state/session';
 import { player, useCurrentTrack, useEqPreset, useIsKept, useOutput, useOutputMode, usePlayer } from '../state/player';
 
-function KeepIt({ withIcon = false }: { withIcon?: boolean }) {
+function KeepIt() {
   const track = useCurrentTrack();
   const kept = useIsKept(track.id);
   // Nothing to keep while nothing plays; an episode cannot be kept.
   if (!track.id || track.kind === 'episode') return null;
   return (
     <button type="button" className="pill is-primary" aria-pressed={kept} onClick={() => player.toggleKeep(track.id)}>
-      {(withIcon || kept) && <Icon name="heart" filled={kept} />}
+      {kept && <Icon name="heart" filled={kept} />}
       {kept ? 'Kept' : 'Keep it'}
     </button>
   );
@@ -150,6 +151,25 @@ function FlowDesktop() {
   );
 }
 
+/** Keep it, as a round icon: the phone's title row has no room for the word. */
+function KeepIcon() {
+  const track = useCurrentTrack();
+  const kept = useIsKept(track.id);
+  if (!track.id || track.kind === 'episode') return null;
+  return (
+    <button
+      type="button"
+      className={`flow-mobile-act${kept ? ' is-on' : ''}`}
+      aria-pressed={kept}
+      aria-label={kept ? 'Kept' : 'Keep it'}
+      title={kept ? 'Kept' : 'Keep it'}
+      onClick={() => player.toggleKeep(track.id)}
+    >
+      <Icon name="heart" filled={kept} size={22} />
+    </button>
+  );
+}
+
 function FlowMobile() {
   const track = useCurrentTrack();
   const output = useOutput();
@@ -159,12 +179,28 @@ function FlowMobile() {
   const { openPanel } = useShell();
   const { idle, moreLikeThis, startFlow } = useTrackActions();
   const format = usePlayer((s) => s.format);
-  // Playing on this device: the computer's output device and equalizer do not apply, so the row stops offering them.
+  const [volumeOpen, setVolumeOpen] = useState(false);
+  const low = useRef<HTMLDivElement>(null);
+  const opened = useRef(false);
+  // Focus follows the swap: into the slider when it opens, back to the volume button when it closes.
+  useEffect(() => {
+    if (!opened.current && !volumeOpen) return;
+    opened.current = true;
+    low.current?.querySelector<HTMLElement>(volumeOpen ? 'input' : '[data-volume]')?.focus();
+  }, [volumeOpen]);
+  // Playing on this device: the computer's output device and equalizer do not apply.
   const onThisDevice = useOutputMode() === 'local';
   const localName = useLocalName();
   // A joined device does not choose the computer's output device or its equalizer either.
   const device = useIsDevice();
   const plainSound = onThisDevice || device;
+  // One chip says where the music plays; it opens Sound, which holds the switch, the output list, the equalizer and the volume.
+  const where = onThisDevice ? localName : device ? 'Computer' : output.short;
+  const whereLabel = onThisDevice
+    ? `Playing on ${localName.toLowerCase()}. Open Sound`
+    : device
+      ? 'Playing on the computer. Open Sound'
+      : `Computer output: ${output.name}, equalizer: ${preset.name}. Open Sound`;
   return (
     <div className="flow-mobile">
       <div className="mobile-header">
@@ -180,68 +216,79 @@ function FlowMobile() {
         </Link>
         <TrackMenu look="icon" />
       </div>
-      <AlbumLink track={track} labelled className="flow-mobile-cover">
-        <Cover id={track.cover} radius={22} />
-      </AlbumLink>
-      <h1>{track.title}</h1>
-      <div className="flow-by">
-        <ArtistLink track={track} />
+      {/* The cover takes the width, and gives way first when the phone is short. */}
+      <div className="flow-mobile-art">
+        <AlbumLink track={track} labelled className="flow-mobile-cover">
+          <Cover id={track.cover} radius={20} />
+        </AlbumLink>
       </div>
-      {idle && <p className="flow-why">Start Flow and it sends music you like.</p>}
-      {track.reasonShort && <p className="flow-why">{track.reasonShort}</p>}
-      {idle ? (
-        <div className="actions">
+      <div className="flow-mobile-meta">
+        <div className="flow-mobile-titles">
+          <h1>{track.title}</h1>
+          <div className="flow-by">
+            <ArtistLink track={track} />
+          </div>
+        </div>
+        {idle ? (
           <button type="button" className="pill is-primary" onClick={startFlow}>
             <Icon name="flow" />
             Start Flow
           </button>
-        </div>
-      ) : (
-        <div className="actions">
-          <KeepIt withIcon />
-          {moreLikeThis && (
-            <button type="button" className="pill" onClick={moreLikeThis}>
-              More like this
-            </button>
-          )}
-          <VersionsPill />
-        </div>
-      )}
-      <Seek />
-      <Transport size={66} />
-      {/* A phone used as a remote has no other volume control: its own keys change the phone, not the computer. */}
-      <div className="flow-mobile-volume">
-        <Icon name="volume" />
-        <VolumeSlider />
-      </div>
-      <OutputSwitch />
-      <div className="flow-mobile-low">
-        {onThisDevice ? (
-          <button type="button" onClick={() => openPanel('sound')} aria-label={`Playing on ${localName.toLowerCase()}. Open Sound`}>
-            <Icon name="phone" />
-            {localName}
-          </button>
-        ) : device ? (
-          <button type="button" onClick={() => openPanel('sound')} aria-label="Playing on the computer. Open Sound">
-            <Icon name="device" />
-            Computer
-          </button>
         ) : (
-          <button type="button" onClick={player.cycleOutput} aria-label={`Computer output: ${output.name}. Switch output`}>
-            <Icon name="device" />
-            {output.short}
-          </button>
+          <div className="flow-mobile-acts">
+            {moreLikeThis && (
+              <button type="button" className="flow-mobile-act" aria-label="More like this" title="More like this" onClick={moreLikeThis}>
+                <Icon name="radio" size={22} />
+              </button>
+            )}
+            <KeepIcon />
+          </div>
         )}
-        <button type="button" onClick={() => openPanel('lyrics')}>
-          Lyrics
-        </button>
-        <button type="button" onClick={() => openPanel('queue')}>
-          Up next · {upNext}
-        </button>
-        <button type="button" onClick={() => openPanel('sound')} aria-label={plainSound ? 'Sound' : `Equalizer: ${preset.name}`}>
-          <Icon name="eq" />
-          {plainSound ? 'Sound' : preset.name}
-        </button>
+      </div>
+      {/* Versions and why this track came; the row collapses when there is neither. */}
+      <div className="flow-mobile-sub">
+        {!idle && <VersionsPill />}
+        {idle && <p className="flow-why">Start Flow and it sends music you like.</p>}
+        {track.reasonShort && <p className="flow-why">{track.reasonShort}</p>}
+      </div>
+      <Seek />
+      <Transport size={68} />
+      <div
+        className={`flow-mobile-low${volumeOpen ? ' is-volume' : ''}`}
+        ref={low}
+        onKeyDown={(e) => {
+          if (volumeOpen && e.key === 'Escape') setVolumeOpen(false);
+        }}
+      >
+        {volumeOpen ? (
+          <>
+            <Icon name="volume" />
+            {/* A phone used as a remote has no other volume control: its own keys change the phone, not the computer. */}
+            <VolumeSlider />
+            <button type="button" className="flow-mobile-low-btn" aria-label="Close volume" onClick={() => setVolumeOpen(false)}>
+              <Icon name="close" />
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" className="flow-mobile-where" onClick={() => openPanel('sound')} aria-label={whereLabel}>
+              <Icon name={onThisDevice ? 'phone' : 'device'} />
+              <span>{where}</span>
+              {!plainSound && preset.name && <small>{preset.name}</small>}
+            </button>
+            <span className="spacer" />
+            <button type="button" className="flow-mobile-low-btn" aria-label="Volume" title="Volume" data-volume onClick={() => setVolumeOpen(true)}>
+              <Icon name="volume" />
+            </button>
+            <button type="button" className="flow-mobile-low-btn" aria-label="Lyrics" title="Lyrics" onClick={() => openPanel('lyrics')}>
+              <Icon name="lyrics" />
+            </button>
+            <button type="button" className="flow-mobile-low-btn" aria-label={`Up next: ${upNext} tracks`} title="Up next" onClick={() => openPanel('queue')}>
+              <Icon name="queue" />
+              {upNext > 0 && <span className="flow-mobile-count">{upNext > 99 ? '99+' : upNext}</span>}
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

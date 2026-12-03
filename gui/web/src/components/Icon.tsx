@@ -32,6 +32,8 @@ const icons = {
   chevron: { d: 'M9 6l6 6-6 6' },
   up: { d: 'M12 19V5M6 11l6-6 6 6' },
   down: { d: 'M12 5v14M6 13l6 6 6-6' },
+  radio: { d: 'M12 12h.01M8.8 8.8a4.5 4.5 0 0 0 0 6.4M15.2 8.8a4.5 4.5 0 0 1 0 6.4M5.9 5.9a8.6 8.6 0 0 0 0 12.2M18.1 5.9a8.6 8.6 0 0 1 0 12.2', width: 2 },
+  lyrics: { d: 'M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20.5V17H5a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 5 4.5zM8 9h8M8 12.5h5' },
 } satisfies Record<string, { d: string; solid?: boolean; width?: number }>;
 
 export type IconName = keyof typeof icons;

@@ -46,11 +46,6 @@
   text-wrap: pretty;
 }
 
-/* On the phone's now-playing screen it sits between the transport and the bottom row. */
-.flow-mobile .out {
-  margin-top: 14px;
-}
-
 .sound-mini .out {
   margin-top: 4px;
 }
