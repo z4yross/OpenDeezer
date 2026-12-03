@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/queue"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/webapi"
 )
@@ -30,11 +31,43 @@ var (
 
 	// privateNow is the clock (tests replace it).
 	privateNow = time.Now
+
+	// privateStamp is the decision taken when the playing track started:
+	// whether it is off the record. recordListen uses it for that track, so
+	// switching private mode or the queue's source mid-track changes nothing
+	// for it.
+	privateStamp struct {
+		sync.Mutex
+		id      string
+		private bool
+	}
 )
 
 func init() {
 	// recordListen (services.go) asks this before it writes the history.
-	listenPrivate = playsPrivate
+	listenPrivate = trackPrivate
+}
+
+// stampPrivate decides, when t starts, whether it stays off the record, and
+// remembers it for t.
+func stampPrivate(t deezer.Track) bool {
+	p := t.NoLearn || playsPrivate()
+	privateStamp.Lock()
+	privateStamp.id, privateStamp.private = t.ID, p
+	privateStamp.Unlock()
+	return p
+}
+
+// trackPrivate reports whether a finished or left track is off the record:
+// the decision stamped when it started, else what holds now.
+func trackPrivate(t deezer.Track) bool {
+	privateStamp.Lock()
+	id, p := privateStamp.id, privateStamp.private
+	privateStamp.Unlock()
+	if t.ID != "" && id == t.ID {
+		return p
+	}
+	return t.NoLearn || playsPrivate()
 }
 
 // privateOn reports whether private mode is on now.
@@ -82,7 +115,7 @@ func privateState() webapi.PrivateState {
 		st.EndsAt = privateUntil.UnixMilli()
 	}
 	privateMu.Unlock()
-	st.NoLearn = queueNoLearn()
+	st.NoLearn = queueNoLearn() || currentTrack().NoLearn
 	return st
 }
 

@@ -24,6 +24,9 @@ type Track struct {
 	Explicit   bool     `json:"explicit"`
 	// Lane is the varied-Flow lane the track came from (display only).
 	Lane string `json:"lane,omitempty"`
+	// NoLearn: the row came from a mix that does not learn (its play stays
+	// off the record). Kept with a saved queue.
+	NoLearn bool `json:"noLearn,omitempty"`
 }
 
 // Album is an album on the native JSON wire.
@@ -105,6 +108,7 @@ func FromTrack(track deezer.Track) Track {
 		ArtworkURL: track.ArtworkURL,
 		Explicit:   track.Explicit,
 		Lane:       track.Lane,
+		NoLearn:    track.NoLearn,
 	}
 }
 

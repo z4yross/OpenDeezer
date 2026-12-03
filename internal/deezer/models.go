@@ -54,6 +54,9 @@ type Track struct {
 	// Lane is the label of the Flow lane a track of a varied Flow came from
 	// ("My Flow", "Techno"). Display only; empty for every other source.
 	Lane string
+	// NoLearn: the track came from a varied Flow saved with learn off, so
+	// its play is not reported to Deezer nor recorded in the history.
+	NoLearn bool
 }
 
 // CreditedArtists returns every artist known for the track: Artists followed
