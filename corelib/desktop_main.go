@@ -70,6 +70,9 @@ var (
 // has painted (the UI's theme-color, #0b0a24).
 var desktopBG = [3]uint8{0x0b, 0x0a, 0x24}
 
+// desktopTitleBar is desktopBG for the Windows title bar and border.
+var desktopTitleBar = windows.RGB(desktopBG[0], desktopBG[1], desktopBG[2])
+
 // desktopApp owns what main starts and the window callbacks stop.
 type desktopApp struct {
 	port        int
@@ -157,6 +160,16 @@ func main() {
 		OnShutdown: func(context.Context) { app.stop() },
 		Windows: &windows.Options{
 			Theme: windows.Dark,
+			// The title bar and the border take the app's own ground, so the
+			// Windows frame melts into the window instead of sitting on top.
+			CustomTheme: &windows.ThemeSettings{
+				DarkModeTitleBar:          desktopTitleBar,
+				DarkModeTitleBarInactive:  desktopTitleBar,
+				DarkModeTitleText:         windows.RGB(0xd8, 0xd8, 0xe4),
+				DarkModeTitleTextInactive: windows.RGB(0x8a, 0x8a, 0x9c),
+				DarkModeBorder:            desktopTitleBar,
+				DarkModeBorderInactive:    desktopTitleBar,
+			},
 			// Empty would be %APPDATA%\<exe name>; keep it with the rest.
 			WebviewUserDataPath: userData,
 		},
