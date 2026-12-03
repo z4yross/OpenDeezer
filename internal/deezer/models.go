@@ -104,6 +104,14 @@ type Episode struct {
 	DurationMS  int64
 	ReleaseDate string
 	PodcastName string
+	PodcastID   string // the show, when the source names it
+}
+
+// EpisodeProgress is the account's listening position in an episode.
+type EpisodeProgress struct {
+	Episode    Episode
+	PositionMS int64
+	Played     bool // marked as played to the end
 }
 
 // AsTrack adapts an episode to a Track so the existing queue/player/now-playing

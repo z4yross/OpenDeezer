@@ -91,12 +91,24 @@ type PlayerState struct {
 	// Track is the now-playing item in the shared track wire shape, or null.
 	Track any `json:"track"`
 	// Kind is "track" or "episode" ("" when nothing is loaded).
-	Kind         string     `json:"kind"`
-	QueueIndex   int        `json:"queueIndex"` // -1 when the queue is empty
-	QueueLength  int        `json:"queueLength"`
-	QueueVersion uint64     `json:"queueVersion"` // bumped on queue content changes
-	Sleep        SleepState `json:"sleep"`
-	Error        string     `json:"error"` // last playback error when state == "error"
+	Kind         string `json:"kind"`
+	QueueIndex   int    `json:"queueIndex"` // -1 when the queue is empty
+	QueueLength  int    `json:"queueLength"`
+	QueueVersion uint64 `json:"queueVersion"` // bumped on queue content changes
+	// QueueSource is the queue's endless source; see QueueSource.
+	QueueSource QueueSource `json:"queueSource"`
+	Sleep       SleepState  `json:"sleep"`
+	Error       string      `json:"error"` // last playback error when state == "error"
+}
+
+// QueueSource says where the queue came from when that origin is endless: the
+// engine then appends more tracks before the queue runs out. Kind is "flow",
+// "mix_track" or "mix_artist" (ID is the seed of a mix), or "" with Endless
+// false for a finite queue (album, playlist, explicit tracks).
+type QueueSource struct {
+	Kind    string `json:"kind"`
+	ID      string `json:"id,omitempty"`
+	Endless bool   `json:"endless"`
 }
 
 // PlayRequest is the body of POST /api/player/play. Exactly one source must be
@@ -242,6 +254,16 @@ type Engine interface {
 	RenamePlaylist(id, title string) error
 	DeletePlaylist(id string) error
 	SetPlaylistTrack(playlistID, trackID string, present bool) error
+
+	// Podcasts. FollowedPodcasts and PopularPodcasts return
+	// {"podcasts":[Podcast]}, LatestPodcastEpisodes {"episodes":[Episode]}
+	// (newest episodes of the followed shows) and PodcastProgress
+	// {"progress":[{"episode":Episode,"positionMs":N,"played":bool}]}.
+	FollowedPodcasts() (any, error)
+	SetPodcastFollowed(podcastID string, followed bool) error
+	PopularPodcasts() (any, error)
+	LatestPodcastEpisodes() (any, error)
+	PodcastProgress() (any, error)
 
 	// Local listening history.
 	HistoryRecent(limit int) (any, error)

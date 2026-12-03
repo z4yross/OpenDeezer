@@ -675,6 +675,11 @@ var (
 		"GET /api/library/tracks",
 		"GET /api/library/track-ids",
 		"GET /api/library/playlists",
+		"GET /api/library/podcasts",
+		// podcasts, read only (following a show stays with the host)
+		"GET /api/podcasts/popular",
+		"GET /api/podcasts/latest",
+		"GET /api/podcasts/progress",
 	)
 	streamScopeRoutes = websession.NewMatcher(
 		"GET /api/session",

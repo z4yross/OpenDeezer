@@ -203,7 +203,8 @@ Album    {"id","name","artists":[{"id","name"}],"artworkUrl"}
 Artist   {"id","name","artworkUrl","nbFans"}
 Playlist {"id","name","owner","trackCount","artworkUrl"}
 Podcast  {"id","name","description","artworkUrl","episodeCount"}
-Episode  {"id","title","description","artworkUrl","durationMs","releaseDate","podcastName"}
+Episode  {"id","title","description","artworkUrl","durationMs","releaseDate","podcastName",
+          "podcastId"}   // podcastId only where the source names the show (latest, progress)
 ```
 
 ## Endpoints
@@ -296,6 +297,9 @@ WebLoginStatus {
 | GET | `/api/mix/track/{id}` | `{"tracks":[Track]}` (song radio; the seed is first) |
 | GET | `/api/mix/artist/{id}` | `{"tracks":[Track]}` (artist radio) |
 | GET | `/api/podcast/{id}/episodes` | `{"episodes":[Episode]}` |
+| GET | `/api/podcasts/popular` | `{"podcasts":[Podcast]}`, Deezer's podcast chart (up to 50; `episodeCount` is 0 here) |
+| GET | `/api/podcasts/latest` | `{"episodes":[Episode]}`, the newest episodes of the followed shows, newest first (up to 20) |
+| GET | `/api/podcasts/progress` | `{"progress":[{"episode":Episode,"positionMs":N,"played":bool}]}`, where the account stopped in each episode it started (up to 100) |
 | GET | `/api/lyrics/{trackId}` | `{"plain":"...","synced":[{"timeMs","text"}],"isSynced":bool}` |
 | GET | `/api/track/{id}` | `{"id","title","artist","album","coverUrl","durationMs"}` (the `track` of `NowPlaying`); `404 {"error":"no_such_track"}` |
 | GET | `/api/album/{id}/header` | `Header`; `404 {"error":"no_such_album"}` |
@@ -334,10 +338,37 @@ asked.
 | GET | `/api/library/track-ids` | | `{"ids":["123",...]}` (for heart state) |
 | GET | `/api/library/playlists` | | `{"playlists":[Playlist]}` |
 | PUT / DELETE | `/api/library/tracks/{id}` | | like / unlike |
+| GET | `/api/library/podcasts` | | `{"podcasts":[Podcast]}` (followed shows; `episodeCount` is 0 here) |
+| PUT / DELETE | `/api/library/podcasts/{id}` | | follow / unfollow a show |
 | POST | `/api/playlists` | `{"title"}` | `{"id":"..."}` |
 | PATCH | `/api/playlists/{id}` | `{"title"}` | rename |
 | DELETE | `/api/playlists/{id}` | | delete |
 | PUT / DELETE | `/api/playlists/{id}/tracks/{trackId}` | | add / remove a track |
+
+**Podcast library.** The podcast routes (`/api/library/podcasts`,
+`/api/podcasts/*`) need a session. Where they get their data:
+
+- `GET /api/podcasts/popular`: Deezer's public API (`/chart/0/podcasts`).
+- `GET /api/library/podcasts`: Deezer's GraphQL API (`pipe.deezer.com`,
+  operation `GetFavoritePodcasts`); if that fails, the public API
+  (`/user/{id}/podcasts`), which only answers for a public profile.
+- follow / unfollow, `latest` and `progress`: the GraphQL API only
+  (`AddPodcastToFavorite`, `RemovePodcastFromFavorite`,
+  `GetLatestPodcastEpisodes`, `GetPodcastEpisodeBookmarks`). `latest` then
+  looks each episode up in the public API; an episode whose lookup fails
+  comes back with `id` and `releaseDate` only.
+
+The GraphQL API is signed in to with a short-lived token that
+`auth.deezer.com` issues for the session cookie; the cookie is sent to that
+host only. A failed GraphQL call answers
+`502 {"error":"deezer pipe <Operation>: <class> error"}`, where the class is
+`network`, `auth`, `http`, `decode` or `graphql`, and the server's own reason
+is written to the log. These operations are not part of a documented API and
+have not been validated against a live account in this code base; the 502
+text and the log say which one fails if Deezer changes them.
+
+`progress` is read-only: playing an episode through this API neither resumes
+at `positionMs` nor updates it on Deezer.
 
 ### History (machine-local listening log)
 
@@ -404,6 +435,7 @@ PlayerState {
   "repeat": "off|all|one", "shuffle": false,
   "track": Track | null, "kind": "track|episode|",
   "queueIndex": -1, "queueLength": 0, "queueVersion": 0,
+  "queueSource": QueueSource,  // see Queue: where the queue came from
   "sleep": {"active": false, "endOfTrack": false, "remainingMs": 0},
   "error": ""                  // last playback error when state == "error"
 }
@@ -417,8 +449,55 @@ behaviour). Each track it starts is reported to Deezer as a listen.
 ### Queue
 
 All mutations answer with the fresh queue body
-`{"version":N,"index":I,"tracks":[Track]}`. `version` is bumped on content
-changes, not on cursor moves. `index` is `-1` when the queue is empty.
+`{"version":N,"index":I,"tracks":[Track],"source":QueueSource}`. `version` is
+bumped on content changes (including a change of `source`), not on cursor
+moves. `index` is `-1` when the queue is empty.
+
+```jsonc
+QueueSource {
+  "kind": "flow|mix_track|mix_artist|",  // "" for a finite queue
+  "id": "…",                             // seed of a mix; omitted otherwise
+  "endless": true                        // false exactly when kind is ""
+}
+```
+
+**Endless sources.** A queue started with `play` from `flow`, `mixTrackId` or
+`mixArtistId` remembers that source, and the engine keeps it going: whenever
+fewer than 3 tracks are left to play it fetches another batch and appends it.
+This happens in the engine, so it works with no UI open and for every
+controller.
+
+- Tracks already in the queue or recently trimmed from it are skipped. If
+  the source returns nothing new three times in a row, older tracks are
+  allowed back (never the playing or upcoming ones), so it repeats rather
+  than stops.
+- Flow asks for a new batch. A track mix is continued from the last queued
+  track; an artist mix asks the artist again and falls back to the last
+  queued track when that brings nothing new.
+- The source ends when the queue is replaced or cleared: `play` with a
+  finite source (`trackId`, `albumId`, `playlistId`, `tracks`), `PUT` or
+  `DELETE /api/queue`, logout. A party also ends it (at the latest when it queues an
+  entry or fills from Flow); the party's own `flowFill` rule decides from
+  then on, and the source does not come back when the party ends. Editing
+  the queue (`add`, `remove`, `move`, `jump`) keeps it, and added rows stay
+  where they were put: batches go to the end.
+- `repeat: all` has no effect while the source is endless (the queue never
+  reaches its end, so it never wraps). `repeat: one` repeats the track as
+  usual. With `shuffle` the new tracks join the part of the cycle not yet
+  played.
+- Above 600 rows the oldest already-played rows are removed, down to 400.
+  `index` shifts accordingly and `version` is bumped; `prev` cannot go back
+  past the removed rows.
+- A failed fetch is retried after 5 s, doubling up to 2 min, for as long as
+  the queue is still low. Nothing is fetched while logged out or while
+  playback is on a Connect device. If the queue does run out during a long
+  outage, playback stops; once a batch arrives, `next` continues.
+- The source lives in memory with the queue: neither survives a restart.
+
+A player that keeps its own queue (audio in the browser) continues Flow
+with `GET /api/flow`: every call asks Deezer for a new batch and does not
+read or change the engine queue or its source. Drop the ids it already has.
+`GET /api/mix/track/{id}` and `/api/mix/artist/{id}` are read-only too.
 
 | Method | Path | Body | Notes |
 | --- | --- | --- | --- |
@@ -614,7 +693,7 @@ Token {"id":"9f2c41d07ab35e18","label":"Home Assistant","scopes":["control","str
 
 | Scope | Reaches |
 | --- | --- |
-| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists` |
+| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress` |
 | `stream` | `GET /api/session`, `GET /api/now-playing`, `GET`/`HEAD /api/stream/{trackId}`, `POST /api/stream-url`, `GET /api/track/{id}` |
 | neither, ever | `POST /api/auth/login`, `logout`, the sign-in window; `PATCH /api/settings`, `/api/eq`, `/api/audio/devices`; library writes (likes, playlists); history; downloads; `/api/update`; everything under `/api/remote` and `/api/party`; `DELETE /api/session`; `POST /api/pair` |
 
@@ -744,6 +823,59 @@ Deezer, since such a URL could not play.
   needs the signature); a script on another origin still cannot read it,
   since no CORS headers are sent.
 
+#### Playing in the browser (the web UI's "This phone" output)
+
+The web UI can play the music itself instead of driving the computer's
+player: the output switch on the now-playing screen ("Computer" / "This
+phone", or "This browser" when the page is not a paired device). It adds no
+route; it is a client of the ones above, and works like this:
+
+- **Audio.** Two `<audio>` elements: the playing one and the next track,
+  loaded about 20 s before the end. For each track the page asks
+  `POST /api/stream-url` (no `q`: the `quality` setting), puts the answer's
+  `path` behind its own origin, probes it with `HEAD`, and only then hands it
+  to the element. The probe is what tells failures apart, which a media
+  element cannot: `401` (signed again once; if signing itself answers
+  `401 "not logged in"` playback stops and says so), `429`/`503` (waits for
+  `Retry-After`, three times at most), `502` (the track is skipped; three in
+  a row stop playback, so a dead queue does not spend the lookup budget).
+  A stream that breaks mid-track (network, an expired URL, a restart of the
+  app, which voids every signature) is signed again and resumed at the same
+  position, twice without progress at most.
+- **Cost.** One unit of the device's lookup budget per track that was not
+  resolved yet, spent by the probe; the element's own requests are then free.
+  Two transfers at most at a time, of the 4 a paired device may hold.
+- **Queue.** A copy. Switching to the browser takes the engine's queue,
+  position, shuffle and repeat as they are and pauses the computer; from then
+  on queue actions in that browser act on its copy, and the two players are
+  not kept in sync. Albums, playlists, artists, mixes and Flow started there
+  are loaded with the read-only list routes (`GET /api/album/{id}`,
+  `/api/playlist/{id}`, `/api/artist/{id}/top`, `/api/mix/...`,
+  `/api/flow`), never with `POST /api/player/play`; Flow asks `/api/flow`
+  again when its queue runs out. Switching back shows the computer's player
+  as it was left; nothing is sent back to it.
+- **Not reported to Deezer.** As for every fetch of `/api/stream`: tracks
+  played in the browser are not reported as listens and do not enter the
+  local history, so they count for neither Deezer's recommendations nor the
+  stats here.
+- **Limits.** Tracks only (a podcast episode stays on the computer). The file
+  as Deezer delivers it: no ReplayGain, equaliser, crossfade or sleep timer
+  (those belong to the computer's player), and the gap between two tracks is
+  short but not guaranteed to be zero. The choice of output, and the
+  browser's queue and position, are kept in that browser's `localStorage`;
+  a signed URL never is. No service worker, nothing cached.
+- **Phones.** Sound starts only from a tap: the switch, a play button, a
+  track. After a reload the page comes back paused. With the screen off the
+  browser decides: the page sets Media Session metadata, position and
+  handlers (play, pause, previous, next, seek) for the lock screen, and has
+  the next track loaded before the playing one ends, but a mobile browser
+  may still suspend a page in the background. On iOS the page cannot set the
+  volume (the hardware keys do) and nothing is loaded ahead.
+- **Network.** The page and the audio are the same plain-HTTP origin on the
+  LAN, so there is no mixed content; it is the trust model of "Plain HTTP on
+  the LAN" above, with the music itself crossing the Wi-Fi unencrypted. Away
+  from that network there is nothing to connect to.
+
 ### Party
 
 Host routes:
@@ -855,7 +987,8 @@ the row right after the playing one in the engine queue (shuffle and
 repeat-one are turned off), so preload and gapless work as for any queue row.
 When it starts it leaves the pool and the next entry is queued. The host's own
 queue keeps playing whenever the pool is empty; with `flowFill` and nothing
-left to play, a batch of Flow tracks is appended. A proposal arriving while
+left to play, a batch of Flow tracks is appended (tracks already in the queue
+are skipped). A party ends the queue's own endless source (see Queue). A proposal arriving while
 nothing plays starts playback. A passed skip vote is `player/next`. An entry
 whose track cannot be played is dropped, listed in `failed`, and playback
 moves on; after three such failures in a row the pool is kept as it is until
@@ -915,7 +1048,7 @@ The same data as the event stream, in one document, for clients that cannot
 use SSE:
 
 ```jsonc
-{ "auth": AuthStatus, "queue": {"version","index","tracks"}, "state": PlayerState }
+{ "auth": AuthStatus, "queue": {"version","index","tracks","source"}, "state": PlayerState }
 ```
 
 The response carries an `ETag` (a hash of the body). Send it back in
@@ -925,6 +1058,7 @@ during playback, so every poll returns `200` while a track is playing; when
 paused or stopped, polls are `304` until something changes. A 1 s interval
 matches the event stream's own tick. To avoid re-rendering the queue on every
 poll, compare `queue.version` and `queue.index` with the previous ones.
+`queue` here is the queue body, `source` included.
 
 ## Playback behaviour
 
@@ -954,7 +1088,8 @@ Things a UI may expect that the engine does not provide. None of these are
 faked by the API.
 
 - **Library:** liked tracks and the user's playlists only. No saved albums,
-  followed artists or saved podcasts, and no way to follow/save them.
+  followed artists, and no way to follow/save those. Followed podcasts are
+  available (see Podcast library).
 - **Album and playlist detail:** track lists only. The header routes
   (`/api/album/{id}/header`, `/api/playlist/{id}/header`) are derived from
   those lists and from the library, so there is no release date, label,
@@ -968,8 +1103,11 @@ faked by the API.
   radio browsing; charts are global only.
 - **Search:** one fixed page per kind; no pagination or type filter.
   Podcasts are a separate call.
-- **Podcasts:** search and episode lists only; no podcast charts or
-  subscriptions. Episodes play outside the queue, with no resume position.
+- **Podcasts:** search, episode lists, followed shows, the chart, latest
+  episodes and progress (see Podcast library). No categories, and no
+  recommendations other than the chart. Episodes play outside the queue; the
+  engine does not resume at the saved position and does not write progress
+  back to Deezer.
 - **Play counts:** per-user play counts come only from the local history file
   on this machine (`/api/history/stats`), not from Deezer.
 - **Discovery:** the web API is not advertised on the network (no

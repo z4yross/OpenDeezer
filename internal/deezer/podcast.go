@@ -93,7 +93,8 @@ func (c *Client) EpisodeMeta(id string) (Episode, error) {
 		ReleaseDate   string      `json:"release_date"`
 		PictureMedium string      `json:"picture_medium"`
 		Podcast       struct {
-			Title string `json:"title"`
+			ID    json.Number `json:"id"`
+			Title string      `json:"title"`
 		} `json:"podcast"`
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
@@ -104,6 +105,7 @@ func (c *Client) EpisodeMeta(id string) (Episode, error) {
 		ID: r.ID.String(), Title: r.Title, Description: r.Description,
 		ReleaseDate: r.ReleaseDate, DurationMS: dur * 1000,
 		ArtworkURL: r.PictureMedium, PodcastName: r.Podcast.Title,
+		PodcastID: r.Podcast.ID.String(),
 	}, nil
 }
 

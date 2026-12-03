@@ -1134,6 +1134,13 @@ func (s *Server) remoteInfo() RemoteInfo {
 
 // ---- party ----
 
+// PartyActive reports whether a party is running. The engine adapter uses it
+// to leave queue refills to the party.
+func (s *Server) PartyActive() bool {
+	_, err := s.current()
+	return err == nil
+}
+
 // current returns the active party.
 func (s *Server) current() (*party.Party, error) {
 	s.mu.Lock()

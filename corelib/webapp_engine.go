@@ -31,6 +31,7 @@ import (
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/history"
 	odlog "github.com/Cycl0o0/OpenDeezer/v3/internal/log"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/queue"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/update"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/webapi"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/webhost"
@@ -49,6 +50,7 @@ func notifyWebState() {
 	// Queue edits, repeat/shuffle toggles and settings changes all drop the
 	// armed preload and then notify: re-arm for the (possibly new) next track.
 	kickPreload()
+	kickEndless() // an endless source tops the queue up when it runs low
 }
 
 // newWebHandler builds the web server (API, sessions, party, static bundle)
@@ -78,6 +80,7 @@ func newWebServer(cfg webhost.Config) (*webhost.Server, *webEngine) {
 		old.Close()
 	}
 	startPreloader()
+	startEndless()
 	return h, eng
 }
 
@@ -559,6 +562,7 @@ func (e *webEngine) PlayerState() webapi.PlayerState {
 	st.Repeat = engineQ.Repeat().String()
 	st.Shuffle = engineQ.Shuffle()
 	st.QueueIndex, st.QueueLength, st.QueueVersion = engineQ.Index(), engineQ.Len(), engineQ.Version()
+	st.QueueSource = queueSource(engineQ.Source())
 	queueMu.Unlock()
 
 	if cur, kind := currentTrackSnapshot(); cur.ID != "" {
@@ -612,6 +616,7 @@ func (e *webEngine) Play(req webapi.PlayRequest) error {
 	var (
 		ts  []deezer.Track
 		err error
+		src queue.Source
 	)
 	switch {
 	case len(req.Tracks) > 0:
@@ -628,11 +633,16 @@ func (e *webEngine) Play(req webapi.PlayRequest) error {
 	case req.PlaylistID != "":
 		ts, err = c.PlaylistTracks(req.PlaylistID)
 	case req.MixTrackID != "":
-		ts, err = c.TrackMix(req.MixTrackID)
+		src = queue.Source{Kind: queue.SourceMixTrack, ID: req.MixTrackID}
 	case req.MixArtistID != "":
-		ts, err = c.ArtistMix(req.MixArtistID)
+		src = queue.Source{Kind: queue.SourceMixArtist, ID: req.MixArtistID}
 	case req.Flow:
-		ts, err = c.Flow()
+		src = queue.Source{Kind: queue.SourceFlow}
+	}
+	// Flow and the mixes are endless: the source is remembered on the queue
+	// and the refiller keeps it topped up (webapp_endless.go).
+	if src.Endless() {
+		ts, err = endlessFetch(c, src, "")
 	}
 	if err != nil {
 		return err
@@ -645,7 +655,7 @@ func (e *webEngine) Play(req webapi.PlayRequest) error {
 	}
 	// A user play supersedes any in-flight auto-advance resolve, like DZPlay.
 	playSeq.Add(1)
-	if !engineLoadAndPlay(c, p, ts, req.Index) {
+	if !engineLoadAndPlayFrom(c, p, ts, req.Index, src) {
 		return webapi.Upstreamf("could not start playback of track %s", ts[req.Index].ID)
 	}
 	return nil
@@ -711,8 +721,13 @@ func (e *webEngine) CancelSleepTimer() error { return withAudio(func() { DZCance
 // ---- queue ----
 
 func (e *webEngine) Queue() (any, error) {
-	ts, idx, ver := engineQueueSnapshot()
-	return map[string]any{"version": ver, "index": idx, "tracks": bridge.FromTracks(ts)}, nil
+	queueMu.Lock()
+	ts := append([]deezer.Track(nil), engineQ.Tracks()...)
+	idx, ver, src := engineQ.Index(), engineQ.Version(), engineQ.Source()
+	queueMu.Unlock()
+	return map[string]any{
+		"version": ver, "index": idx, "tracks": bridge.FromTracks(ts), "source": queueSource(src),
+	}, nil
 }
 
 func (e *webEngine) QueueSet(tracks json.RawMessage, index int) error {

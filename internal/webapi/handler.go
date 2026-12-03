@@ -188,6 +188,23 @@ func (h *Handler) routes() {
 	h.handle("PUT /api/library/tracks/{id}", favorite(true))
 	h.handle("DELETE /api/library/tracks/{id}", favorite(false))
 
+	// ---- podcasts: followed shows, chart, latest episodes, progress ----
+	h.handle("GET /api/library/podcasts", func(*http.Request) (any, error) { return e.FollowedPodcasts() })
+	follow := func(on bool) endpoint {
+		return func(r *http.Request) (any, error) {
+			id, err := pathID(r, "id")
+			if err != nil {
+				return nil, err
+			}
+			return nil, e.SetPodcastFollowed(id, on)
+		}
+	}
+	h.handle("PUT /api/library/podcasts/{id}", follow(true))
+	h.handle("DELETE /api/library/podcasts/{id}", follow(false))
+	h.handle("GET /api/podcasts/popular", func(*http.Request) (any, error) { return e.PopularPodcasts() })
+	h.handle("GET /api/podcasts/latest", func(*http.Request) (any, error) { return e.LatestPodcastEpisodes() })
+	h.handle("GET /api/podcasts/progress", func(*http.Request) (any, error) { return e.PodcastProgress() })
+
 	title := func(r *http.Request) (string, error) {
 		var req struct {
 			Title string `json:"title"`

@@ -152,6 +152,14 @@ type Client struct {
 	http            *http.Client
 	restURLOverride string // override for testing REST API base URL
 
+	// Pipe (GraphQL) session, see pipe.go. pipeMu guards the cached JWT; the
+	// two overrides are for tests.
+	pipeMu          sync.Mutex
+	pipeJWT         string
+	pipeExp         time.Time
+	pipeAuthURLTest string
+	pipeURLTest     string
+
 	// mu guards every session/identity field below: they are (re)written by
 	// Login, which can now run concurrently with reads from the control-API HTTP
 	// goroutine (browse) and Bubble Tea command goroutines. All writes happen in

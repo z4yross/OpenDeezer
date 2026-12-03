@@ -109,8 +109,16 @@ func (f *fakeEngine) Version() string                        { return "9.9.9" }
 func (f *fakeEngine) Settings() Settings                     { return Settings{Quality: 1, Gapless: true} }
 
 func (f *fakeEngine) SetFavorite(id string, liked bool) error { return f.act("SetFavorite", id, liked) }
-func (f *fakeEngine) RenamePlaylist(id, t string) error       { return f.act("RenamePlaylist", id, t) }
-func (f *fakeEngine) DeletePlaylist(id string) error          { return f.act("DeletePlaylist", id) }
+
+func (f *fakeEngine) FollowedPodcasts() (any, error)      { return f.rec("FollowedPodcasts") }
+func (f *fakeEngine) PopularPodcasts() (any, error)       { return f.rec("PopularPodcasts") }
+func (f *fakeEngine) LatestPodcastEpisodes() (any, error) { return f.rec("LatestPodcastEpisodes") }
+func (f *fakeEngine) PodcastProgress() (any, error)       { return f.rec("PodcastProgress") }
+func (f *fakeEngine) SetPodcastFollowed(id string, on bool) error {
+	return f.act("SetPodcastFollowed", id, on)
+}
+func (f *fakeEngine) RenamePlaylist(id, t string) error { return f.act("RenamePlaylist", id, t) }
+func (f *fakeEngine) DeletePlaylist(id string) error    { return f.act("DeletePlaylist", id) }
 func (f *fakeEngine) SetPlaylistTrack(p, t string, on bool) error {
 	return f.act("SetPlaylistTrack", p, t, on)
 }
@@ -662,6 +670,10 @@ func TestReadRoutes(t *testing.T) {
 		{"/api/library/tracks", "Favorites"},
 		{"/api/library/track-ids", "FavoriteIDs"},
 		{"/api/library/playlists", "Playlists"},
+		{"/api/library/podcasts", "FollowedPodcasts"},
+		{"/api/podcasts/popular", "PopularPodcasts"},
+		{"/api/podcasts/latest", "LatestPodcastEpisodes"},
+		{"/api/podcasts/progress", "PodcastProgress"},
 		{"/api/history", "HistoryRecent 50"},
 		{"/api/history?limit=5", "HistoryRecent 5"},
 		{"/api/history/stats?days=30", "HistoryStats 30"},
@@ -705,6 +717,8 @@ func TestLibraryWrites(t *testing.T) {
 	cases := []struct{ method, path, body, call string }{
 		{"PUT", "/api/library/tracks/11", "", "SetFavorite 11 true"},
 		{"DELETE", "/api/library/tracks/11", "", "SetFavorite 11 false"},
+		{"PUT", "/api/library/podcasts/642032", "", "SetPodcastFollowed 642032 true"},
+		{"DELETE", "/api/library/podcasts/642032", "", "SetPodcastFollowed 642032 false"},
 		{"POST", "/api/playlists", `{"title":" Road trip "}`, "CreatePlaylist Road trip"},
 		{"PATCH", "/api/playlists/7", `{"title":"Renamed"}`, "RenamePlaylist 7 Renamed"},
 		{"DELETE", "/api/playlists/7", "", "DeletePlaylist 7"},
