@@ -162,8 +162,6 @@ type Server struct {
 	mu       sync.Mutex // guards the fields below; never held across a call into sessions
 	syncKey  string     // the key in the link; "" while joining is off. Never logged.
 	joinAddr string     // address LAN access was last on while joining is on (joinstate.go)
-	// inviteSync and inviteLAN: an invite turned joining, LAN access on (invite.go).
-	inviteSync, inviteLAN bool
 	tracks   trackCache
 	ltickets map[string]time.Time
 	labels   map[string]string // device label per session
@@ -172,6 +170,9 @@ type Server struct {
 	events   int               // open engine event streams of remote callers
 	eventsBy map[string]int    // the same per credential
 	meta     map[string]metaEntry
+
+	// inviteSync and inviteLAN: an invite turned joining, LAN access on (invite.go).
+	inviteSync, inviteLAN bool
 
 	join joinStore // web-join.json
 	// joinBulk is above zero while many sessions are ended in one go: the join
