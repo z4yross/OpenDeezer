@@ -31,6 +31,13 @@ type Mixer struct {
 	bufs    [][]deezer.Track
 	fed     []bool // the lane was fed at least once
 	down    []bool // the lane cannot be fetched for now (SetDown)
+	// dry counts the fetches in a row that added nothing to a lane (empty,
+	// all filtered out, or only repeats); restAt is the fetch count before
+	// which Hungriest leaves the lane alone because of that.
+	dry     []int
+	restAt  []int
+	lastAt  []int // the fetch count when the lane was last fed
+	fetches int
 
 	lastLane, run int
 	recent        []string // artist keys of the last ArtistWindow-1 tracks handed out
@@ -78,6 +85,9 @@ func (m *Mixer) SetWeights(weights []int) {
 	down := make([]bool, n)
 	copy(down, m.down)
 	m.down = down
+	m.dry = resize(m.dry)
+	m.restAt = resize(m.restAt)
+	m.lastAt = resize(m.lastAt)
 	if m.lastLane >= n {
 		m.lastLane, m.run = -1, 0
 	}
@@ -98,12 +108,23 @@ func (m *Mixer) Buffered(lane int) int {
 }
 
 // Feed adds a fetched batch to a lane. Tracks handed out before and tracks
-// any lane holds already are dropped. It returns how many were added.
+// any lane holds already are dropped. It returns how many were added. A batch
+// that adds nothing makes the lane rest: Hungriest skips it for the next 2,
+// 4, 8 then 16 fetches of the mix, so one dry lane cannot take every fetch.
 func (m *Mixer) Feed(lane int, ts []deezer.Track) int {
 	if lane < 0 || lane >= len(m.bufs) {
 		return 0
 	}
 	m.fed[lane] = true
+	m.fetches++
+	m.lastAt[lane] = m.fetches
+	defer func() {
+		if m.dry[lane] > 0 {
+			m.restAt[lane] = m.fetches + 1<<min(m.dry[lane], 4)
+		} else {
+			m.restAt[lane] = 0
+		}
+	}()
 	held := map[string]bool{}
 	for _, b := range m.bufs {
 		for _, t := range b {
@@ -125,12 +146,24 @@ func (m *Mixer) Feed(lane int, ts []deezer.Track) int {
 	if over := len(m.bufs[lane]) - laneBufferMax; over > 0 {
 		m.bufs[lane] = append([]deezer.Track(nil), m.bufs[lane][over:]...)
 	}
+	if added == 0 {
+		m.dry[lane]++
+	} else {
+		m.dry[lane] = 0
+	}
 	return added
 }
 
+// Dry reports how many fetches in a row added nothing to the lane.
+func (m *Mixer) Dry(lane int) int {
+	if lane < 0 || lane >= len(m.dry) {
+		return 0
+	}
+	return m.dry[lane]
+}
+
 // SetDown marks a lane that cannot be fetched for now (its source fails).
-// The run rule then does not wait for it: when every other lane is down, one
-// lane may play more than MaxRun in a row. Hungriest skips down lanes.
+// Hungriest skips down lanes.
 func (m *Mixer) SetDown(lane int, down bool) {
 	if lane >= 0 && lane < len(m.down) {
 		m.down[lane] = down
@@ -138,52 +171,76 @@ func (m *Mixer) SetDown(lane int, down bool) {
 }
 
 // Hungriest is the lane to fetch next: a lane never fed first, else the one
-// whose buffer is the smallest for its weight. Down lanes are skipped. -1
-// when there is none.
+// whose buffer is the smallest for its weight. Down lanes are skipped, and so
+// are resting lanes (their last fetches added nothing) while another lane
+// can be fetched. -1 when there is none.
 func (m *Mixer) Hungriest() int {
-	best, bestScore := -1, 0.0
-	for i, w := range m.weights {
-		if m.down[i] {
-			continue
+	pick := func(resting bool) int {
+		best, bestScore := -1, 0.0
+		for i, w := range m.weights {
+			if m.down[i] || (!resting && m.restAt[i] > m.fetches) {
+				continue
+			}
+			if !m.fed[i] {
+				return i
+			}
+			score := float64(len(m.bufs[i])) / float64(w)
+			if resting {
+				score += float64(m.dry[i]) * laneBufferMax // the least dry first, when all rest
+			}
+			// A tie goes to the lane fetched longest ago.
+			if best < 0 || score < bestScore || (score == bestScore && m.lastAt[i] < m.lastAt[best]) {
+				best, bestScore = i, score
+			}
 		}
-		if !m.fed[i] {
-			return i
-		}
-		score := float64(len(m.bufs[i])) / float64(w)
-		if best < 0 || score < bestScore {
-			best, bestScore = i, score
-		}
+		return best
 	}
-	return best
+	if i := pick(false); i >= 0 {
+		return i
+	}
+	return pick(true)
 }
 
 // Forget clears the memory of the tracks handed out, so they may come back:
-// for a small catalogue that has nothing new left.
+// for a small catalogue that has nothing new left. The artist window and the
+// lanes' rest go too, so what is buffered can play at once.
 func (m *Mixer) Forget() {
 	m.seen = map[string]struct{}{}
 	m.seenOrder = nil
+	m.recent = nil
+	for i := range m.dry {
+		m.dry[i], m.restAt[i] = 0, 0
+	}
 }
 
 // Take hands out up to n tracks. It stops early when no lane has a track the
-// rules allow; what is held back stays buffered.
+// artist rule allows; what is held back stays buffered. The run rule (at most
+// MaxRun in a row from one lane) gives way when no other lane has a track to
+// offer: the mix goes on rather than stops.
 func (m *Mixer) Take(n int) []Pick {
 	var out []Pick
 	for len(out) < n {
 		// The candidate of each lane: its first buffered track whose artist
 		// is not in the window.
 		cand := make([]int, len(m.weights))
-		total := 0
+		others := false
 		for i := range m.weights {
 			cand[i] = -1
-			if i == m.lastLane && m.run >= MaxRun && m.othersUp(i) {
-				continue
-			}
 			for j, t := range m.bufs[i] {
 				if !m.artistRecent(t) {
 					cand[i] = j
 					break
 				}
 			}
+			if cand[i] >= 0 && i != m.lastLane {
+				others = true
+			}
+		}
+		if m.lastLane >= 0 && m.run >= MaxRun && others {
+			cand[m.lastLane] = -1
+		}
+		total := 0
+		for i := range m.weights {
 			if cand[i] >= 0 {
 				total += m.weights[i]
 			}
@@ -214,16 +271,6 @@ func (m *Mixer) Take(n int) []Pick {
 		out = append(out, Pick{Lane: pick, Track: t})
 	}
 	return out
-}
-
-// othersUp reports whether a lane other than i is not down.
-func (m *Mixer) othersUp(i int) bool {
-	for j := range m.weights {
-		if j != i && !m.down[j] {
-			return true
-		}
-	}
-	return false
 }
 
 func (m *Mixer) remember(t deezer.Track) {

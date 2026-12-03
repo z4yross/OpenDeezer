@@ -25,6 +25,8 @@ func batch(lane string, n, artists int) []deezer.Track {
 }
 
 // checkRules fails when picks break a diversity rule.
+// The run rule gives way when the other lanes have nothing the artist rule
+// allows; lanes 0 checks the artist rule only.
 func checkRules(t *testing.T, picks []Pick, lanes int) {
 	t.Helper()
 	run, last := 0, -1
@@ -85,28 +87,78 @@ func TestMixerArtistWindowAcrossTakes(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		all = append(all, m.Take(5)...)
 	}
-	checkRules(t, all, 2)
+	// Lane a's three artists leave it nothing in some windows; then lane b
+	// may run longer. The artist rule always holds.
+	checkRules(t, all, 0)
 	if len(all) == 0 {
 		t.Fatal("nothing taken")
 	}
 }
 
-func TestMixerStopsWhenOnlyBlockedLaneLeft(t *testing.T) {
+// The review's probe: lane a has tracks, lane b has none. The run rule must
+// not stop the mix for a lane with nothing to offer.
+func TestMixerRunRuleGivesWayToAnEmptyLane(t *testing.T) {
 	m := NewMixer([]int{1, 1})
 	m.Feed(0, batch("a", 20, 0))
-	picks := m.Take(10)
-	// Lane b is empty: lane a may give MaxRun tracks, then the run rule stops it.
-	if len(picks) != MaxRun {
-		t.Fatalf("took %d, want %d", len(picks), MaxRun)
+	if got := len(m.Take(12)); got != 12 {
+		t.Fatalf("took %d with lane b empty, want 12", got)
 	}
 	if m.Hungriest() != 1 {
 		t.Fatalf("hungriest = %d, want the unfed lane 1", m.Hungriest())
 	}
+	// Once b has tracks the rule holds again.
+	m.Feed(0, batch("a2", 20, 0))
 	m.Feed(1, batch("b", 20, 0))
-	more := m.Take(10)
-	checkRules(t, append(picks, more...), 2)
-	if len(more) != 10 {
-		t.Fatalf("took %d after feeding, want 10", len(more))
+	more := m.Take(20)
+	checkRules(t, more, 2)
+	if len(more) != 20 {
+		t.Fatalf("took %d after feeding, want 20", len(more))
+	}
+}
+
+// A lane whose fetch adds nothing (its batch was all on the Not for me list,
+// or only repeats) rests, so the other lane is fetched and the mix goes on.
+func TestMixerDryLaneRestsAndMixGoesOn(t *testing.T) {
+	m := NewMixer([]int{1, 1})
+	m.Feed(0, batch("a", 4, 0))
+	m.Feed(1, nil) // everything lane b sent was filtered out
+	if m.Dry(1) != 1 {
+		t.Fatalf("dry = %d", m.Dry(1))
+	}
+	total := len(m.Take(12))
+	fetchesB := 0
+	for round := 0; round < 12; round++ {
+		lane := m.Hungriest()
+		if lane == 1 {
+			fetchesB++
+			m.Feed(1, nil)
+		} else {
+			m.Feed(0, batch(fmt.Sprintf("a%d-", round), 4, 0))
+		}
+		total += len(m.Take(12))
+	}
+	if total < 40 {
+		t.Fatalf("only %d tracks with lane b dry", total)
+	}
+	if fetchesB == 0 || fetchesB > 4 {
+		t.Fatalf("the dry lane was fetched %d times in 12 rounds", fetchesB)
+	}
+	// A fetch that adds tracks ends the rest.
+	m.Feed(1, batch("b", 5, 0))
+	if m.Dry(1) != 0 {
+		t.Fatal("still dry")
+	}
+}
+
+func TestMixerForgetClearsArtistWindow(t *testing.T) {
+	m := NewMixer([]int{1})
+	m.Feed(0, batch("a", 4, 1)) // one artist
+	if got := len(m.Take(4)); got != 1 {
+		t.Fatalf("took %d of one artist", got)
+	}
+	m.Forget()
+	if got := len(m.Take(1)); got != 1 {
+		t.Fatal("the artist window held after Forget")
 	}
 }
 
