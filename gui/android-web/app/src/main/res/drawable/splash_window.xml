@@ -4,8 +4,8 @@
      The size matches the Android 12+ system splash, which draws the adaptive
      icon's 108dp foreground at 288dp (the 54dp mark becomes 144dp; measured
      on an API 36 emulator), and the web UI's own splash (gui/web/index.html,
-     144 CSS px = 144dp). The three show the same logo in the same place, so
-     the hand-over does not show. -->
+     144 CSS px = 144dp on a phone): the logo stays in place while the page's
+     poster appears around it. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/ic_launcher_background" />
     <item
