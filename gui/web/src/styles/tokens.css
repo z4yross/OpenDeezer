@@ -1,0 +1,103 @@
+/*
+ * Design tokens. Everything a live design session is likely to tweak lives
+ * here: colours, glass, radii, type scale, layout measures and motion.
+ */
+
+/* The three inks of the playing cover. Registered so they can animate. */
+@property --ink-1 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #ff5a36;
+}
+@property --ink-2 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #ffb347;
+}
+@property --ink-3 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #3d39e0;
+}
+
+:root {
+  /* Colour */
+  --ground-base: #06060c; /* neutral near-black the ground is mixed from */
+  --ground: color-mix(in oklab, var(--ink-3) 16%, var(--ground-base)); /* behind everything; takes its hue from the cover */
+  --on-light: #0b0a24; /* text on white or yellow */
+  --text: #fff;
+  --text-dim: rgba(255, 255, 255, 0.86); /* secondary text */
+  --text-soft: rgba(255, 255, 255, 0.8); /* lyric lines that are not being sung */
+  --new: #ffe27a; /* "new to you" */
+  --primary: #fff; /* selected or primary control */
+
+  /* Glass sheets */
+  --glass-base: rgba(12, 12, 20, 0.5); /* neutral, so the sheet hue comes only from the cover */
+  --glass-tint: 16%; /* how much of the cover's third ink the sheets take */
+  --glass: color-mix(in srgb, var(--ink-3) var(--glass-tint), var(--glass-base));
+  --glass-chip: color-mix(in srgb, var(--ink-3) var(--glass-tint), rgba(12, 12, 20, 0.68));
+  --glass-border: rgba(255, 255, 255, 0.24);
+  --glass-highlight: rgba(255, 255, 255, 0.28);
+  --glass-blur: 34px;
+  --glass-saturate: 1.3;
+  --glass-brightness: 0.72; /* dims the letters under a sheet so text keeps 4.5:1 even over a white ink */
+  --glass-shadow: 0 30px 70px rgba(0, 0, 0, 0.4);
+
+  /* Fills and lines on a sheet */
+  --fill-1: rgba(255, 255, 255, 0.1); /* cards, tab tracks */
+  --fill-2: rgba(255, 255, 255, 0.14); /* dock circles */
+  --fill-hover: rgba(255, 255, 255, 0.07);
+  --line: rgba(255, 255, 255, 0.14);
+  --line-strong: rgba(255, 255, 255, 0.5);
+  --track: rgba(255, 255, 255, 0.28); /* empty part of sliders and bars */
+
+  /* Radii */
+  --radius-sheet: 30px;
+  --radius-sheet-mobile: 26px;
+  --radius-dock: 34px;
+  --radius-card: 20px;
+  --radius-pill: 20px;
+  --radius-chip: 18px;
+  --radius-tabs: 16px;
+  --radius-tab: 12px;
+  --radius-row: 12px;
+
+  /* Type */
+  --font-ui: 'Onest', system-ui, sans-serif;
+  --font-backdrop: 'Big Shoulders Display', Impact, sans-serif;
+  --fs-micro: 11.5px;
+  --fs-small: 13px;
+  --fs-note: 13.5px;
+  --fs-body: 14px;
+  --fs-lead: 17px;
+  --fs-h2: 19px;
+  --fs-title: 54px; /* album, party */
+  --fs-flow: 68px; /* the playing title on Flow */
+  --fs-flow-large: 84px; /* same, on large desktop */
+  --fs-artist: clamp(54px, 6.4vw, 92px);
+
+  /* Layout */
+  --pad-x: 28px;
+  --pad-top: 22px;
+  --pad-bottom: 24px;
+  --gap-x: 16px;
+  --gap-y: 18px;
+  --topbar-h: 46px;
+  --dock-h: 110px;
+  --side-w: 468px;
+  --large-main-w: 980px;
+  --large-lyrics-w: 400px;
+  --large-side-w: 428px;
+  --sheet-pad: 30px 34px;
+
+  /* Motion: one ease-out slide per backdrop row, staggered. Sheets never move. */
+  --swap-duration: 700ms;
+  --swap-stagger: 110ms;
+  --swap-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --tint-duration: 900ms;
+
+  transition:
+    --ink-1 var(--tint-duration) ease-out,
+    --ink-2 var(--tint-duration) ease-out,
+    --ink-3 var(--tint-duration) ease-out;
+}

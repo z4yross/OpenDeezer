@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <defs>
+    <clipPath id="tile"><rect width="240" height="240" rx="54"/></clipPath>
+    <clipPath id="clip"><path clip-rule="evenodd" d="M-20-14h124a134 134 0 0 1 0 268H-20zM112 54a42 42 0 0 0-42 42v48a42 42 0 0 0 84 0V96a42 42 0 0 0-42-42z"/></clipPath>
+    <filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="26"/></filter>
+    <filter id="grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency=".75" numOctaves="3" seed="11"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  2.4 0 0 0 -.9"/>
+    </filter>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="240" height="240" fill="#0b0a16"/>
+    <g clip-path="url(#clip)">
+      <rect width="240" height="240" fill="#16132a"/>
+      <g filter="url(#blur)">
+        <circle cx="230" cy="120" r="110" fill="#ff5a36"/>
+        <circle cx="150" cy="250" r="80" fill="#3d39e0"/>
+        <circle cx="170" cy="-10" r="70" fill="#ffb347"/>
+      </g>
+      <rect width="240" height="240" filter="url(#grain)" opacity=".7" style="mix-blend-mode:overlay"/>
+    </g>
+  </g>
+</svg>

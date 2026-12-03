@@ -1,0 +1,69 @@
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { apiBase, engineOnly, fallBackToMock, isMock } from './api/config';
+import { ApiError, createHttp } from './api/http';
+import { entryPage } from './entry';
+import './styles/fonts.css';
+import './styles/tokens.css';
+import './styles/base.css';
+import './styles/shell.css';
+import './styles/screens.css';
+import './styles/states.css';
+import './styles/party.css';
+import './styles/output.css';
+
+/** How long the dev server waits for the engine before showing the demo data. */
+const PROBE_MS = 2500;
+
+/**
+ * Dev server only: with no engine behind `/api`, show the demo data so a
+ * design session always has an app to look at. A build never does this; it
+ * shows "engine not reachable" (see state/session.ts). `?mock=0` opts out.
+ */
+async function devFallback(): Promise<void> {
+  // MODE is checked as well: a shell with NODE_ENV=production makes Vite report DEV as false while serving.
+  const serving = import.meta.env.DEV || import.meta.env.MODE === 'development';
+  if (!serving || isMock || engineOnly) return;
+  const http = createHttp(apiBase, (url, init) => fetch(url, init));
+  try {
+    await http.request('/state', { signal: AbortSignal.timeout(PROBE_MS) });
+  } catch (error) {
+    // An engine that answers, even with a refusal (a phone that is not paired yet), is an engine.
+    if (error instanceof ApiError && !error.unreachable) return;
+    fallBackToMock();
+    console.info('[opendeezer] No engine answered on /api: showing the demo data. Add ?mock=0 to see the real "not reachable" state.');
+  }
+}
+
+async function start(): Promise<void> {
+  await devFallback();
+  const root = createRoot(document.getElementById('root')!);
+
+  // The guest page of a party: no shell, no player, no Deezer session.
+  if (entryPage === 'join') {
+    const { Guest } = await import('./screens/Guest');
+    root.render(
+      <StrictMode>
+        <Guest />
+      </StrictMode>,
+    );
+    return;
+  }
+
+  // Loaded only now: these modules pick the demo or the engine implementation as they load.
+  const [{ App }, { session }, { startMockPlayer }] = await Promise.all([
+    import('./App'),
+    import('./state/session'),
+    import('./state/playerMock'),
+  ]);
+  if (isMock) startMockPlayer();
+  else session.start();
+
+  root.render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}
+
+void start();

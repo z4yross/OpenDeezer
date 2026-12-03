@@ -1,0 +1,422 @@
+/** Now-playing side: the right sheet and the pieces that live in it. */
+import { useEffect, useRef } from 'react';
+import { isMock } from '../api/config';
+import { artistOf, getTrack } from '../data/catalog';
+import { formatClock, formatMinutes, plural } from '../data/format';
+import type { Load, LyricsView as LyricsData } from '../data/source';
+import type { LyricLine } from '../data/types';
+import { source, useResource } from '../data/useResource';
+import type { Resource } from '../data/useResource';
+import { Link } from '../router';
+import { player, useCurrentTrack, useEqPreset, useOutput, useOutputMode, usePlayer } from '../state/player';
+import { AlbumLink, ArtistLink, KeepToggle, MoreButton, NewBadge, Tabs, TrackRow } from './bits';
+import { Cover } from './Cover';
+import { Icon } from './Icon';
+import { OutputSwitch, useCanSwitchOutput, useLocalName } from './OutputSwitch';
+import { Empty, ErrorState, Loading } from './states';
+import { Seek, Transport, VolumeSlider } from './Transport';
+
+export type PanelTab = 'queue' | 'lyrics' | 'sound' | 'history';
+
+const tabLabels: Record<PanelTab, string> = {
+  queue: 'Up next',
+  lyrics: 'Lyrics',
+  sound: 'Sound',
+  history: 'History',
+};
+
+/* ---------- queue ---------- */
+
+export function QueueList() {
+  const queue = usePlayer((s) => s.queue);
+  const index = usePlayer((s) => s.index);
+  const upNext = queue.slice(index + 1);
+  const total = upNext.reduce((sum, id) => sum + getTrack(id).duration, 0);
+
+  if (upNext.length === 0) {
+    // The engine plays what is queued and stops; only the demo pretends Flow refills it.
+    return <p className="panel-empty">{isMock ? 'Nothing queued after this track. Flow will pick the next one.' : 'Nothing queued after this track.'}</p>;
+  }
+
+  return (
+    <>
+      <p className="panel-meta">
+        <span>
+          {plural(upNext.length, 'track')} · {formatMinutes(total)}
+        </span>
+        <span className="panel-meta-actions">
+          <button type="button" className="text-btn" onClick={player.clearUpNext}>
+            Clear
+          </button>
+          <button type="button" className="text-btn">
+            Save as playlist
+          </button>
+        </span>
+      </p>
+      <ul className="queue">
+        {upNext.map((id, offset) => {
+          const track = getTrack(id);
+          return (
+            <li key={`${id}-${offset}`}>
+              <Icon name="grip" className="queue-grip" />
+              <Cover id={track.cover} size={38} radius={9} />
+              <div className="queue-text">
+                <button
+                  type="button"
+                  className="row-hit"
+                  aria-label={`Play ${track.title} by ${artistOf(track).name}`}
+                  onClick={() => player.playTrack(id)}
+                >
+                  {track.title}
+                </button>
+                {track.isNew && <NewBadge />}
+                <small>{artistOf(track).name}</small>
+              </div>
+              <span className="queue-time">{formatClock(track.duration)}</span>
+              <MoreButton label={track.title} />
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+/* ---------- lyrics ---------- */
+
+/** Several views show the same lyrics at once; they share one request per track. */
+const lyricsInFlight = new Map<string, Load<LyricsData>>();
+
+function loadLyrics(trackId: string, signal: AbortSignal): Load<LyricsData> {
+  const known = lyricsInFlight.get(trackId);
+  if (known) return known;
+  // The shared request must outlive whichever view asked first, so it does not take that view's signal.
+  void signal;
+  const job = source.lyrics(trackId, new AbortController().signal);
+  if (job instanceof Promise) {
+    lyricsInFlight.set(trackId, job);
+    const forget = () => lyricsInFlight.delete(trackId);
+    job.then(() => window.setTimeout(forget, 60_000), forget);
+  }
+  return job;
+}
+
+/** Lyrics of the playing track. Nothing is asked for while nothing plays, or for a podcast episode. */
+export function useLyrics(): Resource<LyricsData> {
+  const track = useCurrentTrack();
+  const wanted = track.id !== '' && track.kind !== 'episode';
+  return useResource(wanted ? `lyrics:${track.id}` : null, (signal) => loadLyrics(track.id, signal));
+}
+
+/** "Synced", "Lyrics" (untimed) or `none`. */
+export function lyricsBadge(lyrics: Resource<LyricsData>, none: string): string {
+  if (lyrics.status !== 'ready' || !lyrics.data) return none;
+  if (lyrics.data.lines) return 'Synced';
+  return lyrics.data.plain ? 'Not synced' : none;
+}
+
+/** Deezer times the instrumental stretches as empty lines. An empty current line would look like the highlight is broken. */
+const INTERLUDE = '♪';
+
+/** Index of the line being sung, or -1 before the first one. */
+function activeLine(lines: LyricLine[], position: number): number {
+  let active = -1;
+  lines.forEach((line, i) => {
+    if (position >= line.t) active = i;
+  });
+  return active;
+}
+
+function useActiveLine(lines: LyricLine[] | null | undefined): number {
+  return usePlayer((s) => (lines ? Math.max(0, activeLine(lines, s.position)) : -1));
+}
+
+export function useCurrentLyric(): { previous?: string; current?: string; next?: string; has: boolean } {
+  const lines = useLyrics().data?.lines;
+  const at = useActiveLine(lines);
+  if (!lines || lines.length === 0) return { has: false };
+  return { has: true, previous: lines[at - 1]?.text, current: lines[at].text || INTERLUDE, next: lines[at + 1]?.text };
+}
+
+/** Synced lyrics. It is its own scroll container and keeps the sung line centred. */
+export function LyricsView({ className }: { className?: string }) {
+  const track = useCurrentTrack();
+  const lyrics = useLyrics();
+  const lines = lyrics.data?.lines;
+  const plain = lyrics.data?.plain;
+  const active = useActiveLine(lines);
+  const scroller = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const box = scroller.current;
+    const line = box?.querySelector<HTMLElement>('.is-now');
+    if (!box || !line) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    box.scrollTo({
+      top: line.offsetTop - (box.clientHeight - line.offsetHeight) / 2,
+      behavior: reduce ? 'auto' : 'smooth',
+    });
+  }, [active, track.id]);
+
+  let body;
+  if (track.id === '') body = <p className="is-now lyrics-none">Nothing is playing.</p>;
+  else if (lyrics.status === 'error') body = <ErrorState message={lyrics.error ?? ''} onRetry={lyrics.reload} />;
+  else if (lyrics.status === 'loading' && track.kind !== 'episode') body = <Loading label="Loading lyrics" rows={4} />;
+  else if (lines) {
+    body = lines.map((line, i) => (
+      <p key={`${line.t}-${i}`} className={i === active ? 'is-now' : undefined} aria-current={i === active ? 'true' : undefined}>
+        {line.text || INTERLUDE}
+      </p>
+    ));
+  } else if (plain) {
+    // Untimed text: every line reads the same, none is marked as being sung.
+    body = plain.map((text, i) => <p key={i}>{text || ' '}</p>);
+  } else {
+    // Only the demo data knows a track is instrumental; the engine just has no lyrics for it.
+    body = <p className="is-now lyrics-none">{isMock ? 'No lyrics for this one. It is instrumental.' : 'No lyrics for this one.'}</p>;
+  }
+
+  return (
+    <div className={`lyrics${className ? ` ${className}` : ''}`} ref={scroller}>
+      {body}
+    </div>
+  );
+}
+
+/** The always-visible lyrics sheet on large desktop. */
+export function LyricsSheet() {
+  const lyrics = useLyrics();
+  return (
+    <section className="sheet lyrics-sheet" aria-label="Lyrics">
+      <div className="lyrics-sheet-head">
+        <h2>Lyrics</h2>
+        <span>{lyricsBadge(lyrics, 'None')}</span>
+      </div>
+      <LyricsView className="lyrics-medium" />
+    </section>
+  );
+}
+
+/* ---------- sound ---------- */
+
+export function PresetChips({ limit }: { limit?: number }) {
+  const preset = useEqPreset();
+  const presets = usePlayer((s) => s.eq.presets);
+  return (
+    <div className="chip-row" role="group" aria-label="Equalizer preset">
+      {presets.slice(0, limit).map((p) => (
+        <button
+          key={p.id}
+          type="button"
+          className={`chip${p.id === preset.id ? ' is-on' : ''}`}
+          aria-pressed={p.id === preset.id}
+          onClick={() => player.setEqPreset(p.id)}
+        >
+          {p.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function OutputList() {
+  const output = useOutput();
+  const outputs = usePlayer((s) => s.outputs);
+  return (
+    <div role="radiogroup" aria-label="Output device">
+      {outputs.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          role="radio"
+          aria-checked={o.id === output.id}
+          className={`device${o.id === output.id ? ' is-on' : ''}`}
+          onClick={() => player.setOutput(o.id)}
+        >
+          <Icon name="device" />
+          {o.name}
+          {o.id === output.id && <Icon name="check" className="device-check" />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** "FLAC · lossless · gapless": the playing format when there is one, then the gapless setting. */
+export function useStreamLine(): string {
+  const format = usePlayer((s) => s.format);
+  const gapless = usePlayer((s) => s.settings.gapless);
+  return [format, gapless ? 'gapless' : ''].filter(Boolean).join(' · ');
+}
+
+function SoundPanel() {
+  const line = useStreamLine();
+  const sleep = usePlayer((s) => s.sleep);
+  const note = [line, sleep === 'Off' ? '' : `sleep timer stops in ${sleep}`].filter(Boolean).join(' · ');
+  const canSwitch = useCanSwitchOutput();
+  const localName = useLocalName();
+  const onThisDevice = useOutputMode() === 'local';
+  return (
+    <div className="panel-scroll sound-panel">
+      {canSwitch && <h2>Play on</h2>}
+      <OutputSwitch />
+      {/* Shown where the top bar has no volume slider (see shell.css). */}
+      <div className="sound-volume">
+        <h2>Volume</h2>
+        <div className="volume-line">
+          <Icon name="volume" />
+          <VolumeSlider />
+        </div>
+      </div>
+      {onThisDevice ? (
+        // The equalizer, the output device and the sleep timer are the computer's: they do nothing to what this device plays.
+        <p className="panel-note">
+          {localName} plays the music as it is. The equalizer, the output device and the sleep timer belong to the computer; switch back to
+          Computer to use them.
+        </p>
+      ) : (
+        <>
+          <h2>{canSwitch ? 'Computer equalizer' : 'Equalizer'}</h2>
+          <PresetChips />
+          <h2>Computer output</h2>
+          <OutputList />
+          {note && <p className="panel-note">{note}</p>}
+        </>
+      )}
+      <Link className="chip" to="/settings">
+        <Icon name="eq" />
+        All sound settings
+      </Link>
+    </div>
+  );
+}
+
+/** The small sound sheet under the queue on large desktop. */
+export function SoundMini() {
+  const output = useOutput();
+  const line = useStreamLine();
+  const sleep = usePlayer((s) => s.sleep);
+  return (
+    <section className="sheet sound-mini" aria-label="Sound">
+      <OutputSwitch />
+      <PresetChips limit={4} />
+      <button type="button" className="sound-mini-line" onClick={player.cycleOutput} aria-label={`Output: ${output.name}. Switch output`}>
+        <Icon name="device" />
+        {output.name}
+        <span>{line}</span>
+      </button>
+      <Link className="sound-mini-line" to="/settings">
+        <Icon name="moon" />
+        Sleep timer
+        <span>{sleep === 'Off' ? 'off' : `stops in ${sleep}`}</span>
+      </Link>
+    </section>
+  );
+}
+
+/* ---------- history ---------- */
+
+function HistoryPanel() {
+  const history = useResource('history', (signal) => source.history(signal));
+  if (history.status === 'error') {
+    return (
+      <div className="panel-scroll">
+        <ErrorState message={history.error ?? ''} onRetry={history.reload} />
+      </div>
+    );
+  }
+  if (history.status === 'loading') {
+    return (
+      <div className="panel-scroll">
+        <Loading label="Loading history" rows={5} />
+      </div>
+    );
+  }
+  const today = history.data?.days[0];
+  if (!today) {
+    return (
+      <div className="panel-scroll">
+        <Empty>Nothing played yet. What you listen to shows up here.</Empty>
+      </div>
+    );
+  }
+  return (
+    <div className="panel-scroll">
+      <p className="panel-meta">
+        <span>
+          {today.label} · {today.summary}
+        </span>
+        <Link className="text-btn" to="/history">
+          All history
+        </Link>
+      </p>
+      <div className="panel-history">
+        {today.entries.map((entry) => (
+          <TrackRow key={entry.key} trackId={entry.trackId} coverSize={38}>
+            <span className="row-note">{entry.outcome || entry.time}</span>
+          </TrackRow>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- the sheet ---------- */
+
+interface SidePanelProps {
+  tab: PanelTab;
+  onTab: (tab: PanelTab) => void;
+  tabs: PanelTab[];
+  /** Mini now-playing, transport and seek. Hidden where the main sheet already shows them. */
+  showNowPlaying: boolean;
+  onClose?: () => void;
+}
+
+export function SidePanel({ tab, onTab, tabs, showNowPlaying, onClose }: SidePanelProps) {
+  const track = useCurrentTrack();
+  const shown = tabs.includes(tab) ? tab : tabs[0];
+  return (
+    <aside className="sheet side-panel" aria-label="Now playing and queue">
+      {showNowPlaying && (
+        <>
+          <div className="mini">
+            <AlbumLink track={track} labelled>
+              <Cover id={track.cover} size={72} radius={14} />
+            </AlbumLink>
+            <div className="mini-text">
+              <Link to="/" className="mini-title">
+                {track.title}
+              </Link>
+              <ArtistLink track={track} />
+            </div>
+            <KeepToggle track={track} />
+          </div>
+          <Transport size={54} />
+          <Seek />
+        </>
+      )}
+      <div className="side-panel-tabs">
+        <Tabs
+          label="Now playing panels"
+          stretch
+          tabs={tabs.map((id) => ({ id, label: tabLabels[id] }))}
+          value={shown}
+          onChange={onTab}
+        />
+        {onClose && (
+          <button type="button" className="icon-btn" aria-label="Close panel" onClick={onClose}>
+            <Icon name="close" />
+          </button>
+        )}
+      </div>
+      {shown === 'queue' && (
+        <div className="panel-scroll">
+          <QueueList />
+        </div>
+      )}
+      {shown === 'lyrics' && <LyricsView className="lyrics-medium panel-lyrics" />}
+      {shown === 'sound' && <SoundPanel />}
+      {shown === 'history' && <HistoryPanel />}
+    </aside>
+  );
+}

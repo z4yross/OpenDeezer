@@ -1,0 +1,326 @@
+/**
+ * Unit tests for the pure parts of the data layer. No test runner is
+ * installed: these run on Node's own (`pnpm test`, Node 22.18 or newer, which
+ * strips the types itself).
+ */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ApiError, CLIENT_HEADER, SESSION_HEADER, createHttp } from './http.ts';
+import { TOKEN_KEYS, clearToken, getToken, loadToken, saveToken, useTokenStores } from './token.ts';
+import type { TokenStore } from './token.ts';
+import { DRIFT_TOLERANCE_MS, nextAnchor, positionAt, sleepLabel, viewOf } from './reduce.ts';
+import { backoffDelay, createSseParser, queueChanged, retryDelay } from './sse.ts';
+import type { SseEvent } from './sse.ts';
+import type { ApiPlayerState } from './types.ts';
+
+/* ---------- http ---------- */
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
+
+test('every call carries the client header, also when a caller passes its own headers', async () => {
+  const seen: RequestInit[] = [];
+  const http = createHttp('http://127.0.0.1:7655', async (_url, init) => {
+    seen.push(init);
+    return json(200, { ok: true });
+  });
+  await http.request('/state');
+  await http.request('/player/seek', { method: 'POST', body: { positionMs: 5 }, headers: { [CLIENT_HEADER]: '0', 'If-None-Match': 'x' } });
+  for (const init of seen) assert.equal((init.headers as Record<string, string>)[CLIENT_HEADER], '1');
+  assert.equal((seen[1].headers as Record<string, string>)['Content-Type'], 'application/json');
+  assert.equal(seen[1].body, '{"positionMs":5}');
+  assert.equal(seen[0].body, undefined);
+});
+
+test('urls are built from the base and the /api prefix', () => {
+  assert.equal(createHttp('', fetch).url('/state'), '/api/state');
+  assert.equal(createHttp('http://localhost:7655', fetch).url('/album/12'), 'http://localhost:7655/api/album/12');
+});
+
+test('an engine error becomes an ApiError with its status, message and login kind', async () => {
+  const http = createHttp('', async () => json(401, { error: 'the ARL is invalid or expired', kind: 'expired' }));
+  await assert.rejects(http.request('/auth/login', { method: 'POST', body: {} }), (error: unknown) => {
+    assert.ok(error instanceof ApiError);
+    assert.equal(error.status, 401);
+    assert.equal(error.kind, 'expired');
+    assert.equal(error.unauthorized, true);
+    assert.equal(error.unreachable, false);
+    assert.equal(error.message, 'the ARL is invalid or expired');
+    return true;
+  });
+});
+
+test('no answer, a proxy error page and a non-JSON 200 all count as unreachable', async () => {
+  const cases: (() => Promise<Response>)[] = [
+    async () => {
+      throw new TypeError('fetch failed');
+    },
+    async () => new Response('proxy error', { status: 502 }),
+    async () => new Response('<!doctype html>', { status: 200 }),
+  ];
+  for (const answer of cases) {
+    const errors: ApiError[] = [];
+    const http = createHttp('', answer, (error) => errors.push(error));
+    await assert.rejects(http.request('/state'), (error: unknown) => error instanceof ApiError && error.unreachable);
+    assert.equal(errors.length, 1);
+  }
+});
+
+test('a 500 written by the engine is not mistaken for an unreachable engine', async () => {
+  const http = createHttp('', async () => json(500, { error: 'internal error' }));
+  await assert.rejects(http.request('/home'), (error: unknown) => error instanceof ApiError && error.status === 500 && !error.unreachable);
+});
+
+test('an aborted request rejects with the AbortError itself', async () => {
+  const control = new AbortController();
+  const http = createHttp('', (_url, init) => {
+    return new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+    });
+  });
+  const pending = http.request('/search?q=a', { signal: control.signal });
+  control.abort();
+  await assert.rejects(pending, (error: unknown) => !(error instanceof ApiError) && (error as Error).name === 'AbortError');
+});
+
+test('304 is handed back as a response, not as an error', async () => {
+  const http = createHttp('', async () => new Response(null, { status: 304 }));
+  assert.equal((await http.send('/state', { headers: { 'If-None-Match': '"a"' } })).status, 304);
+});
+
+/* ---------- event stream ---------- */
+
+function parse(chunks: string[]): SseEvent[] {
+  const events: SseEvent[] = [];
+  const parser = createSseParser((event) => events.push(event));
+  chunks.forEach((chunk) => parser.feed(chunk));
+  return events;
+}
+
+test('events are parsed whatever way the stream is cut into chunks', () => {
+  const stream = 'event: auth\ndata: {"loggedIn":false}\n\n: keepalive\n\nevent: state\ndata: {"state":"stopped"}\n\n';
+  const whole = parse([stream]);
+  assert.deepEqual(whole, [
+    { event: 'auth', data: '{"loggedIn":false}' },
+    { event: 'state', data: '{"state":"stopped"}' },
+  ]);
+  for (let size = 1; size < 12; size++) {
+    const chunks = stream.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g')) ?? [];
+    assert.deepEqual(parse(chunks), whole, `chunks of ${size}`);
+  }
+});
+
+test('CRLF, multi-line data and unnamed events follow the event-stream rules', () => {
+  assert.deepEqual(parse(['event: queue\r\ndata: a\r\ndata: b\r\n\r\ndata:c\n\n']), [
+    { event: 'queue', data: 'a\nb' },
+    { event: 'message', data: 'c' },
+  ]);
+  // An event is only delivered once its blank line has arrived.
+  assert.deepEqual(parse(['event: state\ndata: {}\n']), []);
+});
+
+test('reconnect delays double and stop at the cap', () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 40].map((n) => backoffDelay(n)), [1000, 2000, 4000, 8000, 15000, 15000, 15000]);
+  assert.equal(backoffDelay(0), 1000);
+  assert.equal(backoffDelay(3, 1000, 5000), 4000);
+});
+
+test('a refusal that names its own delay is obeyed, within bounds', () => {
+  assert.equal(retryDelay(1, 0), 1000);
+  assert.equal(retryDelay(1, 10), 10_000);
+  assert.equal(retryDelay(5, 2), 15_000);
+  assert.equal(retryDelay(1, 3600), 120_000);
+  assert.equal(retryDelay(1, Number.NaN), 1000);
+  assert.equal(retryDelay(1, 5, 30_000, 30_000), 30_000);
+  assert.equal(retryDelay(1, 45, 30_000, 30_000), 45_000);
+});
+
+test('a 503 with Retry-After from the event stream is an ApiError that carries the delay', async () => {
+  const http = createHttp('', async () => json(503, { error: 'too many event streams' }, { 'Retry-After': '7' }));
+  await assert.rejects(http.send('/events'), (error: unknown) => {
+    assert.ok(error instanceof ApiError);
+    assert.equal(error.status, 503);
+    assert.equal(error.unreachable, false);
+    assert.equal(error.retryAfter, 7);
+    return true;
+  });
+});
+
+test('a queue document is applied when its version or cursor moved', () => {
+  assert.equal(queueChanged(null, { version: 0, index: -1 }), true);
+  assert.equal(queueChanged({ version: 3, index: 1 }, { version: 3, index: 1 }), false);
+  assert.equal(queueChanged({ version: 3, index: 1 }, { version: 3, index: 2 }), true);
+  assert.equal(queueChanged({ version: 3, index: 1 }, { version: 4, index: 1 }), true);
+});
+
+/* ---------- player state ---------- */
+
+const engine = (patch: Partial<ApiPlayerState> = {}): ApiPlayerState => ({
+  state: 'playing',
+  positionMs: 0,
+  durationMs: 200_000,
+  volume: 0.5,
+  format: 'FLAC',
+  formatLabel: 'FLAC · lossless',
+  isPreview: false,
+  repeat: 'off',
+  shuffle: false,
+  track: { id: '1', name: 'One', durationMs: 200_000, artists: null, artistLine: 'A', albumName: 'B', artworkUrl: '', explicit: false },
+  kind: 'track',
+  queueIndex: 0,
+  queueLength: 1,
+  queueVersion: 1,
+  sleep: { active: false, endOfTrack: false, remainingMs: 0 },
+  error: '',
+  ...patch,
+});
+
+test('the position runs on the local clock between two reports, and stops at the end', () => {
+  const anchor = nextAnchor(null, engine({ positionMs: 10_000 }), 1000);
+  assert.equal(positionAt(anchor, 1000), 10_000);
+  assert.equal(positionAt(anchor, 1750), 10_750);
+  assert.equal(positionAt(anchor, 1_000_000), 200_000);
+  assert.equal(positionAt(null, 5), 0);
+});
+
+test('a paused or loading track does not advance', () => {
+  for (const state of ['paused', 'loading', 'stopped'] as const) {
+    const anchor = nextAnchor(null, engine({ state, positionMs: 3000 }), 0);
+    assert.equal(positionAt(anchor, 9000), 3000, state);
+  }
+});
+
+test('a report that agrees with the local clock leaves the anchor alone', () => {
+  const first = nextAnchor(null, engine({ positionMs: 10_000 }), 0);
+  // One second later the engine says 11.1 s: 100 ms of drift, inside the tolerance.
+  const second = nextAnchor(first, engine({ positionMs: 11_100 }), 1000);
+  assert.equal(second.at, first.at);
+  assert.equal(positionAt(second, 1000), 11_000);
+  assert.ok(100 < DRIFT_TOLERANCE_MS);
+});
+
+test('a seek, a pause or another track moves the anchor', () => {
+  const first = nextAnchor(null, engine({ positionMs: 10_000 }), 0);
+  assert.equal(positionAt(nextAnchor(first, engine({ positionMs: 90_000 }), 1000), 1000), 90_000);
+  const paused = nextAnchor(first, engine({ state: 'paused', positionMs: 10_900 }), 1000);
+  assert.equal(positionAt(paused, 5000), 10_900);
+  const other = nextAnchor(first, engine({ positionMs: 0, track: { ...engine().track!, id: '2' } }), 1000);
+  assert.deepEqual([other.trackId, positionAt(other, 1000)], ['2', 0]);
+});
+
+test('the store view of an engine state', () => {
+  const view = viewOf(engine({ repeat: 'all', isPreview: true, sleep: { active: true, endOfTrack: false, remainingMs: 61_000 } }));
+  assert.deepEqual(view, {
+    status: 'playing',
+    playing: true,
+    currentId: '1',
+    duration: 200,
+    volume: 0.5,
+    shuffle: false,
+    repeatMode: 'all',
+    repeat: true,
+    format: 'FLAC · lossless · preview',
+    sleep: '2 min',
+    error: '',
+  });
+});
+
+test('nothing loaded: no track, no format, the duration falls back to zero', () => {
+  const view = viewOf(engine({ state: 'stopped', track: null, kind: '', durationMs: 0, format: '', formatLabel: '' }));
+  assert.deepEqual([view.currentId, view.format, view.duration, view.playing], ['', '', 0, false]);
+  assert.equal(viewOf(engine({ durationMs: 0 })).duration, 200, 'the track length stands in for an unknown decoder length');
+  assert.equal(viewOf(engine({ state: 'error', error: '' })).error, 'Playback failed.');
+});
+
+test('sleep timer labels', () => {
+  assert.equal(sleepLabel(undefined), 'Off');
+  assert.equal(sleepLabel({ active: false, endOfTrack: false, remainingMs: 9 }), 'Off');
+  assert.equal(sleepLabel({ active: true, endOfTrack: true, remainingMs: 0 }), 'end of track');
+  assert.equal(sleepLabel({ active: true, endOfTrack: false, remainingMs: 30 * 60_000 }), '30 min');
+  assert.equal(sleepLabel({ active: true, endOfTrack: false, remainingMs: 60 * 60_000 }), '1 h');
+  assert.equal(sleepLabel({ active: true, endOfTrack: false, remainingMs: 1 }), '1 min');
+});
+
+/* ---------- web session ---------- */
+
+test('the session token is sent when there is one, and only then', async () => {
+  const seen: Record<string, string>[] = [];
+  let token = '';
+  const http = createHttp(
+    '',
+    async (_url, init) => {
+      seen.push(init.headers as Record<string, string>);
+      return json(200, {});
+    },
+    () => {},
+    () => token,
+  );
+  await http.request('/state');
+  token = 'abc';
+  await http.request('/state');
+  assert.equal(SESSION_HEADER in seen[0], false);
+  assert.equal(seen[1][SESSION_HEADER], 'abc');
+  assert.equal(seen[1][CLIENT_HEADER], '1');
+});
+
+test('a refusal carries its reason and Retry-After; a lost web session is told from a missing Deezer session', async () => {
+  const answers: Response[] = [
+    json(429, { error: 'skip_cooldown' }, { 'Retry-After': '17' }),
+    json(403, { error: 'not_allowed', reason: 'not_enough_guests' }),
+    json(401, { error: 'invalid_session' }),
+    json(401, { error: 'not logged in' }),
+    json(503, { error: 'search_unavailable' }),
+  ];
+  const http = createHttp('', async () => answers.shift() as Response);
+  const fail = async () => {
+    try {
+      await http.request('/x');
+    } catch (error) {
+      return error as ApiError;
+    }
+    throw new Error('expected a failure');
+  };
+  const cooldown = await fail();
+  assert.deepEqual([cooldown.status, cooldown.message, cooldown.retryAfter], [429, 'skip_cooldown', 17]);
+  const alone = await fail();
+  assert.deepEqual([alone.status, alone.reason, alone.retryAfter], [403, 'not_enough_guests', 0]);
+  assert.equal((await fail()).sessionLost, true);
+  const deezer = await fail();
+  assert.deepEqual([deezer.unauthorized, deezer.sessionLost], [true, false]);
+  const search = await fail();
+  assert.deepEqual([search.status, search.unreachable, search.message], [503, false, 'search_unavailable']);
+});
+
+test('a paired phone keeps its token in one store, a guest in the other, and clearing removes it', () => {
+  const memory = (): TokenStore & { data: Map<string, string> } => {
+    const data = new Map<string, string>();
+    return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) };
+  };
+  const local = memory();
+  const tab = memory();
+  useTokenStores({ host: local, guest: tab });
+
+  assert.equal(loadToken('host'), '');
+  saveToken('host', 'phone-token');
+  assert.equal(local.data.get(TOKEN_KEYS.host), 'phone-token');
+  assert.equal(tab.data.size, 0);
+
+  // The guest page loads its own kind and never sees the paired-device token.
+  assert.equal(loadToken('guest'), '');
+  saveToken('guest', 'guest-token');
+  assert.equal(tab.data.get(TOKEN_KEYS.guest), 'guest-token');
+  assert.equal(getToken(), 'guest-token');
+  clearToken();
+  assert.equal(getToken(), '');
+  assert.equal(tab.data.size, 0);
+  assert.equal(local.data.get(TOKEN_KEYS.host), 'phone-token');
+
+  assert.equal(loadToken('host'), 'phone-token');
+  clearToken();
+  assert.equal(local.data.size, 0);
+
+  // Storage that is blocked: the token still works for this page.
+  useTokenStores({ host: null, guest: null });
+  saveToken('host', 'memory-only');
+  assert.equal(getToken(), 'memory-only');
+});

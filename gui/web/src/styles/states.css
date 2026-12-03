@@ -1,0 +1,166 @@
+/*
+ * States that exist because the data is real: loading, empty, error, engine
+ * not reachable, artwork, the notice line. Tokens only; surfaces are told
+ * apart by fill, glass and shadow, never by a stroke.
+ */
+
+/* ---------- artwork ---------- */
+
+.cover-art {
+  object-fit: cover;
+  background: var(--fill-1);
+}
+
+.cover-blank {
+  background: var(--fill-1);
+}
+
+/* ---------- loading, empty, error ---------- */
+
+.state {
+  padding: 6px 2px 18px;
+}
+
+.state h2 {
+  font-size: var(--fs-h2);
+  margin-bottom: 8px;
+}
+
+.state p {
+  color: var(--text-dim);
+  max-width: 54ch;
+}
+
+.state .pill {
+  margin-top: 16px;
+}
+
+.state-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.state-loading {
+  position: relative;
+  display: grid;
+  gap: 6px;
+}
+
+.state-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 8px;
+  border-radius: var(--radius-row);
+}
+
+.state-row i {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: var(--fill-1);
+}
+
+.state-row span {
+  display: grid;
+  gap: 8px;
+  flex: 1;
+}
+
+.state-row b,
+.state-row u {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--fill-1);
+}
+
+.state-row b {
+  width: min(42%, 260px);
+  background: var(--fill-2);
+}
+
+.state-row u {
+  width: min(26%, 160px);
+}
+
+.state-row i,
+.state-row b,
+.state-row u {
+  animation: state-pulse 1.5s ease-in-out infinite;
+}
+
+.state-row:nth-child(odd) i,
+.state-row:nth-child(odd) b,
+.state-row:nth-child(odd) u {
+  animation-delay: 0.18s;
+}
+
+@keyframes state-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* ---------- outside the shell: connecting, engine not reachable ---------- */
+
+.gate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.gate-actions .login-primary {
+  width: auto;
+  flex: 1 1 180px;
+  margin-bottom: 0;
+}
+
+.gate-note {
+  font-size: var(--fs-small);
+  color: var(--text-dim);
+  margin-top: 16px;
+}
+
+.gate-note code {
+  font: inherit;
+  font-weight: 700;
+}
+
+.login-error {
+  font-size: var(--fs-note);
+  margin-top: 12px;
+  color: var(--new);
+}
+
+/* ---------- notice ---------- */
+
+.notice {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--pad-bottom) + 6px + env(safe-area-inset-bottom));
+  translate: -50% 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 10px 10px 10px 18px;
+  border-radius: var(--radius-pill);
+  background: var(--primary);
+  color: var(--on-light);
+  font-weight: 500;
+  box-shadow: var(--glass-shadow);
+}
+
+.notice .icon-btn {
+  color: inherit;
+}
+
+

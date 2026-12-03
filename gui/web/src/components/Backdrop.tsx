@@ -1,0 +1,184 @@
+import { useEffect, useState } from 'react';
+import type { CSSProperties } from 'react';
+import type { Inks } from '../data/types';
+import { useViewport } from '../hooks';
+
+export interface BackdropContent {
+  /** Changes when the letters must be replaced, normally the track id. */
+  id: string;
+  words: string[];
+  inks: Inks;
+}
+
+/** Rows longer than this many characters are not grown further when grouping words. */
+const GROUP_MAX = 10;
+
+/**
+ * Split a title into backdrop rows. Words of one or two letters ride with the
+ * next one. Titles of four or more words are grouped into rows of up to
+ * GROUP_MAX characters, so an article never gets a giant row to itself and more
+ * of a long title fits on screen.
+ */
+export function backdropWords(title: string): string[] {
+  const words = title.split(/\s+/).filter(Boolean);
+  const out: string[] = [];
+  let carry = '';
+  for (const word of words) {
+    if (word.length <= 2) {
+      carry += `${word} `;
+      continue;
+    }
+    out.push(carry + word);
+    carry = '';
+  }
+  if (carry) out.push(carry.trim());
+  if (!out.length) return [title];
+  if (words.length < 4) return out;
+
+  const rows: string[] = [];
+  for (const part of out) {
+    const last = rows[rows.length - 1];
+    if (last !== undefined && last.length + 1 + part.length <= GROUP_MAX) {
+      rows[rows.length - 1] = `${last} ${part}`;
+    } else {
+      rows.push(part);
+    }
+  }
+  return rows;
+}
+
+/** Below this lightness an ink disappears against the dark ground. */
+const MIN_INK_LIGHTNESS = 0.3;
+
+/**
+ * Keep the cover's colours as they are, except inks so dark they would vanish
+ * against the ground: those are lightened just enough to read, hue and
+ * saturation untouched.
+ */
+export function visibleInks(inks: Inks): Inks {
+  return inks.map((ink) => {
+    const m = /^#?([0-9a-f]{6})$/i.exec(ink.trim());
+    if (!m) return ink;
+    const n = parseInt(m[1], 16);
+    const r = ((n >> 16) & 255) / 255;
+    const g = ((n >> 8) & 255) / 255;
+    const b = (n & 255) / 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    if (l >= MIN_INK_LIGHTNESS) return ink;
+    const d = max - min;
+    const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+    let h = 0;
+    if (d !== 0) {
+      if (max === r) h = ((g - b) / d) % 6;
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+    }
+    return `hsl(${Math.round(h * 60 + 360) % 360} ${Math.round(s * 100)}% ${MIN_INK_LIGHTNESS * 100}%)`;
+  }) as unknown as Inks;
+}
+
+/** Longest swap: slide duration plus the stagger of the last row (see shell.css). */
+const SWAP_MS = 1500;
+
+let measureCtx: CanvasRenderingContext2D | null = null;
+
+/** Width of a word in em at the backdrop face, measured on a canvas. */
+function emWidth(word: string): number {
+  const fallback = Math.max(1, word.length) * 0.5;
+  if (typeof document === 'undefined') return fallback;
+  measureCtx ??= document.createElement('canvas').getContext('2d');
+  if (!measureCtx) return fallback;
+  measureCtx.font = '900 200px "Big Shoulders Display", Impact, sans-serif';
+  const measured = measureCtx.measureText(word.toUpperCase()).width / 200 - 0.012 * word.length;
+  return measured > 0 ? measured : fallback;
+}
+
+/**
+ * The wallpaper: the playing title in giant letters, one word per row, cycling
+ * through the cover's three inks. It covers the whole window: rows are centred,
+ * bleed off every edge, and each row's letters are sized so the word spans the
+ * full width (within limits, then stretched), so no ground shows beside a short
+ * word. On change each row slides out and the new one slides in, staggered.
+ * Purely decorative, hidden from assistive tech.
+ */
+export function Backdrop({ content }: { content: BackdropContent }) {
+  const { width, height } = useViewport();
+  const [, setFontsReady] = useState(0);
+  const [shown, setShown] = useState<{ current: BackdropContent; leaving: BackdropContent | null }>({
+    current: content,
+    leaving: null,
+  });
+
+  if (shown.current.id !== content.id) {
+    setShown({ current: content, leaving: shown.current });
+  }
+
+  const { current, leaving } = shown;
+
+  useEffect(() => {
+    let alive = true;
+    void document.fonts?.ready.then(() => {
+      if (alive) setFontsReady((n) => n + 1);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!leaving) return;
+    const timer = window.setTimeout(() => setShown((s) => ({ ...s, leaving: null })), SWAP_MS);
+    return () => window.clearTimeout(timer);
+  }, [leaving, current.id]);
+
+  const base = Math.round(width * (width <= 700 ? 0.45 : 0.26));
+  const span = width * 1.04;
+  const wordAt = (c: BackdropContent, row: number) => c.words[row % c.words.length];
+
+  const rows: { top: number; size: number }[] = [];
+  let y = 0;
+  while (y < height + base * 0.4 && rows.length < 24) {
+    const size = Math.min(base * 1.7, Math.max(base * 0.6, span / emWidth(wordAt(current, rows.length))));
+    rows.push({ top: y, size });
+    y += size * 0.795;
+  }
+  const offset = (height - y) / 2;
+
+  const inner = (c: BackdropContent, row: number) => {
+    const word = wordAt(c, row);
+    const size = rows[row].size;
+    const w = emWidth(word) * size;
+    const scale = w < span ? span / w : 1;
+    return (
+      <span className="backdrop-fit" style={{ translate: '-50% 0', transform: `scaleX(${scale})` }}>
+        {word}
+      </span>
+    );
+  };
+
+  return (
+    <div className="backdrop" aria-hidden="true">
+      {rows.map((r, row) => {
+        const delay = { '--row': row } as CSSProperties;
+        return (
+          <div className="backdrop-row" key={row} style={{ top: offset + r.top, fontSize: r.size }}>
+            {leaving && (
+              <span key={`out-${leaving.id}`} className="backdrop-word is-leaving" style={{ ...delay, color: leaving.inks[row % 3] }}>
+                {inner(leaving, row)}
+              </span>
+            )}
+            <span
+              key={`in-${current.id}`}
+              className={`backdrop-word${leaving ? ' is-entering' : ''}`}
+              style={{ ...delay, color: current.inks[row % 3] }}
+            >
+              {inner(current, row)}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

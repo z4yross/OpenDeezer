@@ -1,0 +1,72 @@
+/**
+ * Where the music comes out: the computer (this browser is its remote) or
+ * this browser itself. One control, remembered per browser.
+ */
+import { isMock } from '../api/config';
+import { switchOutput, useOutputMode, useOutputNote, usePlayer } from '../state/player';
+import type { OutputMode } from '../state/player';
+import { useSession } from '../state/session';
+import { Icon } from './Icon';
+
+/** "This phone" on a paired device (and in the demo, which shows the phone's view); a desktop browser otherwise. */
+export function useLocalName(): string {
+  const paired = useSession((s) => s.paired);
+  return paired || isMock ? 'This phone' : 'This browser';
+}
+
+/** One line under the switch: who is playing, or what the browser player is waiting for. */
+function useOutputLine(local: string): string {
+  const mode = useOutputMode();
+  const note = useOutputNote();
+  const playing = usePlayer((s) => s.playing);
+  const idle = usePlayer((s) => s.currentId === '');
+  const where = mode === 'local' ? local.toLowerCase() : 'the computer';
+  if (mode === 'local' && note) return note;
+  if (idle) return `Music will play on ${where}.`;
+  return playing ? `Playing on ${where}.` : `Paused on ${where}.`;
+}
+
+/**
+ * The switch is for a device that is not the computer: a paired phone or tablet (and the demo, which shows
+ * the phone's view). In the computer's own window "this browser" is the same speakers, so there is nothing
+ * to choose; it only stays if that window was somehow left in browser mode, as the way back.
+ */
+export function useCanSwitchOutput(): boolean {
+  const paired = useSession((s) => s.paired);
+  const mode = useOutputMode();
+  return paired || isMock || mode === 'local';
+}
+
+export function OutputSwitch({ className }: { className?: string }) {
+  const mode = useOutputMode();
+  const local = useLocalName();
+  const line = useOutputLine(local);
+  const shown = useCanSwitchOutput();
+  if (!shown) return null;
+  const options: { id: OutputMode; label: string; icon: 'device' | 'phone' }[] = [
+    { id: 'engine', label: 'Computer', icon: 'device' },
+    { id: 'local', label: local, icon: 'phone' },
+  ];
+  return (
+    <div className={`out${className ? ` ${className}` : ''}`}>
+      <div className="out-switch" role="radiogroup" aria-label="Play on">
+        {options.map((o) => (
+          <button
+            key={o.id}
+            type="button"
+            role="radio"
+            aria-checked={o.id === mode}
+            className={o.id === mode ? 'is-on' : undefined}
+            onClick={() => switchOutput(o.id)}
+          >
+            <Icon name={o.icon} />
+            {o.label}
+          </button>
+        ))}
+      </div>
+      <p className="out-line" role="status">
+        {line}
+      </p>
+    </div>
+  );
+}
