@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { apiBase, engineOnly, fallBackToMock, isMock } from './api/config';
+import { startDesktopShell } from './desktop/shell';
 import { ApiError, createHttp } from './api/http';
 import './entry';
 import './styles/fonts.css';
@@ -11,6 +12,7 @@ import './styles/screens.css';
 import './styles/states.css';
 import './styles/remote.css';
 import './styles/output.css';
+import './styles/desktop.css';
 
 /** How long the dev server waits for the engine before showing the demo data. */
 const PROBE_MS = 2500;
@@ -37,6 +39,8 @@ async function devFallback(): Promise<void> {
 
 async function start(): Promise<void> {
   await devFallback();
+  // After the demo data is settled: the demo never gets the desktop window's frame.
+  startDesktopShell();
   const root = createRoot(document.getElementById('root')!);
 
   // Loaded only now: these modules pick the demo or the engine implementation as they load.

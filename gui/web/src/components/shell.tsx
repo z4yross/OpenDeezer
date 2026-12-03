@@ -19,6 +19,7 @@ import { Logo } from './Logo';
 import type { IconName } from './Icon';
 import type { PanelTab } from './panels';
 import { VolumeSlider } from './Transport';
+import { WindowControls } from './WindowChrome';
 
 /** Lets a screen open the now-playing panel (queue, lyrics...) where it is not always visible. */
 export const ShellContext = createContext<{ openPanel: (tab: PanelTab) => void }>({ openPanel: () => {} });
@@ -186,17 +187,17 @@ export function TopBar({ route }: { route: Route }) {
           <VolumeSlider />
         </span>
         {!device && (
-          <button type="button" className="chip" onClick={player.cycleOutput} aria-label={`Output: ${output.name}. Switch output`}>
+          <button type="button" className="chip has-label" onClick={player.cycleOutput} aria-label={`Output: ${output.name}. Switch output`}>
             <Icon name="device" />
-            {output.short}
+            <span className="chip-label">{output.short}</span>
           </button>
         )}
         <ConnectChip />
         <SleepChip />
         {!device && (
-          <Link className="chip" to="/settings" aria-label={`Equalizer: ${preset.name}`}>
+          <Link className="chip has-label" to="/settings" aria-label={`Equalizer: ${preset.name}`}>
             <Icon name="eq" />
-            {preset.name}
+            <span className="chip-label">{preset.name}</span>
           </Link>
         )}
         <QualityChip />
@@ -213,6 +214,7 @@ export function TopBar({ route }: { route: Route }) {
         )}
         <ProfileChip />
       </div>
+      <WindowControls />
     </header>
   );
 }

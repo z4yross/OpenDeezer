@@ -13,8 +13,14 @@ package main
 // answers with a page that sends the webview to it. The UI then runs on
 // http://127.0.0.1:<port>, exactly like in a browser: same origin, same Host
 // and Origin rules, and the phones that join find the listeners
-// they need. The Wails IPC stays bound to the asset server's own origin, so the
-// UI has no access to it (and needs none).
+// they need.
+//
+// The window is frameless: the UI draws its own window controls and drag
+// handle (gui/web/src/desktop). For that, and only that, the Wails IPC also
+// accepts messages from the loopback origin; nothing is bound to it (no Bind),
+// so what it reaches is the window runtime: move, resize, minimise, maximise,
+// quit. The origin is exact, port included, which is why the listener is
+// opened before the window (see main).
 
 import (
 	"bytes"
@@ -70,9 +76,6 @@ var (
 // has painted (the UI's theme-color, #0b0a24).
 var desktopBG = [3]uint8{0x0b, 0x0a, 0x24}
 
-// desktopTitleBar is desktopBG for the Windows title bar and border.
-var desktopTitleBar = windows.RGB(desktopBG[0], desktopBG[1], desktopBG[2])
-
 // desktopApp owns what main starts and the window callbacks stop.
 type desktopApp struct {
 	port        int
@@ -82,6 +85,12 @@ type desktopApp struct {
 	// loginDir is where the sign-in window keeps its throwaway web profiles;
 	// empty when there is no config directory (and then no sign-in window).
 	loginDir string
+
+	// ln is the loopback listener, opened before the window so that its
+	// origin can be given to the Wails IPC; serve takes it over. lnNote says
+	// why it is not on the asked port, for the log once startup runs.
+	ln     net.Listener
+	lnNote string
 
 	ctx      atomic.Value  // context.Context of the running window
 	target   atomic.Value  // string: URL of the loopback server
@@ -141,6 +150,19 @@ func main() {
 		odlog.Error("desktop: command line: %v", err)
 		app.startErr.Store("Invalid command line: " + err.Error())
 	}
+	// The UI's origin must be known before the window exists: the Wails IPC
+	// takes its allowed origins once, when it is created.
+	allowedOrigin := ""
+	if msg, _ := app.startErr.Load().(string); msg == "" {
+		ln, note, err := listenLoopback(app.port)
+		if err != nil {
+			odlog.Error("desktop: %v", err)
+			app.startErr.Store(err.Error())
+		} else {
+			app.ln, app.lnNote = ln, note
+			allowedOrigin = "http://" + ln.Addr().String()
+		}
+	}
 
 	err := wails.Run(&options.App{
 		Title:              desktopTitle,
@@ -152,6 +174,11 @@ func main() {
 		AssetServer:        &assetserver.Options{Handler: http.HandlerFunc(app.bootstrap)},
 		Logger:             wailsLog{},
 		LogLevelProduction: logger.WARNING,
+		// No Windows title bar: the UI draws the controls and the drag handle.
+		// The frame keeps its shadow, rounded corners and edge resizing
+		// (DisableFramelessWindowDecorations stays false).
+		Frameless:              true,
+		BindingsAllowedOrigins: allowedOrigin,
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId:               desktopInstanceID,
 			OnSecondInstanceLaunch: app.secondInstance,
@@ -160,16 +187,6 @@ func main() {
 		OnShutdown: func(context.Context) { app.stop() },
 		Windows: &windows.Options{
 			Theme: windows.Dark,
-			// The title bar and the border take the app's own ground, so the
-			// Windows frame melts into the window instead of sitting on top.
-			CustomTheme: &windows.ThemeSettings{
-				DarkModeTitleBar:          desktopTitleBar,
-				DarkModeTitleBarInactive:  desktopTitleBar,
-				DarkModeTitleText:         windows.RGB(0xd8, 0xd8, 0xe4),
-				DarkModeTitleTextInactive: windows.RGB(0x8a, 0x8a, 0x9c),
-				DarkModeBorder:            desktopTitleBar,
-				DarkModeBorderInactive:    desktopTitleBar,
-			},
 			// Empty would be %APPDATA%\<exe name>; keep it with the rest.
 			WebviewUserDataPath: userData,
 		},
@@ -196,6 +213,9 @@ func (a *desktopApp) startup(ctx context.Context) {
 	// single-instance lock: a second instance must not touch them.
 	if err := deezerlogin.Sweep(a.loginDir); err != nil {
 		odlog.Warn("desktop: sign-in profiles: %v", err)
+	}
+	if a.lnNote != "" {
+		odlog.Warn("desktop: %s", a.lnNote)
 	}
 	if err := a.serve(); err != nil {
 		odlog.Error("desktop: %v", err)
@@ -227,16 +247,13 @@ func (a *desktopApp) webLogin() webhost.WebLogin {
 	}}
 }
 
-// serve starts the loopback server and the engine behind it.
+// serve starts the loopback server on a.ln and the engine behind it.
 func (a *desktopApp) serve() error {
 	static, err := webui.FS()
 	if err != nil {
 		return err
 	}
-	ln, err := listenLoopback(a.port)
-	if err != nil {
-		return err
-	}
+	ln := a.ln
 	port := ln.Addr().(*net.TCPAddr).Port
 	handler, eng := newWebServer(webhost.Config{Static: static, Port: port, LANAddr: a.lanAddr, WebLogin: a.webLogin()})
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
@@ -258,14 +275,17 @@ func (a *desktopApp) serve() error {
 }
 
 // listenLoopback binds 127.0.0.1:port, or a free port when that one is taken
-// (another OpenDeezer build running `--serve`, for example).
-func listenLoopback(port int) (net.Listener, error) {
-	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+// (another OpenDeezer build running `--serve`, for example). note says so then;
+// it is logged by startup, not here: a second instance that is about to exit
+// on the single-instance lock also gets here, and always finds the port taken.
+func listenLoopback(port int) (ln net.Listener, note string, err error) {
+	ln, err = net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err == nil || port == 0 {
-		return ln, err
+		return ln, "", err
 	}
-	odlog.Warn("desktop: port %d is not available (%v); using a free one", port, err)
-	return net.Listen("tcp", "127.0.0.1:0")
+	note = fmt.Sprintf("port %d is not available (%v); using a free one", port, err)
+	ln, err = net.Listen("tcp", "127.0.0.1:0")
+	return ln, note, err
 }
 
 // stop ends playback and closes the server. It runs when the window is gone
@@ -278,6 +298,9 @@ func (a *desktopApp) stop() {
 		a.mu.Lock()
 		srv, handler := a.srv, a.handler
 		a.mu.Unlock()
+		if srv == nil && a.ln != nil {
+			_ = a.ln.Close() // opened by main, never served (second instance, failed start)
+		}
 		if srv != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
@@ -345,15 +368,20 @@ func (a *desktopApp) bootstrapPage() string {
 	head, body := `<meta http-equiv="refresh" content="1">`, `<p>Starting&hellip;</p>`
 	if msg, _ := a.startErr.Load().(string); msg != "" {
 		head = ""
-		body = `<h1>OpenDeezer could not start</h1><pre>` + html.EscapeString(msg) + `</pre>`
+		// The window has no title bar: the page can be dragged (the Wails
+		// runtime is injected into it) and has its own way out.
+		body = `<h1>OpenDeezer could not start</h1><pre>` + html.EscapeString(msg) + `</pre>` +
+			`<button type="button" onclick="window.runtime.Quit()">Close</button>`
 	} else if url, _ := a.target.Load().(string); url != "" {
 		// %q of a URL made of digits and dots is a valid JS string literal.
 		head = ""
 		body = fmt.Sprintf(`<script>location.replace(%q)</script>`, url)
 	}
 	return fmt.Sprintf(`<!doctype html><html lang="en"><head><meta charset="utf-8">%s<title>%s</title>`+
-		`<style>html{background:#%02x%02x%02x;color:#fff;font:16px system-ui,sans-serif}body{margin:2rem}`+
-		`h1{font-size:1.25rem}p,pre{opacity:.8}pre{font:13px ui-monospace,Consolas,monospace;white-space:pre-wrap}</style>`+
+		`<style>html{background:#%02x%02x%02x;color:#fff;font:16px system-ui,sans-serif;min-height:100%%;--wails-draggable:drag}`+
+		`body{margin:2rem}h1{font-size:1.25rem}p,pre{opacity:.8}pre{font:13px ui-monospace,Consolas,monospace;white-space:pre-wrap}`+
+		`button{--wails-draggable:no-drag;font:inherit;color:inherit;background:#ffffff1f;border:0;border-radius:999px;padding:8px 18px;cursor:pointer}`+
+		`button:hover{background:#c42b1c}</style>`+
 		`</head><body>%s</body></html>`,
 		head, html.EscapeString(desktopTitle), desktopBG[0], desktopBG[1], desktopBG[2], body)
 }

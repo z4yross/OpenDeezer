@@ -8,6 +8,7 @@ import type { PanelTab } from './components/panels';
 import { ConnectBanner } from './components/Connect';
 import { Dock, MiniPlayer, MobileBar, MobileHeader, SEARCH_INPUT_ID, ShellContext, TopBar, parentOf } from './components/shell';
 import { Notice } from './components/states';
+import { WindowChrome } from './components/WindowChrome';
 import { IDLE_INKS } from './cover/inks';
 import { useSettledInks } from './cover/sample';
 import { useBreakpoint } from './hooks';
@@ -222,6 +223,7 @@ export function App() {
             <Remote />
           </main>
         </div>
+        <WindowChrome controls />
         <Notice />
       </>
     );
@@ -239,6 +241,7 @@ export function App() {
             </Link>
           )}
         </div>
+        <WindowChrome controls />
         <Notice />
       </>
     );
@@ -295,6 +298,7 @@ export function App() {
 
         {bp === 'mobile' ? <MobileBar route={route} /> : <Dock route={route} />}
       </div>
+      <WindowChrome controls={bp === 'mobile'} />
       <Notice />
     </ShellContext.Provider>
   );

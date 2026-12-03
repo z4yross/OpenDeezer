@@ -1,0 +1,149 @@
+/*
+ * The desktop app's frameless window (src/desktop/shell.ts, components/WindowChrome.tsx).
+ * Everything here hangs off html[data-shell='desktop'], which only the desktop window gets:
+ * a browser, the Android app and the demo data are untouched.
+ *
+ * --wails-draggable is the property Wails v2 reads for drag regions. Custom properties inherit,
+ * so a region's interactive content sets it back to no-drag.
+ */
+
+html[data-shell='desktop'] {
+  /* The strip at the top of the window: the drag handle lives in it, above the top bar. */
+  --win-top: 26px;
+  --pad-top: var(--win-top);
+}
+
+/* No top bar (a phone-width window, the sign-in screens): the strip also holds the window buttons. */
+html[data-shell='desktop']:has(.app[data-bp='mobile'], .solo) {
+  --win-top: 48px;
+}
+
+html[data-shell='desktop'] .app[data-bp='compact'],
+html[data-shell='desktop'] .app[data-bp='mobile'] {
+  padding-top: var(--win-top);
+}
+
+html[data-shell='desktop'] .solo {
+  padding-top: max(calc(var(--win-top) + 8px), 19vh);
+}
+
+/* While the pointer is on a resize edge, everything shows the edge's cursor. */
+html[data-resize-edge] * {
+  cursor: inherit !important;
+}
+
+/* ---------- drag regions ---------- */
+
+.win-strip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  height: var(--win-top);
+  display: grid;
+  place-items: center;
+  user-select: none;
+  --wails-draggable: drag;
+}
+
+.win-handle {
+  width: 44px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.32);
+  transition: background-color 150ms ease-out, width 150ms ease-out;
+  pointer-events: none;
+}
+
+.win-strip:hover .win-handle {
+  width: 56px;
+  background: rgba(255, 255, 255, 0.6);
+}
+
+/* The bare top bar moves the window too; whatever can be clicked or typed in does not. */
+html[data-shell='desktop'] .topbar,
+html[data-shell='desktop'] .topbar .spacer,
+html[data-shell='desktop'] .topbar .status,
+html[data-shell='desktop'] .topbar .win-controls {
+  --wails-draggable: drag;
+}
+
+html[data-shell='desktop'] .topbar * {
+  --wails-draggable: no-drag;
+}
+
+.win-controls,
+.win-controls * {
+  --wails-draggable: no-drag;
+}
+
+/*
+ * The window buttons take room the top bar did not have to spare: in the window, the bar's labels
+ * give way first (the chips keep their icon and their full name for screen readers), then the
+ * volume slider, which the now-playing panel also has.
+ */
+@media (max-width: 1499px) {
+  html[data-shell='desktop'] .topbar .chip-label,
+  html[data-shell='desktop'] .topbar .chip-text {
+    display: none;
+  }
+
+  html[data-shell='desktop'] .topbar .chip.has-label,
+  html[data-shell='desktop'] .topbar .chip.is-icon:has(.chip-text) {
+    padding: 8px;
+  }
+}
+
+@media (max-width: 1279px) {
+  html[data-shell='desktop'] .topbar .status-volume {
+    display: none;
+  }
+}
+
+/* ---------- window buttons ---------- */
+
+.win-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.topbar .win-controls {
+  margin-left: 4px;
+}
+
+.win-controls.is-floating {
+  position: fixed;
+  top: 7px;
+  right: 10px;
+  z-index: 41;
+}
+
+.win-btn.chip.is-icon {
+  padding: 6px;
+  background-image: var(--glass-grain);
+  background-size: var(--glass-grain-size);
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.win-btn:hover {
+  background-color: var(--fill-2);
+}
+
+.win-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+/* Close turns Windows' red under the pointer, as the title bar's own button did. */
+.win-btn.win-close:hover,
+.win-btn.win-close:focus-visible {
+  background-color: #c42b1c;
+  color: #fff;
+}
+
+.win-btn.win-close:active {
+  background-color: #a52317;
+}
