@@ -19,7 +19,8 @@ import { Icon } from './Icon';
 import { NotForMe } from './NotForMe';
 import { OutputSwitch, useCanSwitchOutput, useLocalName } from './OutputSwitch';
 import { useRowDrag } from './rowDrag';
-import { Empty, ErrorState, Loading } from './states';
+import { LyricsSkeleton, QueueSkeletonCells, QueueSkeletonRows, RowsSkeleton } from './Skeleton';
+import { Empty, ErrorState } from './states';
 import { Seek, Transport, VolumeSlider } from './Transport';
 import '../styles/queue.css';
 
@@ -159,17 +160,17 @@ export function QueueList() {
             </li>
           );
         })}
+        {/* An endless queue with nothing in it yet: rows shaped like the ones on their way. */}
+        {more.open && upNext.length === 0 && <QueueSkeletonRows count={6} />}
         {more.open && (
-          <li className="queue-more" role="status" aria-busy={more.busy}>
+          <li className={`queue-more${upNext.length === 0 ? ' is-first' : ''}`} role="status" aria-busy={more.busy}>
             <span className="queue-more-edge" ref={more.edge} aria-hidden="true" />
             <span className="state-sr">{more.busy ? 'Loading more tracks…' : 'More tracks follow'}</span>
-            <div className="state-row" aria-hidden="true">
-              <i />
-              <span>
-                <b />
-                <u />
-              </span>
-            </div>
+            {upNext.length > 0 && (
+              <div className="queue-more-row skeleton-body" aria-hidden="true">
+                <QueueSkeletonCells i={upNext.length} />
+              </div>
+            )}
           </li>
         )}
       </ul>
@@ -256,7 +257,7 @@ export function LyricsView({ className }: { className?: string }) {
   let body;
   if (track.id === '') body = <p className="is-now lyrics-none">Nothing is playing.</p>;
   else if (lyrics.status === 'error') body = <ErrorState message={lyrics.error ?? ''} onRetry={lyrics.reload} />;
-  else if (lyrics.status === 'loading' && track.kind !== 'episode') body = <Loading label="Loading lyrics" rows={4} />;
+  else if (lyrics.status === 'loading' && track.kind !== 'episode') body = <LyricsSkeleton />;
   else if (lines) {
     body = lines.map((line, i) => (
       <p key={`${line.t}-${i}`} className={i === active ? 'is-now' : undefined} aria-current={i === active ? 'true' : undefined}>
@@ -443,7 +444,7 @@ function HistoryPanel() {
   if (history.status === 'loading') {
     return (
       <div className="panel-scroll">
-        <Loading label="Loading history" rows={5} />
+        <RowsSkeleton label="Loading history" rows={5} cover={38} />
       </div>
     );
   }

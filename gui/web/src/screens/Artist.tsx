@@ -6,6 +6,7 @@ import { Link } from '../router';
 import { TrackRow } from '../components/bits';
 import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
+import { ArtistSkeleton } from '../components/Skeleton';
 import { Empty, Loaded } from '../components/states';
 import { player } from '../state/player';
 import { NotFound } from './Album';
@@ -14,7 +15,7 @@ export function Artist({ id }: { id: string }) {
   const view = useResource(id ? `artist:${id}` : null, (signal) => source.artist(id, signal));
   if (!id) return <NotFound what="artist" />;
   return (
-    <Loaded resource={view} label="Loading artist" rows={6}>
+    <Loaded resource={view} skeleton={<ArtistSkeleton />}>
       {(data) => (data ? <ArtistPage view={data} /> : <NotFound what="artist" />)}
     </Loaded>
   );
