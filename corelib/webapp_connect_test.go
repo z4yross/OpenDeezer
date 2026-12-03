@@ -207,6 +207,7 @@ type peerPlayer struct {
 	commands  chan string
 	snapshots atomic.Int32
 	status    atomic.Value // string; "paused" when unset
+	volume    atomic.Value // float64; 0 when unset
 }
 
 func (p *peerPlayer) State() connect.State {
@@ -214,7 +215,8 @@ func (p *peerPlayer) State() connect.State {
 	if s == "" {
 		s = "paused"
 	}
-	return connect.State{Status: s}
+	v, _ := p.volume.Load().(float64)
+	return connect.State{Status: s, Volume: v}
 }
 func (p *peerPlayer) Command(_ connect.PeerInfo, c connect.Command) error {
 	if p.commands != nil {
@@ -228,6 +230,11 @@ func (p *peerPlayer) Command(_ connect.PeerInfo, c connect.Command) error {
 		p.status.Store("playing")
 	case connect.CmdPause:
 		p.status.Store("paused")
+	case connect.CmdVolume:
+		var a struct{ Volume float64 }
+		if json.Unmarshal(c.Args, &a) == nil {
+			p.volume.Store(a.Volume)
+		}
 	}
 	return nil
 }
