@@ -39,7 +39,11 @@ func newerClaim(a int64, ida DeviceID, b int64, idb DeviceID) bool {
 // localState is this device's player, stamped with its claim. A player that
 // has just started playing makes a new claim.
 func (n *Node) localState() State {
+	n.stateMu.Lock()
+	defer n.stateMu.Unlock()
 	st := n.cfg.Handler.State()
+	n.stateSeq++
+	st.Seq = n.stateSeq
 	on := active(st.Status)
 	n.mu.Lock()
 	if on && !n.wasActive {
@@ -136,6 +140,14 @@ func (n *Node) Active() (ActiveInfo, bool) {
 		return ActiveInfo{}, false
 	}
 	return ActiveInfo{ID: best.id, Playing: best.playing, Online: best.online}, true
+}
+
+// newerState reports whether st, heard from the peer, is not older than the
+// state held for it (State.Seq): a state message overtaken by a command's
+// answer must not put the player back the way it was. A peer that restarted
+// counts again from 1.
+func (p *peer) newerState(st *State, restarted bool) bool {
+	return restarted || p.state == nil || st.Seq == 0 || st.Seq >= p.state.Seq
 }
 
 // released notes that playback here was stopped for another device: the next

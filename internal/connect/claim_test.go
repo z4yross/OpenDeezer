@@ -248,3 +248,75 @@ func TestNewerClaim(t *testing.T) {
 		t.Fatal("equal claims: the larger id wins, on both sides")
 	}
 }
+
+// o51: the phone holds the session, paused. The PC's play button resumes it
+// on the phone: the phone plays on, with a claim newer than every one heard
+// of (a resume is a new start), so no older claim stops it, and both devices
+// follow the phone. The answer to the command carries the phone's new state,
+// so the PC shows it without waiting for a state message.
+func TestResumeOnThePausedHolder(t *testing.T) {
+	fixClock(t, func() int64 { return 7_000_000 }) // only the claims heard of move them on
+	a, b, pa, pb := lossyPair(t, newLossyNet(0, 0, 0), fastClaims)
+
+	setStatus(a, pa, "playing")
+	waitFor(t, "the PC's claim on the phone", func() bool { st, _ := peerState(b, a.ID()); return st != nil && st.ActiveAt > 0 })
+	setStatus(b, pb, "playing")
+	waitFor(t, "the PC to stop", func() bool { return releasedOf(pa) })
+	setStatus(b, pb, "paused")
+	waitFor(t, "the paused phone holding the session on the PC", func() bool { return activeIs(a, b.ID(), false) })
+	before, _ := peerState(a, b.ID())
+
+	if err := a.Command(context.Background(), b.ID(), Command{Name: CmdResume}); err != nil {
+		t.Fatal(err)
+	}
+	// The answer carried the state: the PC knows at once.
+	st, _ := peerState(a, b.ID())
+	if st == nil || st.Status != "playing" || st.ActiveAt <= before.ActiveAt {
+		t.Fatalf("after the resume the PC sees %+v (claim before %d)", st, before.ActiveAt)
+	}
+	if !activeIs(a, b.ID(), true) {
+		t.Fatal("the PC does not follow the playing phone")
+	}
+	stillPlaying(t, "the phone", pb, 400*time.Millisecond)
+	if statusOf(pa) == "playing" {
+		t.Fatal("the PC plays too")
+	}
+}
+
+// How long a control takes between two devices with a LAN-like network
+// (2-4 ms each way): the command's answer, which carries the new state, and
+// a change made on the phone itself reaching the PC (a state message).
+// Logged for o51 ("a bit slow").
+func TestControlRoundTrip(t *testing.T) {
+	a, b, _, pb := lossyPair(t, newLossyNet(0, 2*time.Millisecond, 2*time.Millisecond), fastClaims)
+	var cmd, push latencies
+	for i := 0; i < 20; i++ {
+		want, name := "playing", CmdResume
+		if i%2 == 1 {
+			want, name = "paused", CmdPause
+		}
+		start := time.Now()
+		if err := a.Command(context.Background(), b.ID(), Command{Name: name}); err != nil {
+			t.Fatal(err)
+		}
+		cmd = append(cmd, time.Since(start))
+		if st, _ := peerState(a, b.ID()); st == nil || st.Status != want {
+			t.Fatalf("after %s the PC sees %+v", name, st)
+		}
+	}
+	for i := 0; i < 20; i++ {
+		want := "playing"
+		if i%2 == 1 {
+			want = "paused"
+		}
+		time.Sleep(80 * time.Millisecond) // one change at a time, as a person makes them
+		start := time.Now()
+		setStatus(b, pb, want)
+		waitFor(t, "the change on the PC", func() bool { st, _ := peerState(a, b.ID()); return st != nil && st.Status == want })
+		push = append(push, time.Since(start))
+	}
+	t.Logf("command answered with the state: %v; change pushed: %v", cmd, push)
+	if push.pct(0.5) > 150*time.Millisecond {
+		t.Fatalf("a change takes %v to reach the other device", push.pct(0.5))
+	}
+}

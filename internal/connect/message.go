@@ -122,6 +122,12 @@ type State struct {
 	// Of two devices that play, the one with the later claim (then the larger
 	// device id) plays on and the other stops (Node.arbitrate).
 	ActiveAt int64 `json:"activeAt,omitempty"`
+
+	// Seq numbers the sender's reads of its player, in order, within one run
+	// of it (Header.Session). A state with a lower number than the one held
+	// is an older read that arrived late (a state message overtaken by a
+	// command's answer) and is dropped. 0 from an older version: always taken.
+	Seq uint64 `json:"seq,omitempty"`
 }
 
 // Command names (Command.Name). Args is the JSON body the web API route of

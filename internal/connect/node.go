@@ -181,6 +181,11 @@ type Node struct {
 	maxClaim  int64
 	wasActive bool
 	yielding  atomic.Bool
+
+	// stateMu orders the reads of this device's player with their numbers
+	// (State.Seq, stateSeq): a later number is never an older read.
+	stateMu  sync.Mutex
+	stateSeq uint64
 }
 
 // NewNode builds a node; nothing runs before Start.
@@ -915,7 +920,7 @@ func (n *Node) handle(h Header, m *Message) {
 			p.hello = hello
 			shared = m.Hello.Relay
 		}
-		if m.State != nil {
+		if m.State != nil && p.newerState(m.State, restarted) {
 			p.state, p.stateAt, changed = m.State, now, true
 			heard = m.State
 		}
@@ -927,14 +932,14 @@ func (n *Node) handle(h Header, m *Message) {
 		n.cfg.OnChange()
 		return
 	case TypeState:
-		if m.State != nil {
+		if m.State != nil && p.newerState(m.State, restarted) {
 			p.state, p.stateAt, changed = m.State, now, true
 			heard = m.State
 		}
 	case TypePong:
 		p.pongs = true
 	case TypeAck, TypeError, TypeQueue, TypeTransfer:
-		if m.Type == TypeAck && m.State != nil {
+		if m.Type == TypeAck && m.State != nil && p.newerState(m.State, restarted) {
 			// The state right after the command: shown at once.
 			p.state, p.stateAt, changed = m.State, now, true
 			heard = m.State
@@ -1147,7 +1152,7 @@ func (n *Node) loop(done chan struct{}) {
 		st := n.localState()
 		n.arbitrate(st)
 		key := st
-		key.PositionMS, key.AtMS = 0, 0
+		key.PositionMS, key.AtMS, key.Seq = 0, 0, 0
 		b, _ := json.Marshal(key)
 		every := n.cfg.IdleEvery
 		if st.Status == "playing" || st.Status == "loading" {
