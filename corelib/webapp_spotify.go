@@ -68,7 +68,7 @@ var (
 		oauth    string // the state parameter of the pending sign-in
 		verifier string
 		started  time.Time
-		client   *deezer.Client // the session the import is for
+		userID   string // the Deezer user the import was started for
 		done     int
 		total    int
 		err      string
@@ -133,7 +133,7 @@ func (e *webEngine) SpotifyStart() (webapi.SpotifyStart, error) {
 		return webapi.SpotifyStart{}, &webapi.StatusError{Code: http.StatusConflict, Err: errors.New("an import is already running")}
 	}
 	spot.oauth, spot.verifier = spotify.NewState(), spotify.NewVerifier()
-	spot.state, spot.started, spot.client = spotifyWaiting, spotifyNow(), c
+	spot.state, spot.started, spot.userID = spotifyWaiting, spotifyNow(), c.UserID()
 	spot.done, spot.total, spot.err = 0, 0, ""
 	return webapi.SpotifyStart{AuthorizeURL: spotify.AuthorizeURL(clientID, spotifyRedirectURI, spot.oauth, spot.verifier)}, nil
 }
@@ -147,7 +147,7 @@ func (e *webEngine) SpotifyCancel() {
 		spot.cancel = nil
 	}
 	spot.gen++
-	spot.state, spot.oauth, spot.verifier, spot.client = spotifyIdle, "", "", nil
+	spot.state, spot.oauth, spot.verifier, spot.userID = spotifyIdle, "", "", ""
 	spot.done, spot.total, spot.err = 0, 0, ""
 }
 
@@ -163,8 +163,17 @@ func (e *webEngine) SpotifyCallback(code, state, errCode string) (string, error)
 		spot.mu.Unlock()
 		return "", invalid
 	}
-	verifier, c := spot.verifier, spot.client
+	verifier, userID := spot.verifier, spot.userID
 	spot.oauth, spot.verifier = "", ""
+	// The import is stored for the Deezer user it was started for: a session
+	// that changed meanwhile (logout, another account or profile) ends it.
+	c := curClient()
+	if c == nil || c.UserID() != userID {
+		spot.state, spot.err = spotifyError, "the Deezer account changed since the import started"
+		spot.mu.Unlock()
+		return "", &webapi.StatusError{Code: http.StatusConflict,
+			Err: errors.New("The Deezer account changed since the import started. Start it again in OpenDeezer.")}
+	}
 	if errCode != "" || code == "" {
 		spot.state, spot.err = spotifyError, "the Spotify sign-in was cancelled"
 		spot.mu.Unlock()
@@ -242,7 +251,7 @@ func spotifyFinish(gen int, errMsg string) {
 	if spot.gen != gen {
 		return // cancelled or replaced meanwhile
 	}
-	spot.cancel, spot.client = nil, nil
+	spot.cancel = nil
 	if errMsg != "" {
 		spot.state, spot.err = spotifyError, errMsg
 		return

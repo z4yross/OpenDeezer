@@ -15,9 +15,11 @@ package main
 //     (song.getSearchTrackMix), one seed after the other.
 //
 // How a refill works: the refiller calls lanesNext through endlessFetch,
-// under endlessMu and its 2 s gap and back-off. The first call fetches every
-// lane once, one after the other; every later call fetches one lane, the one
-// with the least waiting for its weight. Each batch goes through the "not
+// under endlessMu and its 2 s gap and back-off. The first call fetches the
+// first lane and starts with a few of its tracks; the other lanes are fetched
+// in the background, 2 s apart. Every later call fetches one lane, the one
+// with the least waiting for its weight (a lane whose last fetches added
+// nothing rests, see flowmix.Mixer). Each batch goes through the "not
 // for me" list and the versions preference before it waits in the lane.
 // Then up to lanesBatch tracks are interleaved by weight (flowmix.Mixer):
 // at most 3 in a row from one lane, at most one track per artist in any 10.
@@ -25,7 +27,8 @@ package main
 // line of the queue.
 //
 // A lane that fails is set aside for lanesLaneRetry (it does not hold the
-// others back). Mixes are per Deezer user: <config dir>/flowmixes-<id>.json.
+// others back). Tracks of a mix saved with learn off carry
+// deezer.Track.NoLearn. Nothing holds lanesMu while Deezer is asked. Mixes are per Deezer user: <config dir>/flowmixes-<id>.json.
 
 import (
 	"errors"
@@ -91,9 +94,14 @@ var (
 	lanesProfiles = func(c *deezer.Client) []deezer.Profile { return c.Profiles() }
 
 	lanesNow = time.Now
+	// lanesSleep paces the background fetches of a starting mix (tests).
+	lanesSleep    = time.Sleep
+	lanesStartGap = endlessMinGap
 
 	lanesMu sync.Mutex
 	lanes   lanesRun
+	// lanesGen numbers the runs, never reused (guarded by lanesMu).
+	lanesGen uint64
 
 	profileMu      sync.Mutex
 	profileOwner   *deezer.Client
@@ -102,6 +110,7 @@ var (
 
 // lanesRun is the state of the mix the queue plays.
 type lanesRun struct {
+	gen      uint64 // changes with every reset: a fetch of an older run is dropped
 	c        *deezer.Client
 	mixID    string
 	storeVer uint64
@@ -109,6 +118,7 @@ type lanesRun struct {
 	mixer    *flowmix.Mixer
 	steps    map[string]int       // lane id -> fetches so far
 	downTill map[string]time.Time // lane id -> set aside until
+	pending  map[string]bool      // lane id -> a fetch is in flight
 	stale    int
 }
 
@@ -131,6 +141,15 @@ func mixStore(c *deezer.Client) *flowmix.Store {
 	}
 	mixStores[key] = st
 	return st
+}
+
+// mixesVersion is PlayerState.MixesVersion: 0 while logged out.
+func mixesVersion() uint64 {
+	c := curClient()
+	if c == nil {
+		return 0
+	}
+	return mixStore(c).Version()
 }
 
 // mixNoLearn reports whether the saved mix with that id has learn off.
@@ -168,17 +187,19 @@ func seedAt(l flowmix.Lane, step int) (artist bool, id string) {
 }
 
 // laneProfileClient returns the client that acts as a Family profile,
-// signing it in on first use.
+// signing it in on first use. The sign-in runs without profileMu held; two
+// callers racing for the same profile keep the first client stored.
 func laneProfileClient(c *deezer.Client, profileID string) (*deezer.Client, error) {
 	if profileID == c.UserID() {
 		return c, nil
 	}
 	profileMu.Lock()
-	defer profileMu.Unlock()
 	if profileOwner != c {
 		profileOwner, profileClients = c, map[string]*deezer.Client{}
 	}
-	if pc := profileClients[profileID]; pc != nil {
+	pc := profileClients[profileID]
+	profileMu.Unlock()
+	if pc != nil {
 		return pc, nil
 	}
 	pc, err := c.WithProfile(profileID)
@@ -188,12 +209,33 @@ func laneProfileClient(c *deezer.Client, profileID string) (*deezer.Client, erro
 	if err := pc.Login(); err != nil {
 		return nil, err
 	}
+	profileMu.Lock()
+	defer profileMu.Unlock()
+	if profileOwner != c {
+		return pc, nil // the session changed meanwhile: use it once, keep nothing
+	}
+	if known := profileClients[profileID]; known != nil {
+		return known, nil
+	}
 	profileClients[profileID] = pc
 	return pc, nil
 }
 
+// lanesForget drops the playing mix's state and the profile clients: the
+// session ended or changed (resetPlayback, Logout).
+func lanesForget() {
+	lanesMu.Lock()
+	lanesGen++
+	lanes = lanesRun{gen: lanesGen}
+	lanesMu.Unlock()
+	profileMu.Lock()
+	profileOwner, profileClients = nil, map[string]*deezer.Client{}
+	profileMu.Unlock()
+}
+
 // laneProfilesCheck refuses profile lanes that are not profiles of this
-// session, or that the listener hid.
+// session, or that are hidden: by the listener, or by a built-in default not
+// stored yet (flowmix.DefaultStyles).
 func laneProfilesCheck(c *deezer.Client, st *flowmix.Store, m flowmix.Mix) error {
 	known := map[string]bool{}
 	for _, p := range lanesProfiles(c) {
@@ -202,6 +244,10 @@ func laneProfilesCheck(c *deezer.Client, st *flowmix.Store, m flowmix.Mix) error
 	hidden := map[string]bool{}
 	for _, p := range st.Profiles() {
 		hidden[p.ID] = p.Hidden
+	}
+	_, styles := mixStyles(c, st)
+	for _, p := range styles {
+		hidden[p.ID] = hidden[p.ID] || p.Hidden
 	}
 	for _, l := range m.Lanes {
 		if l.Kind != flowmix.KindProfile {
@@ -225,22 +271,23 @@ func lanesStart(c *deezer.Client, mixID string) error {
 }
 
 func lanesResetLocked(c *deezer.Client, mixID string) error {
+	lanesGen++
+	gen := lanesGen
+	lanes = lanesRun{gen: gen}
 	st := mixStore(c)
-	ver := st.Version()
 	m, ok := st.Get(mixID)
 	if !ok {
-		lanes = lanesRun{}
 		return &webapi.StatusError{Code: http.StatusNotFound, Err: errors.New("no such mix")}
 	}
 	if err := laneProfilesCheck(c, st, m); err != nil {
-		lanes = lanesRun{}
 		return err
 	}
 	lanes = lanesRun{
-		c: c, mixID: mixID, storeVer: ver, mix: m,
+		gen: gen, c: c, mixID: mixID, storeVer: st.Version(), mix: m,
 		mixer:    flowmix.NewMixer(laneWeights(m)),
 		steps:    map[string]int{},
 		downTill: map[string]time.Time{},
+		pending:  map[string]bool{},
 	}
 	return nil
 }
@@ -267,80 +314,153 @@ func sameLanes(a, b flowmix.Mix) bool {
 	return true
 }
 
+// laneJob is one lane fetch planned under lanesMu and run without it.
+type laneJob struct {
+	lane flowmix.Lane
+	step int
+	ts   []deezer.Track
+	err  error
+}
+
+// run fetches the lane and passes the batch through the "not for me" list
+// and the versions preference (both may look things up). No lock is held.
+func (j *laneJob) run(c *deezer.Client) {
+	ts, err := laneFetch(c, j.lane, j.step)
+	if err != nil {
+		j.err = err
+		return
+	}
+	j.ts = versionFilter(c, blockFilter(c, ts, ""), "")
+}
+
+// lanesApplyLocked feeds a finished job to its lane (found by id: the mix
+// may have been edited meanwhile). Callers hold lanesMu.
+func lanesApplyLocked(j *laneJob, now time.Time) {
+	delete(lanes.pending, j.lane.ID)
+	at := -1
+	for i, l := range lanes.mix.Lanes {
+		if l.ID == j.lane.ID {
+			at = i
+		}
+	}
+	if at < 0 {
+		return
+	}
+	if j.err != nil {
+		lanes.downTill[j.lane.ID] = now.Add(lanesLaneRetry)
+		odlog.Warn("flow mix: lane %q failed: %s", j.lane.Label, webapi.Redact(j.err.Error()))
+		return
+	}
+	for k := range j.ts {
+		j.ts[k].Lane = lanes.mix.Lanes[at].Label
+	}
+	lanes.mixer.Feed(at, j.ts)
+}
+
+// lanesSyncLocked brings the run in line with the store: a restored queue,
+// a changed session, an edited mix. Callers hold lanesMu.
+func lanesSyncLocked(c *deezer.Client, mixID string) error {
+	if lanes.c != c || lanes.mixID != mixID || lanes.mixer == nil {
+		return lanesResetLocked(c, mixID)
+	}
+	st := mixStore(c)
+	if st.Version() == lanes.storeVer {
+		return nil
+	}
+	m, ok := st.Get(mixID)
+	if !ok {
+		return &webapi.StatusError{Code: http.StatusNotFound, Err: errors.New("no such mix")}
+	}
+	if err := laneProfilesCheck(c, st, m); err != nil {
+		return err
+	}
+	if !sameLanes(lanes.mix, m) {
+		lanes.mixer = flowmix.NewMixer(laneWeights(m))
+	} else {
+		lanes.mixer.SetWeights(laneWeights(m))
+	}
+	lanes.mix, lanes.storeVer = m, st.Version()
+	return nil
+}
+
 // lanesNext is endlessFetch for a varied Flow: it fetches what the lanes
 // need and returns the next interleaved tracks. An edit of the mix applies
 // from the next call on.
+//
+// The first call of a run fetches the first lane only and hands out a few of
+// its tracks, so playback starts after one fetch; the other lanes are
+// fetched in the background, lanesStartGap apart, and the refills after that
+// interleave them. Every later call fetches the hungriest lane. No lock is
+// held while Deezer is asked.
 func lanesNext(c *deezer.Client, mixID string) ([]deezer.Track, error) {
 	lanesMu.Lock()
-	defer lanesMu.Unlock()
-	if lanes.c != c || lanes.mixID != mixID || lanes.mixer == nil {
-		// A queue restored after a restart, or the session changed.
-		if err := lanesResetLocked(c, mixID); err != nil {
-			return nil, err
-		}
-	} else if st := mixStore(c); st.Version() != lanes.storeVer {
-		m, ok := st.Get(mixID)
-		if !ok {
-			return nil, &webapi.StatusError{Code: http.StatusNotFound, Err: errors.New("no such mix")}
-		}
-		if err := laneProfilesCheck(c, st, m); err != nil {
-			return nil, err
-		}
-		if !sameLanes(lanes.mix, m) {
-			lanes.mixer = flowmix.NewMixer(laneWeights(m))
-		} else {
-			lanes.mixer.SetWeights(laneWeights(m))
-		}
-		lanes.mix, lanes.storeVer = m, st.Version()
+	if err := lanesSyncLocked(c, mixID); err != nil {
+		lanesMu.Unlock()
+		return nil, err
 	}
-
 	now := lanesNow()
 	mx := lanes.mixer
 	for i, l := range lanes.mix.Lanes {
-		mx.SetDown(i, now.Before(lanes.downTill[l.ID]))
+		mx.SetDown(i, now.Before(lanes.downTill[l.ID]) || lanes.pending[l.ID])
 	}
-	// What to fetch: every lane not fetched yet, else the hungriest one.
-	var todo []int
+	start := len(lanes.pending) == 0
 	for i := range lanes.mix.Lanes {
-		if !mx.Fed(i) && !now.Before(lanes.downTill[lanes.mix.Lanes[i].ID]) {
-			todo = append(todo, i)
+		if mx.Fed(i) {
+			start = false
 		}
 	}
-	if len(todo) == 0 {
-		if i := mx.Hungriest(); i >= 0 {
-			todo = []int{i}
-		}
-	}
-	var firstErr error
-	fetched := 0
-	for _, i := range todo {
+	plan := func(i int) *laneJob {
 		l := lanes.mix.Lanes[i]
 		step := lanes.steps[l.ID]
 		lanes.steps[l.ID] = step + 1
-		ts, err := laneFetch(c, l, step)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			lanes.downTill[l.ID] = now.Add(lanesLaneRetry)
-			mx.SetDown(i, true)
-			odlog.Warn("flow mix: lane %q failed: %s", l.Label, webapi.Redact(err.Error()))
-			continue
-		}
-		fetched++
-		ts = versionFilter(c, blockFilter(c, ts, ""), "")
-		for k := range ts {
-			ts[k].Lane = l.Label
-		}
-		mx.Feed(i, ts)
+		lanes.pending[l.ID] = true
+		return &laneJob{lane: l, step: step}
 	}
-	picks := mx.Take(lanesBatch)
+	var now1 *laneJob
+	var later []*laneJob
+	if start {
+		for i, l := range lanes.mix.Lanes {
+			if now.Before(lanes.downTill[l.ID]) {
+				continue
+			}
+			if now1 == nil {
+				now1 = plan(i)
+			} else {
+				later = append(later, plan(i))
+			}
+		}
+	} else if i := mx.Hungriest(); i >= 0 {
+		now1 = plan(i)
+	}
+	gen := lanes.gen
+	lanesMu.Unlock()
+
+	if now1 != nil {
+		now1.run(c)
+	}
+
+	lanesMu.Lock()
+	defer lanesMu.Unlock()
+	if lanes.gen != gen {
+		return nil, nil // replaced meanwhile (another mix, a logout)
+	}
+	if now1 != nil {
+		lanesApplyLocked(now1, lanesNow())
+	}
+	if len(later) > 0 {
+		go lanesBackground(c, gen, later)
+	}
+	n := lanesBatch
+	if start {
+		n = flowmix.MaxRun
+	}
+	picks := lanes.mixer.Take(n)
 	if len(picks) == 0 {
-		if fetched == 0 && firstErr != nil {
-			return nil, firstErr
+		if now1 != nil && now1.err != nil {
+			return nil, now1.err
 		}
 		if lanes.stale++; lanes.stale >= lanesStaleAfter {
-			mx.Forget()
+			lanes.mixer.Forget()
 			lanes.stale = 0
 		}
 		return nil, nil
@@ -349,8 +469,34 @@ func lanesNext(c *deezer.Client, mixID string) ([]deezer.Track, error) {
 	out := make([]deezer.Track, len(picks))
 	for k, p := range picks {
 		out[k] = p.Track
+		// A mix that does not learn stays so for its rows, even if it is
+		// edited or deleted before they play (webapp_private.go).
+		out[k].NoLearn = !lanes.mix.Learn
 	}
 	return out, nil
+}
+
+// lanesBackground fetches the other lanes of a starting mix, one after the
+// other, lanesStartGap apart, then asks the refiller to look again.
+func lanesBackground(c *deezer.Client, gen uint64, jobs []*laneJob) {
+	for _, j := range jobs {
+		lanesSleep(lanesStartGap)
+		lanesMu.Lock()
+		stale := lanes.gen != gen
+		lanesMu.Unlock()
+		if stale {
+			return
+		}
+		j.run(c)
+		lanesMu.Lock()
+		if lanes.gen != gen {
+			lanesMu.Unlock()
+			return
+		}
+		lanesApplyLocked(j, lanesNow())
+		lanesMu.Unlock()
+	}
+	kickEndless()
 }
 
 // ---- webapi.FlowMixes ----
@@ -532,6 +678,7 @@ func (e *webEngine) MixDelete(id string) error {
 	playing := engineQ.Source() == queue.Source{Kind: queue.SourceFlowLanes, ID: id}
 	queueMu.Unlock()
 	if playing {
+		// Its queued rows stay, and keep their NoLearn mark.
 		clearEndlessSource()
 	}
 	notifyWebState()

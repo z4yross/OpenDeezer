@@ -103,6 +103,9 @@ type PlayerState struct {
 	// logged out.
 	BlocklistVersion uint64     `json:"blocklistVersion"`
 	Sleep            SleepState `json:"sleep"`
+	// MixesVersion changes whenever the saved mixes or the profile labels
+	// change (GET /api/mixes); 0 while logged out or without the feature.
+	MixesVersion uint64 `json:"mixesVersion,omitempty"`
 	// Private is private mode (see PrivateState); all false without it.
 	Private PrivateState `json:"private"`
 	Error   string       `json:"error"` // last playback error when state == "error"

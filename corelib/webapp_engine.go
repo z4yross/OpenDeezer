@@ -336,6 +336,7 @@ func resetPlayback() {
 	queueMu.Unlock()
 	clearEnginePreload()
 	setCurrentTrack(deezer.Track{})
+	lanesForget() // a varied Flow's state and profile sessions go with the session
 }
 
 // Logout ends the session everywhere in the process: playback, the queue, the
@@ -595,6 +596,7 @@ func (e *webEngine) PlayerState() webapi.PlayerState {
 	queueMu.Unlock()
 	st.BlocklistVersion = blockVersion()
 	st.Private = privateState()
+	st.MixesVersion = mixesVersion()
 
 	if cur, kind := currentTrackSnapshot(); cur.ID != "" {
 		t := bridge.FromTrack(cur)
@@ -1100,8 +1102,10 @@ var reportPlay = func(c *deezer.Client, id string) { _ = c.NowPlaying(id) }
 // user's adsDisabled opt-out itself.
 func engineTrackStarted(t deezer.Track) {
 	// Private mode and mixes that do not learn are not reported
-	// (webapp_private.go); likes are separate and still go out.
-	if c := curClient(); c != nil && t.ID != "" && !playsPrivate() {
+	// (webapp_private.go); likes are separate and still go out. The decision
+	// is taken now and kept for the track's history entry.
+	private := stampPrivate(t)
+	if c := curClient(); c != nil && t.ID != "" && !private {
 		go reportPlay(c, t.ID) // best-effort, off the play path (like DZPlay)
 	}
 	kickPreload()
