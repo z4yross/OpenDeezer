@@ -959,8 +959,18 @@ func enginePlayResolvedGuarded(c *deezer.Client, p *audio.Player, t deezer.Track
 // engineLoadAndPlay replaces the engine queue with ts (cursor at start) and
 // plays the current track, so a natural finish auto-advances through the rest.
 func engineLoadAndPlay(c *deezer.Client, p *audio.Player, ts []deezer.Track, start int) bool {
+	return engineLoadAndPlayFrom(c, p, ts, start, queue.Source{})
+}
+
+// engineLoadAndPlayFrom is engineLoadAndPlay for a list that came from src.
+// An endless src (Flow, a mix) is remembered on the queue, in the same
+// critical section as the replace, so the web build can append more tracks
+// before the list runs out (webapp_endless.go). The library build only stores
+// it: its frontends own their queues.
+func engineLoadAndPlayFrom(c *deezer.Client, p *audio.Player, ts []deezer.Track, start int, src queue.Source) bool {
 	queueMu.Lock()
 	engineQ.Set(ts, start)
+	engineQ.SetSource(src)
 	t, ok := engineQ.Current()
 	queueMu.Unlock()
 	notifyControlState() // queue replaced even if the play below fails
@@ -1273,7 +1283,7 @@ func engineQueueMove(from, to int) error {
 
 // enginePlayFetched loads a fetched track list into the engine queue and plays
 // the first track (shared tail of PlayAlbum / PlayMixTrack / PlayMixArtist).
-func enginePlayFetched(what string, ts []deezer.Track, err error) error {
+func enginePlayFetched(what string, src queue.Source, ts []deezer.Track, err error) error {
 	if err != nil {
 		return err
 	}
@@ -1284,7 +1294,7 @@ func enginePlayFetched(what string, ts []deezer.Track, err error) error {
 	if c == nil || p == nil {
 		return errNotReady
 	}
-	if !engineLoadAndPlay(c, p, ts, 0) {
+	if !engineLoadAndPlayFrom(c, p, ts, 0, src) {
 		return fmt.Errorf("could not start %s playback", what)
 	}
 	return nil
@@ -1305,7 +1315,7 @@ func enginePlayAlbum(id string) error {
 		return errNotReady
 	}
 	ts, err := c.AlbumTracks(id)
-	return enginePlayFetched("album", ts, err)
+	return enginePlayFetched("album", queue.Source{}, ts, err)
 }
 
 // enginePlayMixTrack backs POST /play/mix/track ("song radio", seed kept as
@@ -1323,7 +1333,7 @@ func enginePlayMixTrack(id string) error {
 		return errNotReady
 	}
 	ts, err := c.TrackMix(id)
-	return enginePlayFetched("mix", ts, err)
+	return enginePlayFetched("mix", queue.Source{Kind: queue.SourceMixTrack, ID: id}, ts, err)
 }
 
 // enginePlayMixArtist backs POST /play/mix/artist ("artist radio").
@@ -1340,7 +1350,7 @@ func enginePlayMixArtist(id string) error {
 		return errNotReady
 	}
 	ts, err := c.ArtistMix(id)
-	return enginePlayFetched("mix", ts, err)
+	return enginePlayFetched("mix", queue.Source{Kind: queue.SourceMixArtist, ID: id}, ts, err)
 }
 
 // engineHistoryRecent backs GET /history/recent with the machine-local

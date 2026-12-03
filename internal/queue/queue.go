@@ -56,6 +56,12 @@ type Queue struct {
 	order []int
 	pos   int
 
+	// source is where the list came from when that origin can supply more
+	// tracks (see Source). Set clears it; generation counts Set calls so a
+	// caller can tell "the same list, edited" from "a new list".
+	source     Source
+	generation uint64
+
 	// intn is rand.Intn by default; tests override for determinism.
 	intn func(n int) int
 }
@@ -135,6 +141,8 @@ func (q *Queue) syncPos() {
 func (q *Queue) Set(tracks []deezer.Track, start int) {
 	q.tracks = tracks
 	q.version++
+	q.generation++
+	q.source = Source{} // a replaced list is finite until its loader says otherwise
 	q.history = nil
 	q.order = nil
 	if len(tracks) == 0 {
@@ -160,6 +168,144 @@ func (q *Queue) Append(tracks ...deezer.Track) {
 	}
 	q.tracks = append(q.tracks, tracks...)
 	q.version++
+}
+
+// Source kinds: origins that can supply more tracks on request.
+const (
+	SourceFlow      = "flow"       // the user's Flow
+	SourceMixTrack  = "mix_track"  // a mix seeded from the track ID
+	SourceMixArtist = "mix_artist" // a mix seeded from the artist ID
+)
+
+// Source names an endless origin of the queue's tracks. The zero value means
+// the list is finite (album, playlist, explicit tracks). The queue only stores
+// it; whoever loaded the list is responsible for fetching more.
+type Source struct {
+	Kind string
+	ID   string // seed id for the mix kinds
+}
+
+// Endless reports whether the source can supply more tracks.
+func (s Source) Endless() bool { return s.Kind != "" }
+
+// Source returns the queue's endless source (zero when the list is finite).
+func (q *Queue) Source() Source { return q.source }
+
+// SetSource records the endless source of the current list; the zero Source
+// clears it. Set always clears it, so call this after Set. A change bumps the
+// version: the source is part of what a queue view shows.
+func (q *Queue) SetSource(s Source) {
+	if q.source == s {
+		return
+	}
+	q.source = s
+	q.version++
+}
+
+// Generation counts Set calls: it changes when the list is replaced, not when
+// it is edited.
+func (q *Queue) Generation() uint64 { return q.generation }
+
+// Remaining reports how many tracks Next can still move onto before the list
+// runs out, ignoring repeat: the rows after the cursor in linear order, the
+// rest of the current cycle under shuffle.
+func (q *Queue) Remaining() int {
+	n := len(q.tracks)
+	if n == 0 {
+		return 0
+	}
+	if q.shuffle && n > 1 {
+		q.ensureOrder()
+		return len(q.order) - 1 - q.pos
+	}
+	return n - 1 - q.index
+}
+
+// AppendUnplayed is Append for a refill. Under shuffle it keeps the current
+// cycle and mixes the new tracks into its unplayed remainder, where Append
+// lets the whole cycle be rebuilt (replaying tracks already heard).
+func (q *Queue) AppendUnplayed(tracks ...deezer.Track) {
+	if len(tracks) == 0 {
+		return
+	}
+	n := len(q.tracks)
+	live := q.shuffle && n > 0 && len(q.order) == n && q.pos < n && q.order[q.pos] == q.index
+	q.tracks = append(q.tracks, tracks...)
+	q.version++
+	if !q.shuffle {
+		return
+	}
+	if !live {
+		q.order = nil // drifted; rebuilt lazily by ensureOrder
+		return
+	}
+	for i := n; i < len(q.tracks); i++ {
+		q.order = append(q.order, i)
+	}
+	k := q.pos + 1
+	for i := len(q.order) - 1; i > k; i-- {
+		j := k + q.rnd(i-k+1)
+		q.order[i], q.order[j] = q.order[j], q.order[i]
+	}
+}
+
+// DropPlayed removes up to n tracks that were already played, oldest first,
+// and returns how many it removed: the rows before the cursor in linear
+// order, the head of the current cycle under shuffle. The current track and
+// everything still to play stay; the cursor, history and cycle follow.
+func (q *Queue) DropPlayed(n int) int {
+	total := len(q.tracks)
+	if n <= 0 || total == 0 || q.index < 0 {
+		return 0
+	}
+	drop := make([]bool, total)
+	cnt := 0
+	if q.shuffle && total > 1 {
+		q.ensureOrder()
+		for i := 0; i < q.pos && cnt < n; i++ {
+			drop[q.order[i]] = true
+			cnt++
+		}
+	} else {
+		for i := 0; i < q.index && cnt < n; i++ {
+			drop[i] = true
+			cnt++
+		}
+	}
+	if cnt == 0 {
+		return 0
+	}
+	remap := make([]int, total)
+	kept := make([]deezer.Track, 0, total-cnt)
+	for i, t := range q.tracks {
+		if drop[i] {
+			remap[i] = -1
+			continue
+		}
+		remap[i] = len(kept)
+		kept = append(kept, t)
+	}
+	q.tracks = kept
+	q.version++
+	q.index = remap[q.index]
+	hist := q.history[:0]
+	for _, h := range q.history {
+		if h >= 0 && h < total && remap[h] >= 0 {
+			hist = append(hist, remap[h])
+		}
+	}
+	q.history = hist
+	if q.shuffle {
+		order := q.order[:0]
+		for _, idx := range q.order {
+			if remap[idx] >= 0 {
+				order = append(order, remap[idx])
+			}
+		}
+		q.order = order
+		q.syncPos()
+	}
+	return cnt
 }
 
 // InsertAfterCurrent inserts tracks immediately after the current one (at the

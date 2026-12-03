@@ -1,0 +1,315 @@
+//go:build webapp
+
+package main
+
+// Endless queue sources. A queue loaded from Flow or from a track/artist mix
+// remembers that source (queue.Source, set by engineLoadAndPlayFrom). The
+// refiller below appends another batch whenever fewer than endlessLowWater
+// tracks are left after the cursor, so playback never runs out and the next
+// track is always there for the preloader to arm. It runs in the engine, off
+// every audio and request path, so it works with the window hidden and for
+// every controller (web UI, phone remote, tokens).
+//
+// Rules:
+//   - queue.Set clears the source, so anything that replaces or clears the
+//     queue (album, playlist, single track, explicit list, PUT/DELETE
+//     /api/queue, logout, an account switch) ends the refills.
+//   - A party takes the queue over: its first queued entry or Flow fill
+//     clears the source, and the refiller does nothing while a party is
+//     active. AppendFlow (the party's fill) shares the lock and the append
+//     path, so the two never append at the same time.
+//   - Tracks already in the queue, and tracks recently trimmed from it, are
+//     skipped. After endlessStaleAfter batches in a row with nothing new the
+//     memory is dropped and only the playing and upcoming rows are excluded,
+//     so a small catalogue repeats instead of stopping.
+//   - repeat: all never gets to wrap, because the list never reaches its end;
+//     repeat: one replays the track and needs no refill until it is turned
+//     off. Under shuffle the new tracks join the unplayed part of the cycle.
+//   - Rows added by the user stay where they are; batches go to the end.
+//   - Failures back off (5 s doubling to 2 min) and are retried only while
+//     the queue is still low. Nothing is fetched while logged out or while
+//     playback is routed to a Connect device.
+//   - The state is in memory: after a restart the queue is empty anyway.
+
+import (
+	"sync"
+	"time"
+
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
+	odlog "github.com/Cycl0o0/OpenDeezer/v3/internal/log"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/queue"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/webapi"
+)
+
+const (
+	// endlessLowWater: refill while fewer tracks than this are left to play.
+	// At 3 the fetch starts two tracks before the end, so the next track is
+	// in the queue (and preloaded) long before it is needed.
+	endlessLowWater = 3
+	// Queue growth cap: above endlessMaxQueue rows, already-played rows are
+	// dropped (oldest first) down to endlessTrimTo.
+	endlessMaxQueue = 600
+	endlessTrimTo   = 400
+	endlessSeenMax  = 2000 // remembered ids of tracks that were in the queue
+	// endlessStaleAfter batches in a row without a new track relax the dedupe.
+	endlessStaleAfter = 3
+	endlessMinGap     = 2 * time.Second // between two fetches, also after a success
+	endlessRetryMin   = 5 * time.Second
+	endlessRetryMax   = 2 * time.Minute
+)
+
+// endlessFetch asks the source for another batch. seed, when set, is the id
+// of the last queued track: a track mix is deterministic for its seed, so it
+// continues from where the queue ends. A variable so tests need no network.
+var endlessFetch = func(c *deezer.Client, src queue.Source, seed string) ([]deezer.Track, error) {
+	switch src.Kind {
+	case queue.SourceFlow:
+		return c.Flow()
+	case queue.SourceMixArtist:
+		if seed == "" {
+			return c.ArtistMix(src.ID)
+		}
+		return c.TrackMix(seed)
+	case queue.SourceMixTrack:
+		if seed == "" {
+			seed = src.ID
+		}
+		return c.TrackMix(seed)
+	}
+	return nil, nil
+}
+
+// endlessNow is the refiller's clock (tests replace it).
+var endlessNow = time.Now
+
+// endlessState is the refiller's memory for one queue generation.
+type endlessState struct {
+	gen     uint64
+	fails   int // fetches in a row that failed or brought nothing new
+	stale   int // of those, the ones that brought nothing new
+	retryAt time.Time
+	seen    map[string]struct{}
+	order   []string // seen, oldest first
+}
+
+func (s *endlessState) remember(ids []string) {
+	if s.seen == nil {
+		s.seen = map[string]struct{}{}
+	}
+	for _, id := range ids {
+		if _, ok := s.seen[id]; ok || id == "" {
+			continue
+		}
+		s.seen[id] = struct{}{}
+		s.order = append(s.order, id)
+	}
+	if over := len(s.order) - endlessSeenMax; over > 0 {
+		for _, id := range s.order[:over] {
+			delete(s.seen, id)
+		}
+		s.order = append([]string(nil), s.order[over:]...)
+	}
+}
+
+var (
+	// endlessMu serialises every refill (the refiller and the party's
+	// AppendFlow) and guards endless. It is held across the fetch; nothing on
+	// the audio or request path takes it.
+	endlessMu sync.Mutex
+	endless   endlessState
+
+	endlessKick = make(chan struct{}, 1)
+	endlessOnce sync.Once
+)
+
+// kickEndless asks the refiller to re-check the queue. Non-blocking.
+func kickEndless() {
+	select {
+	case endlessKick <- struct{}{}:
+	default:
+	}
+}
+
+// startEndless starts the single refiller goroutine.
+func startEndless() {
+	endlessOnce.Do(func() {
+		go func() {
+			timer := time.NewTimer(time.Hour)
+			timer.Stop()
+			for {
+				select {
+				case <-endlessKick:
+				case <-timer.C:
+				}
+				timer.Stop()
+				if d := endlessStep(); d > 0 {
+					timer.Reset(d)
+				}
+			}
+		}()
+	})
+}
+
+func partyActive() bool {
+	h := webHandler.Load()
+	return h != nil && h.PartyActive()
+}
+
+// clearEndlessSource makes the queue finite again. It reports whether there
+// was a source to clear. Callers notify.
+func clearEndlessSource() bool {
+	queueMu.Lock()
+	defer queueMu.Unlock()
+	if !engineQ.Source().Endless() {
+		return false
+	}
+	engineQ.SetSource(queue.Source{})
+	return true
+}
+
+// endlessStep runs one refill check and returns how long to wait before the
+// next one when a retry is pending (0: wait for the next engine notification).
+func endlessStep() time.Duration {
+	endlessMu.Lock()
+	defer endlessMu.Unlock()
+
+	c := curClient()
+	queueMu.Lock()
+	src, gen := engineQ.Source(), engineQ.Generation()
+	remaining := engineQ.Remaining()
+	seed := ""
+	if ts := engineQ.Tracks(); len(ts) > 0 {
+		seed = ts[len(ts)-1].ID
+	}
+	queueMu.Unlock()
+
+	if !src.Endless() {
+		return 0
+	}
+	if partyActive() {
+		if clearEndlessSource() {
+			notifyControlState()
+		}
+		return 0
+	}
+	if c == nil || routedRemote() != nil {
+		return 0
+	}
+	if endless.gen != gen {
+		endless = endlessState{gen: gen}
+	}
+	if remaining >= endlessLowWater {
+		return 0
+	}
+	now := endlessNow()
+	if now.Before(endless.retryAt) {
+		return endless.retryAt.Sub(now)
+	}
+	// Flow is a fresh batch per call. A track mix continues from the last
+	// queued track; an artist mix does the same once it stops bringing
+	// anything new.
+	if src.Kind == queue.SourceFlow || (src.Kind == queue.SourceMixArtist && endless.stale == 0) {
+		seed = ""
+	}
+	relaxed := endless.stale >= endlessStaleAfter
+	ts, err := endlessFetch(c, src, seed)
+	added := 0
+	if err == nil {
+		if relaxed {
+			endless.seen, endless.order = nil, nil
+		}
+		fresh, ok := endlessAppend(c, gen, ts, relaxed)
+		if !ok {
+			return 0 // the queue was replaced or the session ended meanwhile
+		}
+		added = len(fresh)
+	}
+	if added > 0 {
+		endless.fails, endless.stale = 0, 0
+		endless.retryAt = now.Add(endlessMinGap)
+		return endlessMinGap
+	}
+	endless.fails++
+	if err != nil {
+		if endless.fails == 1 { // once per streak; the text may quote a URL
+			odlog.Warn("endless queue: %s refill failed: %s", src.Kind, webapi.Redact(err.Error()))
+		}
+	} else {
+		endless.stale++
+	}
+	wait := endlessRetryMax
+	if endless.fails <= 5 {
+		wait = endlessRetryMin << (endless.fails - 1)
+	}
+	if wait > endlessRetryMax {
+		wait = endlessRetryMax
+	}
+	endless.retryAt = now.Add(wait)
+	return wait
+}
+
+// endlessAppend appends the tracks of a batch that are new to the queue and
+// returns them. ok is false when the batch no longer belongs: the queue was
+// replaced (gen), lost its source, or the session changed. gen 0 skips that
+// check (the party's fill). relaxed excludes only the playing and upcoming
+// rows instead of every row and everything remembered. Callers hold
+// endlessMu.
+func endlessAppend(c *deezer.Client, gen uint64, batch []deezer.Track, relaxed bool) (fresh []deezer.Track, ok bool) {
+	queueMu.Lock()
+	if gen != 0 && (engineQ.Generation() != gen || !engineQ.Source().Endless() || curClient() != c) {
+		queueMu.Unlock()
+		return nil, false
+	}
+	rows := engineQ.Tracks()
+	from := 0
+	if relaxed {
+		from = max(engineQ.Index(), 0)
+	}
+	have := make(map[string]struct{}, len(rows)+len(batch))
+	for _, t := range rows[from:] {
+		have[t.ID] = struct{}{}
+	}
+	for _, t := range batch {
+		if t.ID == "" {
+			continue
+		}
+		if _, dup := have[t.ID]; dup {
+			continue
+		}
+		if _, dup := endless.seen[t.ID]; dup && !relaxed {
+			continue
+		}
+		have[t.ID] = struct{}{}
+		fresh = append(fresh, t)
+	}
+	if len(fresh) == 0 {
+		queueMu.Unlock()
+		return nil, true
+	}
+	ids := make([]string, 0, len(rows)+len(fresh))
+	for _, t := range rows {
+		ids = append(ids, t.ID)
+	}
+	for _, t := range fresh {
+		ids = append(ids, t.ID)
+	}
+	endless.remember(ids) // before the trim: trimmed rows must not come back soon
+	wasLast := engineQ.Remaining() == 0
+	engineQ.AppendUnplayed(fresh...)
+	if n := engineQ.Len(); n > endlessMaxQueue {
+		engineQ.DropPlayed(n - endlessTrimTo)
+	}
+	queueMu.Unlock()
+	// The upcoming track only changes when there was none (or a repeat-all
+	// wrap) before; otherwise the armed preload is still right and stays.
+	if wasLast {
+		clearEnginePreload()
+	}
+	notifyControlState()
+	return fresh, true
+}
+
+// queueSource is the wire form of the queue's source.
+func queueSource(s queue.Source) webapi.QueueSource {
+	return webapi.QueueSource{Kind: s.Kind, ID: s.ID, Endless: s.Endless()}
+}

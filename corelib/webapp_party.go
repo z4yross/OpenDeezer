@@ -65,6 +65,10 @@ func (e *webEngine) EnsureNext(t party.Track) error {
 	}
 	queueMu.Lock()
 	changed := false
+	if engineQ.Source().Endless() { // the party takes the queue over
+		engineQ.SetSource(queue.Source{})
+		changed = true
+	}
 	if engineQ.Shuffle() {
 		engineQ.SetShuffle(false)
 		changed = true
@@ -137,28 +141,38 @@ func (e *webEngine) Idle() bool {
 	return true
 }
 
-// AppendFlow appends a batch of Flow tracks and returns their ids.
+// AppendFlow appends a batch of Flow tracks and returns their ids. It is the
+// party's fill, and it ends the queue's own endless source: from here on the
+// party decides what is appended. It shares the lock and the dedupe of the
+// endless refiller (webapp_endless.go), so the two never append together and
+// a batch does not repeat rows of the queue; when Flow has nothing new, only
+// the playing and upcoming rows are excluded so the party does not stall.
 func (e *webEngine) AppendFlow() ([]string, error) {
+	endlessMu.Lock()
+	defer endlessMu.Unlock()
 	c := curClient()
 	if c == nil {
 		return nil, webapi.ErrNotLoggedIn
 	}
-	ts, err := c.Flow()
-	if err != nil {
+	cleared := clearEndlessSource()
+	ts, err := endlessFetch(c, queue.Source{Kind: queue.SourceFlow}, "")
+	if err != nil || len(ts) == 0 {
+		if cleared {
+			notifyControlState()
+		}
 		return nil, err
 	}
-	if len(ts) == 0 {
-		return nil, nil
+	fresh, _ := endlessAppend(c, 0, ts, false)
+	if len(fresh) == 0 {
+		fresh, _ = endlessAppend(c, 0, ts, true)
 	}
-	ids := make([]string, len(ts))
-	for i, t := range ts {
+	if len(fresh) == 0 && cleared {
+		notifyControlState()
+	}
+	ids := make([]string, len(fresh))
+	for i, t := range fresh {
 		ids[i] = t.ID
 	}
-	queueMu.Lock()
-	engineQ.Append(ts...)
-	queueMu.Unlock()
-	clearEnginePreload()
-	notifyControlState()
 	return ids, nil
 }
 

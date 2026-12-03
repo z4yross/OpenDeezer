@@ -509,7 +509,7 @@ func TestPlayCommandsRequireEngine(t *testing.T) {
 // TestEnginePlayFetchedRejectsEmpty proves an album/mix that resolves to zero
 // tracks errors instead of clearing the queue and "succeeding" silently.
 func TestEnginePlayFetchedRejectsEmpty(t *testing.T) {
-	if err := enginePlayFetched("album", nil, nil); err == nil {
+	if err := enginePlayFetched("album", queue.Source{}, nil, nil); err == nil {
 		t.Fatal("empty track list must error")
 	}
 }
