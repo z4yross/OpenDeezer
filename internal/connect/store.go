@@ -28,9 +28,10 @@ type storeDoc struct {
 	// Enabled is the switch the owner chose; it only counts when Chosen is
 	// set. Until then Connect is on by default (for a signed-in user). The
 	// marker is a field of its own so an older build reading the file still
-	// sees a plain "enabled".
+	// sees a plain "enabled". It is always written: a file without it comes
+	// from an older build and goes through migrateChoice.
 	Enabled bool `json:"enabled"`
-	Chosen  bool `json:"enabledChosen,omitempty"`
+	Chosen  bool `json:"enabledChosen"`
 	// Groups maps a Deezer user id to that user's group secret (base64). The
 	// profiles of a Family plan are different user ids, so each has a group of
 	// its own.
@@ -60,8 +61,14 @@ func OpenStore(dir string) (*Store, error) {
 		s.path = filepath.Join(dir, storeFile)
 		if b, err := os.ReadFile(s.path); err == nil {
 			var doc storeDoc
+			var marker struct {
+				Chosen *bool `json:"enabledChosen"`
+			}
 			if json.Unmarshal(b, &doc) == nil && doc.Version == storeVersion {
 				s.doc = doc
+				if json.Unmarshal(b, &marker) == nil && marker.Chosen == nil {
+					migrateChoice(&s.doc)
+				}
 			}
 		}
 	}
@@ -69,7 +76,6 @@ func OpenStore(dir string) (*Store, error) {
 	if s.doc.Groups == nil {
 		s.doc.Groups = map[string]string{}
 	}
-	migrateChoice(&s.doc)
 	if _, ok := ParseDeviceID(s.doc.DeviceID); !ok {
 		id, err := NewDeviceID()
 		if err != nil {
@@ -106,19 +112,23 @@ func (s *Store) SetName(name string) error {
 	return s.saveLocked()
 }
 
-// migrateChoice reads a store written before Connect was on by default, when
-// "enabled" was always stored and false meant both "never touched" and "turned
-// off". A node only runs while the switch is on, and a running node creates
-// the group secret of its user, so a store with "enabled" false and no group
-// never had Connect running: it is taken as never chosen. One with a group was
-// turned on and then off again, and stays off. "enabled" true was a choice.
+// migrateChoice reads a store without the "enabledChosen" field. Two kinds of
+// build wrote one:
+//   - before Connect was on by default (web.3 to web.6), "enabled" was the
+//     switch itself, false until the owner turned it on;
+//   - the default-on builds up to this one dropped the marker while it was
+//     false, so a never-touched switch was stored as "enabled" false, and the
+//     node it ran had created a group by then.
+//
+// "enabled" true could only be the owner turning it on: a choice. "enabled"
+// false is never-chosen in the second kind, and in the first also when the
+// owner turned it on and off again. The two look the same on disk, and the
+// second is every install since default-on while the first is a preview
+// owner who switched off within four preview builds, so false is read as
+// never chosen: Connect comes back on and the owner can switch it off again,
+// which is then kept.
 func migrateChoice(d *storeDoc) {
-	if d.Chosen {
-		return
-	}
-	if d.Enabled || len(d.Groups) > 0 {
-		d.Chosen = true
-	}
+	d.Chosen = d.Enabled
 }
 
 // Enabled is the "Connect to my other devices" switch: the owner's choice, or

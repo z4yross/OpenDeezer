@@ -3,6 +3,7 @@ package connect
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -196,18 +197,92 @@ func TestStoreEnabledByDefault(t *testing.T) {
 	}
 }
 
-// A store written before Connect was on by default always carries "enabled".
+// A fresh profile runs Connect by default, and the running node creates the
+// group of its user. The switch was never touched, so the next start must
+// still have Connect on.
+func TestStoreDefaultOnSurvivesTheSecondStart(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Secret("5", true); err != nil { // what a first run does
+		t.Fatal(err)
+	}
+	s2, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s2.Enabled() || s2.EnabledChoice() != nil {
+		t.Fatalf("second start: enabled %v choice %v", s2.Enabled(), s2.EnabledChoice())
+	}
+	if k, err := s2.Secret("5", false); err != nil || len(k) != SecretSize {
+		t.Fatalf("group lost: %v", err)
+	}
+}
+
+// The marker is written whatever the switch, so the next start reads the
+// choice as it was and never migrates it.
+func TestStoreAlwaysWritesTheChoiceMarker(t *testing.T) {
+	for _, set := range []*bool{nil, new(bool), func() *bool { b := true; return &b }()} {
+		dir := t.TempDir()
+		s, err := OpenStore(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if set != nil {
+			if err := s.SetEnabled(*set); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := s.Secret("5", true); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, storeFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(b, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := raw["enabledChosen"].(bool); !ok {
+			t.Fatalf("choice %v: no marker in %s", set, b)
+		}
+		s2, err := OpenStore(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := s2.EnabledChoice()
+		if (set == nil) != (c == nil) || (set != nil && *c != *set) || s2.Enabled() != (set == nil || *set) {
+			t.Fatalf("choice %v: reloaded enabled %v choice %v", set, s2.Enabled(), c)
+		}
+	}
+}
+
+// A store without the "enabledChosen" field comes from an older build: one
+// from before Connect was on by default, where "enabled" was the switch, or a
+// default-on build that dropped the marker while it was false.
 func TestStoreMigratesTheOldSwitch(t *testing.T) {
 	id, _ := NewDeviceID()
 	k := base64.StdEncoding.EncodeToString(make([]byte, SecretSize))
+	head := `{"version":1,"deviceId":"` + id.String() + `"`
+	group := `,"groups":{"5":"` + k + `"}}`
 	cases := []struct {
 		name, doc  string
 		on, chosen bool
 	}{
-		{"never turned on", `{"version":1,"deviceId":"` + id.String() + `","name":"","enabled":false,"groups":{}}`, true, false},
-		{"never turned on, no groups key", `{"version":1,"deviceId":"` + id.String() + `","enabled":false}`, true, false},
-		{"turned on", `{"version":1,"deviceId":"` + id.String() + `","enabled":true,"groups":{"5":"` + k + `"}}`, true, true},
-		{"turned on then off", `{"version":1,"deviceId":"` + id.String() + `","enabled":false,"groups":{"5":"` + k + `"}}`, false, true},
+		{"old: never turned on", head + `,"name":"","enabled":false,"groups":{}}`, true, false},
+		{"old: never turned on, no groups key", head + `,"enabled":false}`, true, false},
+		{"old: turned on", head + `,"enabled":true` + group, true, true},
+		// Same bytes as a default-on build after its first run; read as never
+		// chosen (see migrateChoice).
+		{"old: turned on then off, or default-on first run", head + `,"enabled":false` + group, true, false},
+		{"no enabled key", head + group, true, false},
+		{"null marker", head + `,"enabled":false,"enabledChosen":null` + group, true, false},
+		{"marker: never chosen", head + `,"enabled":false,"enabledChosen":false` + group, true, false},
+		{"marker: off", head + `,"enabled":false,"enabledChosen":true` + group, false, true},
+		{"marker: on", head + `,"enabled":true,"enabledChosen":true` + group, true, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -225,6 +300,39 @@ func TestStoreMigratesTheOldSwitch(t *testing.T) {
 			if s.Enabled() != c.on || (s.EnabledChoice() != nil) != c.chosen {
 				t.Fatalf("enabled %v choice %v", s.Enabled(), s.EnabledChoice())
 			}
+			// A write turns the read into the marker: the next start agrees.
+			if err := s.SetName("x"); err != nil {
+				t.Fatal(err)
+			}
+			s2, err := OpenStore(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s2.Enabled() != c.on || (s2.EnabledChoice() != nil) != c.chosen {
+				t.Fatalf("after a write: enabled %v choice %v", s2.Enabled(), s2.EnabledChoice())
+			}
 		})
+	}
+}
+
+// A file that is not a store of this version starts afresh, on by default.
+func TestStoreUnreadableFileStartsOn(t *testing.T) {
+	for _, doc := range []string{
+		`{"deviceId":"x","enabled":false,"enabledChosen":true}`, // no version
+		`{"version":1,"enabled":false,"enabledChosen":"yes"}`,   // marker of the wrong type
+		`{"version":1,`, // truncated
+		``,
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, storeFile), []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := OpenStore(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !s.Enabled() || s.EnabledChoice() != nil {
+			t.Fatalf("%q: enabled %v choice %v", doc, s.Enabled(), s.EnabledChoice())
+		}
 	}
 }
