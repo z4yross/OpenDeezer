@@ -149,8 +149,12 @@ export function versionLine(parts: TitleParts): string {
   return parts.version.join(' · ');
 }
 
-/** An artist's name with the featured artists after it: "Ronnie James Dio · feat. Jason Christopher". */
-export function withFeat(artist: string, parts: TitleParts): string {
-  if (!parts.feat) return artist;
-  return artist ? `${artist} · feat. ${parts.feat}` : `feat. ${parts.feat}`;
+/** Everything cut off the title, for one small line: "Live · Remastered 2011 · feat. Jason Christopher". */
+export function notesLine(parts: TitleParts): string {
+  return [...parts.version, parts.feat && `feat. ${parts.feat}`].filter(Boolean).join(' · ');
+}
+
+/** An artist's name with the title's notes after it: "Ronnie James Dio · Live · feat. Jason Christopher". */
+export function withNotes(artist: string, parts: TitleParts): string {
+  return [artist, notesLine(parts)].filter(Boolean).join(' · ');
 }

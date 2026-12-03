@@ -9,7 +9,7 @@ import type { DownloadItem, HistoryOutcome } from '../data/types';
 import { source, useResource } from '../data/useResource';
 import { Link, goBack, navigate } from '../router';
 import { AlbumLink, KeepToggle, MoreButton, Tabs, TrackRow, byline } from '../components/bits';
-import { titleParts, withFeat } from '../data/titleParts';
+import { titleParts, withNotes } from '../data/titleParts';
 import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import type { IconName } from '../components/Icon';
@@ -402,10 +402,9 @@ export function Lyrics() {
           <Cover id={track.cover} size={64} radius={12} />
         </AlbumLink>
         <div>
-          <h1 title={track.title} aria-label={parts.main !== track.title ? track.title : undefined}>
-            {parts.main}
-          </h1>
-          <span>{[withFeat(artistOf(track).name, parts), albumOf(track).title].filter(Boolean).join(' · ')}</span>
+          {/* The notes cut off the title are on the line under it: they are read there, once. */}
+          <h1 title={parts.main !== track.title ? track.title : undefined}>{parts.main}</h1>
+          <span>{[withNotes(artistOf(track).name, parts), albumOf(track).title].filter(Boolean).join(' · ')}</span>
         </div>
         <div className="actions">
           <span className="pill is-static">{lyricsBadge(lyrics, lyrics.status === 'loading' && track.id ? 'Loading' : 'No lyrics')}</span>

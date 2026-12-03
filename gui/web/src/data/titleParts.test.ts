@@ -1,7 +1,7 @@
 /** Tests for cutting a title into its large part, featured artists and version notes. Run with `pnpm test`. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { titleParts, versionLine, withFeat } from './titleParts.ts';
+import { notesLine, titleParts, versionLine, withNotes } from './titleParts.ts';
 
 const parts = (main: string, feat = '', version: string[] = []) => ({ main, feat, version });
 
@@ -128,9 +128,12 @@ test('non-Latin titles and full-width brackets', () => {
 
 test('the lines built from the parts', () => {
   const p = titleParts('Rainbow in the Dark (feat. Jason Christopher, Roy Mayorga) (Live)');
-  assert.equal(withFeat('Ronnie James Dio', p), 'Ronnie James Dio · feat. Jason Christopher, Roy Mayorga');
-  assert.equal(withFeat('', p), 'feat. Jason Christopher, Roy Mayorga');
-  assert.equal(withFeat('Dio', titleParts('Holy Diver')), 'Dio');
+  assert.equal(withNotes('Ronnie James Dio', p), 'Ronnie James Dio · Live · feat. Jason Christopher, Roy Mayorga');
+  assert.equal(withNotes('', p), 'Live · feat. Jason Christopher, Roy Mayorga');
+  assert.equal(withNotes('Dio', titleParts('Holy Diver')), 'Dio');
+  assert.equal(withNotes('Dio', titleParts('Holy Diver (feat. A)')), 'Dio · feat. A');
+  assert.equal(notesLine(p), 'Live · feat. Jason Christopher, Roy Mayorga');
+  assert.equal(notesLine(titleParts('Song')), '');
   assert.equal(versionLine(titleParts('Song (Live) - Remastered 2011')), 'Live · Remastered 2011');
   assert.equal(versionLine(titleParts('Song')), '');
 });

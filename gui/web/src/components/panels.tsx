@@ -503,7 +503,7 @@ export function SidePanel({ tab, onTab, tabs, showNowPlaying, onClose }: SidePan
               <Cover id={track.cover} size={72} radius={14} />
             </AlbumLink>
             <div className="mini-text">
-              <Link to="/" className="mini-title" title={track.title}>
+              <Link to="/" className="mini-title" title={parts.main !== track.title ? track.title : undefined}>
                 {parts.main}
               </Link>
               <span className="mini-by">

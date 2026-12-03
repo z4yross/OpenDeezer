@@ -8,7 +8,7 @@ import { ProfileChip } from './ProfileSwitch';
 import { QualityChip } from './QualityChip';
 import { SleepChip } from './SleepChip';
 import { percent } from '../data/format';
-import { titleParts, withFeat } from '../data/titleParts';
+import { titleParts, withNotes } from '../data/titleParts';
 import { source } from '../data/useResource';
 import { Link, goBack, navigate, useCanGoBack } from '../router';
 import type { Route } from '../router';
@@ -309,11 +309,11 @@ export function MiniPlayer({ withQueue, queueOpen, onQueue }: { withQueue: boole
         className="mini-player-text"
         aria-label={track.id ? `Now playing: ${track.title} by ${artistOf(track).name}. Open Flow` : 'Nothing playing. Open Flow'}
       >
-        <b title={track.title}>{parts.main}</b>
+        <b title={parts.main !== track.title ? track.title : undefined}>{parts.main}</b>
         {/* Another device holds the session: the second line says where, before the artist (no extra row). */}
         <small>
           <HolderNote />
-          {withFeat(artistOf(track).name, parts)}
+          {withNotes(artistOf(track).name, parts)}
         </small>
       </Link>
       <KeepToggle track={track} />
