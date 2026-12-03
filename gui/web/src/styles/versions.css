@@ -1,0 +1,114 @@
+/*
+ * "Versions": the pill on the playing track, the track menu and the dropdown.
+ * The dropdown is the "Not for me" one (blocklist.css: .nfm-panel, .nfm-row,
+ * a bottom sheet on a phone); this adds its choices and the tags. Tokens
+ * only, fill instead of strokes.
+ */
+
+.ver-pop {
+  position: relative;
+}
+
+/* The tag in the pill and on a recording: what it is ("Cover", "Live"). */
+.ver-tag {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--fill-2);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.ver-pill .ver-tag {
+  margin-left: -6px;
+  background: var(--primary);
+  color: var(--on-light);
+}
+
+.ver-pill.is-open {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.ver-tag-original {
+  background: var(--primary);
+  color: var(--on-light);
+}
+
+.ver-tag-title {
+  background: transparent;
+  color: var(--text-dim);
+}
+
+/* The track menu opens under the "more" button, on its right edge. */
+.ver-track-menu {
+  min-width: 240px;
+  text-align: left;
+}
+
+.ver-panel .nfm-panel-head small {
+  white-space: normal;
+}
+
+.ver-back svg {
+  transform: rotate(180deg);
+}
+
+.ver-options {
+  gap: 2px;
+}
+
+/* A choice: two lines, lit when it is the song's preference. */
+.ver-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: var(--radius-row);
+  text-align: left;
+}
+
+.ver-option > span {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ver-option small {
+  color: var(--text-dim);
+  font-size: var(--fs-small);
+}
+
+.ver-option:hover:not(:disabled) {
+  background: var(--fill-hover);
+}
+
+.ver-option.is-on {
+  background: var(--fill-2);
+}
+
+.ver-option.is-on b {
+  color: var(--primary);
+}
+
+.ver-option:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.ver-all {
+  justify-self: start;
+  margin: 8px 6px 2px;
+}
+
+/* A recording to pick: the row of the "Not for me" dropdown, with its tag. */
+.ver-row.is-on {
+  background: var(--fill-2);
+}
+
+.ver-row:not(.is-on) .nfm-art {
+  opacity: 1;
+}

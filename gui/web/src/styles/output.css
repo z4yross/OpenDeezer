@@ -1,0 +1,51 @@
+/* The output switch: computer or this browser (components/OutputSwitch.tsx). */
+
+.out {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.out-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-tabs);
+  background: var(--fill-1);
+}
+
+.out-switch button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-tab);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.out-switch button:not(.is-on):hover {
+  background: var(--fill-hover);
+}
+
+.out-switch button.is-on {
+  background: var(--primary);
+  color: var(--on-light);
+  font-weight: 700;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+.out-line {
+  margin: 0 4px;
+  color: var(--text-dim);
+  font-size: var(--fs-small);
+  text-wrap: pretty;
+}
+
+.sound-mini .out {
+  margin-top: 4px;
+}

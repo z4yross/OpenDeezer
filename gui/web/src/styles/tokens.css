@@ -1,0 +1,153 @@
+/*
+ * Design tokens. Everything a live design session is likely to tweak lives
+ * here: colours, glass, radii, type scale, layout measures and motion.
+ */
+
+/* The three inks of the playing cover. Registered so they can animate. */
+@property --ink-1 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #ff5a36;
+}
+@property --ink-2 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #ffb347;
+}
+@property --ink-3 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #3d39e0;
+}
+
+:root {
+  /* Colour */
+  --ground-base: #06060c; /* neutral near-black the ground is mixed from */
+  --ground: color-mix(in oklab, var(--ink-3) 16%, var(--ground-base)); /* behind everything; takes its hue from the cover */
+  --on-light: #0b0a24; /* text on white or yellow */
+  --text: #fff;
+  --text-dim: rgba(255, 255, 255, 0.86); /* secondary text */
+  --text-soft: rgba(255, 255, 255, 0.8); /* lyric lines that are not being sung */
+  --new: #ffe27a; /* "new to you" */
+  --primary: #fff; /* selected or primary control */
+
+  /* Glass sheets */
+  --glass-base: rgba(12, 12, 20, 0.5); /* neutral, so the sheet hue comes only from the cover */
+  --glass-tint: 16%; /* how much of the cover's third ink the sheets take */
+  --glass: color-mix(in srgb, var(--ink-3) var(--glass-tint), var(--glass-base));
+  --glass-chip: color-mix(in srgb, var(--ink-3) var(--glass-tint), rgba(12, 12, 20, 0.68));
+  /* Film grain, as in the logo, on the ground behind the backdrop letters only. */
+  --backdrop-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0.18 0 0 0 -0.06'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)'/%3E%3C/svg%3E");
+  --backdrop-grain-size: 220px 220px;
+  --glass-border: rgba(255, 255, 255, 0.24);
+  --glass-highlight: rgba(255, 255, 255, 0.28);
+  --glass-blur: 34px;
+  --glass-saturate: 1.3;
+  --glass-brightness: 0.72; /* dims the letters under a sheet so text keeps 4.5:1 even over a white ink */
+  --glass-shadow: 0 30px 70px rgba(0, 0, 0, 0.4);
+
+  /* Fills and lines on a sheet */
+  --fill-1: rgba(255, 255, 255, 0.1); /* cards, tab tracks */
+  --fill-2: rgba(255, 255, 255, 0.14); /* dock circles */
+  --fill-hover: rgba(255, 255, 255, 0.07);
+  --line: rgba(255, 255, 255, 0.14);
+  --line-strong: rgba(255, 255, 255, 0.5);
+  --track: rgba(255, 255, 255, 0.28); /* empty part of sliders and bars */
+
+  /* Radii */
+  --radius-sheet: 30px;
+  --radius-sheet-mobile: 26px;
+  --radius-dock: 34px;
+  --radius-card: 20px;
+  --radius-pill: 20px;
+  --radius-chip: 18px;
+  --radius-tabs: 16px;
+  --radius-tab: 12px;
+  --radius-row: 12px;
+
+  /* Type */
+  --font-ui: 'Onest', system-ui, sans-serif;
+  --font-backdrop: 'Big Shoulders Display', Impact, sans-serif;
+  --fs-micro: 11.5px;
+  --fs-small: 13px;
+  --fs-note: 13.5px;
+  --fs-body: 14px;
+  --fs-lead: 17px;
+  --fs-h2: 19px;
+  --fs-title: 54px; /* album, party */
+  --fs-flow: 68px; /* the playing title on Flow */
+  --fs-flow-large: 84px; /* same, on large desktop */
+  --fs-artist: clamp(54px, 6.4 * var(--vw), 92px);
+
+  /* Layout */
+  --pad-x: 28px;
+  --pad-top: 22px;
+  --pad-bottom: 24px;
+  /*
+   * What the screen keeps for itself on each side: a notch, a home indicator,
+   * and in the Android app the status and navigation bars, which the page
+   * runs under. A browser reports its own through env(); the Android shell
+   * sets --shell-inset-* (WebView's env() does not know the system bars).
+   * Both are 0 on a desktop. Rules use these, never env() directly.
+   */
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--shell-inset-top, 0px));
+  --safe-right: max(env(safe-area-inset-right, 0px), var(--shell-inset-right, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--shell-inset-bottom, 0px));
+  --safe-left: max(env(safe-area-inset-left, 0px), var(--shell-inset-left, 0px));
+  --gap-x: 16px;
+  --gap-y: 18px;
+  --topbar-h: 46px;
+  --dock-h: 110px;
+  --side-w: 468px;
+  --large-main-w: 980px;
+  --large-lyrics-w: 400px;
+  --large-side-w: 428px;
+  --sheet-pad: 30px 34px;
+
+  /* Viewport units that stay right when a big screen zooms the UI (src/scale.ts): zoom does not
+     divide vh/dvh/vw, so use calc(N * var(--dvh)) etc. instead of the raw units. --vp-fix is 1
+     unless the UI is zoomed. */
+  --vh: calc(1vh / var(--vp-fix, 1));
+  --dvh: var(--vh); /* 1dvh where the engine has it, below */
+  --vw: calc(1vw / var(--vp-fix, 1));
+
+  /* Motion: one ease-out slide per backdrop row, staggered. Sheets never move. */
+  --swap-duration: 700ms;
+  --swap-stagger: 110ms;
+  --swap-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --tint-duration: 900ms;
+  --tint-delay: 500ms; /* the sheets and the ground re-tint once the letters' fast start is over */
+}
+
+/*
+ * The inks are set at once on :root and animate per region, not on :root
+ * itself: an animated ink there repaints the backdrop and every sheet on every
+ * frame of the letters' slide, and at 4K the GPU fell behind and dropped tiles
+ * across the window (ticket o76). The letters' blobs follow the cover straight
+ * away; the sheets and the ground follow a little later, when the letters have
+ * mostly landed. Each region needs its own transition: a region inside another
+ * would restart its own transition on every frame of the outer one.
+ */
+.backdrop {
+  transition:
+    --ink-1 var(--tint-duration) ease-out,
+    --ink-2 var(--tint-duration) ease-out,
+    --ink-3 var(--tint-duration) ease-out;
+}
+
+.app {
+  transition:
+    --ink-1 var(--tint-duration) ease-out var(--tint-delay),
+    --ink-2 var(--tint-duration) ease-out var(--tint-delay),
+    --ink-3 var(--tint-duration) ease-out var(--tint-delay);
+}
+
+body {
+  transition: background-color var(--tint-duration) ease-out var(--tint-delay);
+}
+
+@supports (height: 1dvh) {
+  :root {
+    --dvh: calc(1dvh / var(--vp-fix, 1));
+  }
+}

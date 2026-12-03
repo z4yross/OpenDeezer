@@ -1,0 +1,420 @@
+/** Wire shapes of the local engine API. They mirror docs/web-api.md field for field. */
+
+export interface ApiArtistRef {
+  id: string;
+  name: string;
+}
+
+export interface ApiTrack {
+  id: string;
+  name: string;
+  durationMs: number;
+  artists: ApiArtistRef[] | null;
+  artistLine: string;
+  artistId?: string;
+  albumName: string;
+  artworkUrl: string;
+  explicit: boolean;
+}
+
+export interface ApiAlbum {
+  id: string;
+  name: string;
+  artists: ApiArtistRef[] | null;
+  artworkUrl: string;
+}
+
+/** GET /api/tracks/{id}/album-facts: every field but `genres` is left out when unknown. */
+export interface ApiAlbumFacts {
+  albumId?: string;
+  title?: string;
+  artist?: string;
+  /** Deezer's record_type: "album", "ep", "single", "compile". */
+  recordType?: string;
+  /** YYYY-MM-DD. */
+  releaseDate?: string;
+  label?: string;
+  tracks?: number;
+  durationSec?: number;
+  fans?: number;
+  genres: string[];
+  /** One remarkable sentence of the album's Wikipedia article, and that article. */
+  funFact?: string;
+  funFactUrl?: string;
+  /** `funFact` and up to two more sentences of the same opening; newer engines only. */
+  funFacts?: string[];
+}
+
+export interface ApiArtist {
+  id: string;
+  name: string;
+  artworkUrl: string;
+  /** Popularity figure. Never shown: the product only shows the listener's own numbers. */
+  nbFans: number;
+}
+
+export interface ApiPlaylist {
+  id: string;
+  name: string;
+  owner: string;
+  trackCount: number;
+  artworkUrl: string;
+}
+
+export interface ApiPodcast {
+  id: string;
+  name: string;
+  description: string;
+  artworkUrl: string;
+  episodeCount: number;
+}
+
+export interface ApiEpisode {
+  id: string;
+  title: string;
+  description: string;
+  artworkUrl: string;
+  durationMs: number;
+  releaseDate: string;
+  podcastName: string;
+  /** Only where the source names the show (latest, progress). */
+  podcastId?: string;
+}
+
+/** Where the account stopped in an episode it started. */
+export interface ApiEpisodeProgress {
+  episode: ApiEpisode;
+  positionMs: number;
+  played: boolean;
+}
+
+export interface ApiAccount {
+  userId: string;
+  name: string;
+  offer: string;
+  canHq: boolean;
+  canHifi: boolean;
+  premium: boolean;
+  loggedIn: boolean;
+  /** The account has Deezer Family profiles to switch between; `userId` and `name` are the active one's. */
+  family?: boolean;
+}
+
+/** One Deezer Family profile the engine can act as (`GET /api/auth/profiles`, desktop UI only). */
+export interface Profile {
+  id: string;
+  name: string;
+  /** Avatar URL; '' when the member has none. */
+  picture: string;
+  kid: boolean;
+  /** The plan's owner. */
+  admin: boolean;
+  /** The profile the engine is acting as. */
+  current: boolean;
+}
+
+import type { LoginErrorKind } from './http';
+
+export type { LoginErrorKind };
+
+export interface AuthStatus {
+  loggedIn: boolean;
+  loggingIn: boolean;
+  account: ApiAccount | null;
+  loginError: LoginErrorKind;
+}
+
+/**
+ * /api/auth/web-login: the desktop app's window with Deezer's own sign-in page.
+ * `available` is false in a browser, on a joined device and under `--serve`.
+ */
+export interface WebLoginStatus {
+  available: boolean;
+  /** `open`: the window is showing. `signing_in`: it is done and the engine is signing in. */
+  state: 'idle' | 'open' | 'signing_in';
+  /** Why the last attempt ended without a session; '' after a cancel. */
+  error: '' | 'timeout' | 'failed' | Exclude<LoginErrorKind, ''>;
+}
+
+export type PlaybackStatus = 'stopped' | 'loading' | 'playing' | 'paused' | 'error';
+export type RepeatMode = 'off' | 'all' | 'one';
+
+export interface ApiSleep {
+  active: boolean;
+  endOfTrack: boolean;
+  remainingMs: number;
+}
+
+export interface ApiPlayerState {
+  state: PlaybackStatus;
+  positionMs: number;
+  durationMs: number;
+  volume: number;
+  format: string;
+  formatLabel: string;
+  isPreview: boolean;
+  repeat: RepeatMode;
+  shuffle: boolean;
+  track: ApiTrack | null;
+  kind: 'track' | 'episode' | '';
+  queueIndex: number;
+  queueLength: number;
+  queueVersion: number;
+  /** Changes when the "Not for me" list changes; 0 while signed out. Absent on an older engine. */
+  blocklistVersion?: number;
+  sleep: ApiSleep;
+  error: string;
+}
+
+/** Where the queue came from when that origin goes on by itself (Flow, a mix). */
+export interface ApiQueueSource {
+  kind: 'flow' | 'mix_track' | 'mix_artist' | '';
+  id?: string;
+  endless: boolean;
+}
+
+export interface ApiQueue {
+  version: number;
+  index: number;
+  tracks: ApiTrack[] | null;
+  /** Absent on an engine older than endless sources. */
+  source?: ApiQueueSource;
+}
+
+/** POST /api/queue/more. `reason` says why nothing was added ("" when something was). */
+export interface ApiQueueMore {
+  added: number;
+  reason: '' | 'not_endless' | 'unavailable' | 'full' | 'wait' | 'nothing_new' | 'failed' | 'changed';
+  retryAfterMs: number;
+  queue: ApiQueue;
+}
+
+/** GET /api/state: everything the event stream carries, in one document. */
+export interface ApiSnapshot {
+  auth: AuthStatus;
+  queue: ApiQueue;
+  state: ApiPlayerState;
+}
+
+/** POST /api/player/play. Exactly one source. */
+export interface PlayRequest {
+  trackId?: string;
+  albumId?: string;
+  playlistId?: string;
+  mixTrackId?: string;
+  mixArtistId?: string;
+  flow?: boolean;
+  tracks?: Pick<ApiTrack, 'id'>[];
+  episodeId?: string;
+  durationMs?: number;
+  index?: number;
+}
+
+export interface ApiHome {
+  topTracks: ApiTrack[] | null;
+  topAlbums: ApiAlbum[] | null;
+  playlists: ApiPlaylist[] | null;
+}
+
+export interface ApiCharts {
+  tracks: ApiTrack[] | null;
+  albums: ApiAlbum[] | null;
+  artists: ApiArtist[] | null;
+  playlists: ApiPlaylist[] | null;
+}
+
+export interface ApiSearch {
+  tracks: ApiTrack[] | null;
+  albums: ApiAlbum[] | null;
+  artists: ApiArtist[] | null;
+  playlists: ApiPlaylist[] | null;
+}
+
+export interface ApiArtistPage {
+  artist: ApiArtist;
+  top: ApiTrack[] | null;
+  albums: ApiAlbum[] | null;
+  related: ApiArtist[] | null;
+}
+
+export interface ApiLyrics {
+  plain: string;
+  synced: { timeMs: number; text: string }[] | null;
+  isSynced: boolean;
+}
+
+export interface ApiHistoryEntry {
+  trackId: string;
+  title: string;
+  artist: string;
+  album?: string;
+  kind?: 'track' | 'episode' | '';
+  /** Unix seconds. */
+  startedAt: number;
+  durationPlayedSec: number;
+}
+
+export interface ApiHistoryStats {
+  topTracks: { trackId: string; title: string; artist: string; plays: number; totalSec: number }[] | null;
+  topArtists: { artist: string; plays: number; totalSec: number }[] | null;
+  totalSeconds: number;
+}
+
+export interface ApiDownloadSummary {
+  saved: number;
+  failed: number;
+  dir: string;
+  error: string;
+}
+
+export interface ApiDevices {
+  devices: { id: string; name: string; isDefault: boolean }[] | null;
+  /** "" means the system default. */
+  current: string;
+}
+
+export interface ApiSettings {
+  quality: number;
+  replayGain: boolean;
+  gapless: boolean;
+  crossfadeMs: number;
+  adsDisabled: boolean;
+  mediaCacheMb: number;
+  /** Left out for a device that joined through the link. */
+  downloadDir?: string;
+  /** Left out for a device that joined through the link. */
+  audioDevice?: string;
+}
+
+export interface ApiEq {
+  enabled: boolean;
+  mono: boolean;
+  preampDb: number;
+  gainsDb: number[] | null;
+  preset: string;
+  /** Band centre frequencies in Hz. */
+  bands: number[] | null;
+  presets: string[] | null;
+}
+
+export interface ApiEqPatch {
+  enabled?: boolean;
+  mono?: boolean;
+  preampDb?: number;
+  gainsDb?: number[];
+  preset?: string;
+  band?: { index: number; gainDb: number };
+}
+
+/* ---------- web sessions and the remote ---------- */
+
+/** POST /api/sse-ticket: single use, 30 s. Every client needs one per stream connection, the desktop UI included. */
+export interface SseTicket {
+  ticket?: string;
+  expiresAt?: string;
+}
+
+/** Returned once by /api/sync/join; `token` is sent back in `X-OpenDeezer-Session`. */
+export interface JoinAnswer {
+  token: string;
+  role: 'device';
+  expiresAt: string;
+  /** The name the engine keeps for this device. */
+  label: string;
+}
+
+/** GET /api/session. `host` is the desktop UI itself; everything that joined through the link is a `device`. */
+export interface SessionInfo {
+  role: 'host' | 'device';
+  local: boolean;
+  /** Devices only: the name the engine keeps for this one. */
+  label?: string;
+}
+
+/** Why network access is not back after a restart although "keep it on" is set. */
+export type LanRestore = 'pending' | 'address_missing' | 'address_unknown' | 'failed';
+
+export interface LanInfo {
+  enabled: boolean;
+  /** What the listener is bound to, `ip:port`; "" when off. */
+  addr: string;
+  /** The advertised address, a bare IP; "" when off. Absent on an older engine. */
+  host?: string;
+  /** 0 when off. Absent on an older engine. */
+  port?: number;
+  url: string;
+  /** Bare IPs. */
+  candidates: string[] | null;
+  /** A sentence from the engine; absent unless there is something to say. */
+  error?: string;
+  /** The bare IP remembered with `keep`; "" when keep is off. */
+  keepAddr?: string;
+  /** Present only while `keep` is set and access did not come back at startup. */
+  restore?: LanRestore;
+  /** Persisted "keep access on after a restart". Only the desktop UI can set it; turning LAN off clears it. */
+  keep?: boolean;
+}
+
+/** The link a device joins through. `url` and `qr` are "" while it is off. */
+export interface SyncInfo {
+  enabled: boolean;
+  /** `http://<lan-ip>:<port>/join#k=<secret>`. Whoever has it can join: shown and copied, never logged or stored. */
+  url: string;
+  /** PNG data URL of the same link. */
+  qr: string;
+}
+
+export interface RemoteInfo {
+  lan: LanInfo;
+  sync: SyncInfo;
+  /** Connected devices. */
+  devices: number;
+  /** Integration tokens. */
+  tokens?: number;
+}
+
+/** What an integration token may do: `control` sees and drives the player, `stream` fetches audio. */
+export type TokenScope = 'control' | 'stream';
+
+/** A long-lived credential of another program (Home Assistant). The secret is not part of it. */
+export interface IntegrationToken {
+  id: string;
+  /** Text chosen when it was created; cleaned by the engine, 40 characters at most. */
+  label: string;
+  scopes: TokenScope[] | null;
+  createdAt: string;
+  /** RFC 3339 once it has been used. */
+  lastSeen: string | null;
+}
+
+/** The answer to POST /api/remote/tokens: the only time the secret (`odt_...`) is ever sent. */
+export interface CreatedToken extends IntegrationToken {
+  token: string;
+}
+
+/** POST /api/stream-url: a signed address a device that cannot send headers can fetch one track from, for 6 hours. */
+export interface StreamUrl {
+  url: string;
+  path: string;
+  expiresAt: string;
+  trackId: string;
+  /** What will be served: the format asked for, capped by the account. */
+  format?: 'MP3_128' | 'MP3_320' | 'FLAC' | (string & {});
+  mime?: 'audio/mpeg' | 'audio/flac' | (string & {});
+  /** "resolved" when the engine has already resolved this track at that format, "requested" when it is what was asked for. */
+  formatSource?: 'requested' | 'resolved';
+}
+
+export type StreamQuality = '0' | '1' | '2' | 'mp3_128' | 'mp3_320' | 'flac';
+
+export interface RemoteSession {
+  id: string;
+  role: 'device';
+  /** A name read off the device's browser, or one it sent when joining. Text chosen by the device. */
+  label?: string;
+  createdAt: string;
+  expiresAt: string;
+  lastSeen: string;
+  remoteIp: string;
+  current: boolean;
+}
