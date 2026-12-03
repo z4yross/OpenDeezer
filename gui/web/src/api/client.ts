@@ -9,6 +9,7 @@ import type {
   ApiAlbumFacts,
   ApiArtistPage,
   ApiDevices,
+  ApiDiscord,
   ApiDownloadSummary,
   ApiEpisode,
   ApiEpisodeProgress,
@@ -232,4 +233,7 @@ export const api = {
   patchSettings: (patch: Partial<ApiSettings>) => request<ApiSettings>('/settings', { method: 'PATCH', body: patch }),
   eq: (signal?: AbortSignal) => get<ApiEq>('/eq', signal),
   patchEq: (patch: ApiEqPatch) => request<ApiEq>('/eq', { method: 'PATCH', body: patch }),
+  /** Discord Rich Presence (desktop UI only; a device gets 403). */
+  discord: (signal?: AbortSignal) => get<ApiDiscord>('/discord', signal),
+  setDiscord: (enabled: boolean) => request<ApiDiscord>('/discord', { method: 'PATCH', body: { enabled } }),
 };
