@@ -215,6 +215,14 @@ func TestFlowLanesFailingLaneDoesNotStall(t *testing.T) {
 	if err := lanesStart(c, m.ID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := lanesNext(c, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the background fetch", func() bool {
+		lanesMu.Lock()
+		defer lanesMu.Unlock()
+		return len(lanes.pending) == 0
+	})
 	total := 0
 	for i := 0; i < 5; i++ {
 		ts, err := lanesNext(c, m.ID)
@@ -272,6 +280,132 @@ func TestFlowLanesLaneEmptiedByNotForMe(t *testing.T) {
 	}
 	if n := src.count("Techno"); n > 5 {
 		t.Fatalf("the empty lane was fetched %d times in 12 refills", n)
+	}
+}
+
+// A big mix whose first lanes answer at once and the others only later: the
+// refills made meanwhile hand out a few tracks each instead of filling the
+// queue from the first lanes, and once every lane is in, each lane that
+// brings tracks gets its turn. GET /api/mixes says how each lane is doing.
+func TestFlowLanesBigMixEveryLanePlays(t *testing.T) {
+	eng, src, advance := lanesTest(t)
+	src.n = 12
+	labels := []string{"Alternativo", "Rock", "Pop", "Electro", "Rap/Hip Hop", "Latino", "Dance", "R&B", "Rock Latino", "More of your taste"}
+	ls := []webapi.MixLane{
+		{Kind: "flow", Label: "My Flow"},
+		{Kind: "profile", ProfileID: "2", Label: "Techno"},
+		{Kind: "profile", ProfileID: "4", Label: "Chill"},
+	}
+	for i, l := range labels {
+		ls = append(ls, webapi.MixLane{Kind: "seeds", Label: l, Artists: []webapi.MixSeed{{ID: fmt.Sprint(100 + i)}}})
+	}
+	m := createMix(t, eng, webapi.Mix{Name: "Big", Learn: true, Lanes: ls})
+	empty := map[string]bool{"R&B": true, "Rock Latino": true}
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	open := func() { releaseOnce.Do(func() { close(release) }) }
+	defer open()
+	laneFetch =func(c *deezer.Client, l flowmix.Lane, step int) ([]deezer.Track, error) {
+		if l.Label != "My Flow" && l.Label != "Techno" {
+			<-release // slow lanes: a profile signing in, radios
+		}
+		if empty[l.Label] {
+			src.mu.Lock()
+			src.calls = append(src.calls, fmt.Sprintf("%s#%d", l.Label, step))
+			src.mu.Unlock()
+			return nil, nil
+		}
+		return src.fetch(c, l, step)
+	}
+	c := curClient()
+	if err := lanesStart(c, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	queueMu.Lock()
+	engineQ.Set(nil, 0)
+	engineQ.SetSource(queue.Source{Kind: queue.SourceFlowLanes, ID: m.ID})
+	queueMu.Unlock()
+
+	// What the bug looked like: refills (low water, or the queue view asking
+	// for more) while only My Flow and Techno have answered.
+	var early []deezer.Track
+	for i := 0; i < 4; i++ {
+		ts, err := lanesNext(c, m.ID)
+		if err != nil {
+			t.Fatalf("refill %d: %v", i, err)
+		}
+		if len(ts) > flowmix.MaxRun {
+			t.Fatalf("refill %d handed out %d tracks while the lanes warm up", i, len(ts))
+		}
+		early = append(early, ts...)
+		if i == 0 {
+			waitFor(t, "Techno", func() bool { return src.count("Techno") == 1 })
+		}
+		advance(endlessMinGap)
+	}
+	if n := src.count("My Flow"); n != 1 {
+		t.Fatalf("My Flow was fetched %d times while the other lanes warmed up", n)
+	}
+	if p, _ := eng.Mixes(); p.Playing == nil || p.Playing.Lanes[2].State != webapi.LaneLoading {
+		t.Fatalf("playing while warming: %+v", p.Playing)
+	}
+
+	open()
+	waitFor(t, "every lane", func() bool {
+		lanesMu.Lock()
+		defer lanesMu.Unlock()
+		return len(lanes.pending) == 0
+	})
+	per := map[string]int{}
+	firstBatch := map[string]bool{}
+	for i := 0; i < 6; i++ {
+		ts, err := lanesNext(c, m.ID)
+		if err != nil {
+			t.Fatalf("refill %d: %v", i, err)
+		}
+		if len(ts) != lanesBatch {
+			t.Fatalf("refill %d after the warm-up: %d tracks", i, len(ts))
+		}
+		for _, tr := range ts {
+			per[tr.Lane]++
+			if i == 0 {
+				firstBatch[tr.Lane] = true
+			}
+		}
+		advance(endlessMinGap)
+	}
+	if len(firstBatch) < 10 {
+		t.Fatalf("the first full batch came from %d lanes: %v", len(firstBatch), firstBatch)
+	}
+	fair := 6 * lanesBatch / (len(ls) - len(empty))
+	for _, l := range ls {
+		got := per[l.Label]
+		if empty[l.Label] {
+			if got != 0 {
+				t.Fatalf("empty lane %s handed out %d", l.Label, got)
+			}
+			continue
+		}
+		if got < fair/2 || got > 2*fair {
+			t.Fatalf("lane %s: %d tracks of %d (fair share %d): %v", l.Label, got, 6*lanesBatch, fair, per)
+		}
+	}
+
+	got, err := eng.Mixes()
+	if err != nil || got.Playing == nil || got.Playing.MixID != m.ID || len(got.Playing.Lanes) != len(ls) {
+		t.Fatalf("playing %+v %v", got.Playing, err)
+	}
+	for _, l := range got.Playing.Lanes {
+		want := webapi.LaneOK
+		if empty[l.Label] {
+			want = webapi.LaneEmpty
+		}
+		if l.State != want || l.At == "" {
+			t.Fatalf("lane %s: %+v, want %s", l.Label, l, want)
+		}
+		if want == webapi.LaneOK && l.Fetched != 12 {
+			t.Fatalf("lane %s: %+v", l.Label, l)
+		}
 	}
 }
 

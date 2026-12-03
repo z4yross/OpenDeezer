@@ -390,6 +390,33 @@ export interface ApiMixes {
   profiles: ApiMixProfile[] | null;
   suggestion: ApiMix | null;
   import: ApiMixImport | null;
+  /** How the lanes of the mix the queue plays are doing; null when it plays none. Absent from older engines. */
+  playing?: ApiMixPlaying | null;
+}
+
+export type MixLaneState = 'idle' | 'loading' | 'ok' | 'empty' | 'filtered' | 'repeats' | 'failed';
+
+/** One lane of the playing mix: its last fetch and what waits in it. */
+export interface ApiMixLaneStatus {
+  id: string;
+  label: string;
+  state: MixLaneState;
+  /** Tracks the last fetch returned. */
+  fetched: number;
+  /** Of those, left by "not for me" and the versions preference. */
+  kept: number;
+  /** Of those, new to the mix. */
+  added: number;
+  /** Tracks waiting in the lane for the next refills. */
+  waiting: number;
+  error?: string;
+  /** RFC 3339: when the last fetch ended. */
+  at?: string;
+}
+
+export interface ApiMixPlaying {
+  mixId: string;
+  lanes: ApiMixLaneStatus[];
 }
 
 /** GET/PUT /api/private and PlayerState.private. */
