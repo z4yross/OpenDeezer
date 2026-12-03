@@ -12,6 +12,7 @@ import { getTrack } from '../data/catalog';
 import { toTrack, toTracks, wireTrack } from '../data/map';
 import type { EqState, OutputDevice, SoundSettings } from '../data/types';
 import { noteBlocklistVersion } from './blocklistVersion';
+import { mixes } from './mixes';
 import { notify } from './notice';
 import { isDevice } from './role';
 import type { PlayerActions, PlayerState } from './store';
@@ -66,6 +67,7 @@ export function setEngineMuted(on: boolean): void {
 
 export function applyState(state: ApiPlayerState): void {
   noteBlocklistVersion(state.blocklistVersion);
+  mixes.notePrivate(state.private);
   if (state.track) toTrack(state.track, state.kind === 'episode' ? 'episode' : 'track');
   if (muted) {
     heldState = state;
@@ -336,6 +338,8 @@ export const livePlayer: PlayerActions = {
         return start({ mixArtistId: ref.id }, ref.label);
       case 'trackMix':
         return start({ mixTrackId: ref.id }, ref.label);
+      case 'mix':
+        return start({ mixId: ref.id }, ref.label);
       case 'episode':
         return start({ episodeId: ref.id, durationMs: ref.durationMs ?? 0 }, ref.label);
       case 'artist':

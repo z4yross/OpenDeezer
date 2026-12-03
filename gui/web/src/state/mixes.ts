@@ -1,0 +1,196 @@
+/**
+ * The varied Flow as the screens see it: the saved mixes, the Family profiles
+ * that can be a lane, private mode and the Spotify import. All of it is the
+ * computer's own (the engine refuses a joined device), so nothing is asked
+ * for on a device. The demo data keeps a small in-memory copy.
+ */
+import { useSyncExternalStore } from 'react';
+import { api } from '../api/client';
+import { isMock } from '../api/config';
+import type { ApiMix, ApiMixes, ApiPrivate, ApiSpotifyStatus } from '../api/types';
+import { errorText } from '../data/useResource';
+import { openExternal } from '../desktop/shell';
+import { notify } from './notice';
+import { isDevice } from './role';
+
+export interface MixesState {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  error: string;
+  data: ApiMixes;
+  private: ApiPrivate;
+  spotify: ApiSpotifyStatus | null;
+}
+
+const EMPTY: ApiMixes = { version: 0, mixes: [], profiles: [], suggestion: null, import: null };
+const OFF: ApiPrivate = { on: false, endsAt: 0, noLearn: false };
+
+const demo: ApiMixes = {
+  version: 1,
+  mixes: [],
+  profiles: [
+    { id: '2', name: 'bot', picture: '', label: 'Techno', hidden: false },
+    { id: '4', name: 'Mercurio', picture: '', label: 'Chill', hidden: false },
+  ],
+  suggestion: {
+    id: '',
+    name: 'Metal + Techno + Chill',
+    learn: true,
+    lanes: [
+      { kind: 'flow', label: 'My Flow' },
+      { kind: 'profile', profileId: '2', label: 'Techno' },
+      { kind: 'profile', profileId: '4', label: 'Chill' },
+    ],
+  },
+  import: null,
+};
+
+let state: MixesState = { status: 'idle', error: '', data: EMPTY, private: OFF, spotify: null };
+const listeners = new Set<() => void>();
+
+function set(patch: Partial<MixesState>): void {
+  state = { ...state, ...patch };
+  listeners.forEach((l) => l());
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function useMixes<T>(selector: (s: MixesState) => T): T {
+  return useSyncExternalStore(subscribe, () => selector(state));
+}
+
+let lastVersion = -1;
+let spotifyTimer = 0;
+
+const fail = (what: string) => (error: unknown) => notify(`${what}: ${errorText(error)}`);
+
+export const mixes = {
+  /** Load the mixes once (and again after `reload`). */
+  ensure(): void {
+    if (state.status === 'loading' || state.status === 'ready') return;
+    mixes.reload();
+  },
+
+  reload(): void {
+    if (isDevice()) return;
+    if (isMock) {
+      set({ status: 'ready', data: state.data === EMPTY ? demo : state.data });
+      return;
+    }
+    if (state.status !== 'ready') set({ status: 'loading' });
+    api.mixes().then(
+      (data) => {
+        lastVersion = data.version;
+        set({ status: 'ready', error: '', data: { ...data, mixes: data.mixes ?? [], profiles: data.profiles ?? [] } });
+      },
+      (error: unknown) => set({ status: 'error', error: errorText(error) }),
+    );
+  },
+
+  /** Save a new mix (no id) or an edited one. Resolves to the saved mix, or null when it failed (already said). */
+  async save(id: string, body: Omit<ApiMix, 'id'>): Promise<ApiMix | null> {
+    if (isMock) {
+      const saved = { ...body, id: id || `m${Date.now()}` };
+      const list = (state.data.mixes ?? []).filter((m) => m.id !== saved.id);
+      set({ data: { ...state.data, mixes: [...list, saved], suggestion: null } });
+      return saved;
+    }
+    try {
+      const saved = id ? await api.mixUpdate(id, body) : await api.mixCreate(body);
+      mixes.reload();
+      return saved;
+    } catch (error) {
+      fail('The mix was not saved')(error);
+      return null;
+    }
+  },
+
+  async remove(id: string): Promise<boolean> {
+    if (isMock) {
+      set({ data: { ...state.data, mixes: (state.data.mixes ?? []).filter((m) => m.id !== id) } });
+      return true;
+    }
+    try {
+      await api.mixDelete(id);
+      mixes.reload();
+      return true;
+    } catch (error) {
+      fail('The mix was not deleted')(error);
+      return false;
+    }
+  },
+
+  /** The listener's style label for a Family profile, or hiding it from the lanes. */
+  setProfile(id: string, patch: { label?: string; hidden?: boolean }): void {
+    const profiles = (state.data.profiles ?? []).map((p) => (p.id === id ? { ...p, ...patch } : p));
+    set({ data: { ...state.data, profiles } });
+    if (isMock) return;
+    api.mixProfile(id, patch).then((data) => {
+      lastVersion = data.version;
+      set({ data: { ...data, mixes: data.mixes ?? [], profiles: data.profiles ?? [] } });
+    }, fail('The profile was not changed'));
+  },
+
+  /* ---------- private mode ---------- */
+
+  /** Every player state carries it; the store keeps the last one. */
+  notePrivate(reported: ApiPrivate | undefined): void {
+    if (!reported) return;
+    const p = state.private;
+    if (p.on === reported.on && p.endsAt === reported.endsAt && p.noLearn === reported.noLearn) return;
+    set({ private: reported });
+  },
+
+  setPrivate(on: boolean): void {
+    const before = state.private;
+    set({ private: { ...before, on, endsAt: on ? Date.now() + 6 * 3600_000 : 0 } });
+    if (isMock) return;
+    api.setPrivateMode(on).then(
+      (p) => set({ private: p }),
+      (error: unknown) => {
+        set({ private: before });
+        fail('Private mode')(error);
+      },
+    );
+  },
+
+  /* ---------- Spotify import ---------- */
+
+  spotifyCheck(): void {
+    if (isMock || isDevice()) {
+      set({ spotify: { configured: true, state: 'idle', done: 0, total: 0, redirectUri: '' } });
+      return;
+    }
+    api.spotifyStatus().then(
+      (s) => {
+        const was = state.spotify?.state;
+        set({ spotify: s });
+        window.clearTimeout(spotifyTimer);
+        if (s.state === 'waiting' || s.state === 'running') spotifyTimer = window.setTimeout(mixes.spotifyCheck, 1500);
+        // The import just ended: its lanes are in the mixes now.
+        if (s.state === 'done' && was !== 'done') mixes.reload();
+      },
+      () => undefined,
+    );
+  },
+
+  /** Open Spotify's sign-in in the browser and follow the import. */
+  spotifyStart(): void {
+    if (isMock) return notify('The demo has no Spotify to import from.');
+    api.spotifyStart().then((answer) => {
+      openExternal(answer.authorizeUrl);
+      mixes.spotifyCheck();
+    }, fail('Spotify import'));
+  },
+
+  spotifyCancel(): void {
+    window.clearTimeout(spotifyTimer);
+    if (isMock) return;
+    api.spotifyCancel().then((s) => set({ spotify: s }), () => undefined);
+  },
+};
+
+/** A mix was changed elsewhere (another window): the version in a list answer moved on. */
+export const mixesVersion = (): number => lastVersion;

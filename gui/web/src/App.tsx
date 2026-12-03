@@ -17,6 +17,7 @@ import { Album } from './screens/Album';
 import { Artist } from './screens/Artist';
 import { Flow } from './screens/Flow';
 import { Home } from './screens/Home';
+import { Mixes } from './screens/Mixes';
 import { Charts, Downloads, History, Kept, Lyrics, More } from './screens/Library';
 import { Podcasts } from './screens/Podcasts';
 import { Connecting, Login, Unreachable } from './screens/Login';
@@ -38,7 +39,7 @@ const loginBackdrop: BackdropContent = {
 };
 
 /** Screens of the computer's own window. A joined device has no use for them: the engine refuses what they ask for. */
-const computerOnly = ['history', 'downloads', 'remote', 'tuned-out'];
+const computerOnly = ['history', 'downloads', 'remote', 'tuned-out', 'mixes'];
 
 /** The Remote screen, also under the address it had as "Phone & party". */
 const isRemoteRoute = (route: Route): boolean => route.segments[0] === 'remote' || route.segments[0] === 'party';
@@ -77,6 +78,8 @@ function screenFor(route: Route, device: boolean): { name: string; node: ReactNo
       return { name: 'lyrics', node: <Lyrics /> };
     case 'tuned-out':
       return { name: 'tuned-out', node: <TunedOut /> };
+    case 'mixes':
+      return { name: 'mixes', node: <Mixes id={arg} fromSuggestion={route.query.get('from') === 'suggestion'} /> };
     case 'remote':
       return { name: 'remote', node: <Remote /> };
     case 'more':

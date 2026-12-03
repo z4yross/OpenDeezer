@@ -67,6 +67,17 @@ function send(message: string): void {
   host?.postMessage(message);
 }
 
+/**
+ * Open an https page in the system browser: the desktop window asks its host ("BO:<url>", the Wails
+ * runtime's BrowserOpenURL); anywhere else a new tab. Anything but https is ignored.
+ */
+export function openExternal(url: string): void {
+  if (!/^https:\/\//.test(url)) return;
+  const webview = host ?? findHost();
+  if (webview) webview.postMessage('BO:' + url);
+  else window.open(url, '_blank', 'noopener');
+}
+
 /* ---------- runtime calls ---------- */
 
 let lastCall = 0;

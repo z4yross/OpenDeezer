@@ -62,6 +62,8 @@ export interface Track {
   reason?: string;
   /** Why Flow sent it (short form, mobile). */
   reasonShort?: string;
+  /** The varied-Flow lane it came from ("Techno"). */
+  lane?: string;
   /** Podcast episodes play outside the queue. */
   kind?: 'track' | 'episode';
 }
