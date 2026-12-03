@@ -77,3 +77,18 @@ test('under shuffle every row not played yet can go, and the cursor follows its 
   assert.deepEqual(s.queue, ['c', 'd', 'e']);
   assert.equal(s.queue[s.index], 'd');
 });
+
+test('a moved row takes its new place; the playing row and the way back follow their tracks', () => {
+  const p = playerWith();
+  p.setQueue(['a', 'b', 'c', 'd', 'e'], 1, { play: false });
+  p.move(4, 2);
+  assert.deepEqual(p.getState().queue, ['a', 'b', 'e', 'c', 'd']);
+  assert.equal(p.getState().index, 1);
+  p.move(0, 3);
+  assert.deepEqual(p.getState().queue, ['b', 'e', 'c', 'a', 'd']);
+  assert.equal(p.getState().queue[p.getState().index], 'b');
+  const before = p.getState().queue;
+  p.move(1, 1);
+  p.move(0, 9);
+  assert.equal(p.getState().queue, before);
+});

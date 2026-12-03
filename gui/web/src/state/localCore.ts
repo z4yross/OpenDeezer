@@ -665,6 +665,27 @@ export function createLocalPlayer(deps: LocalDeps) {
       return removed;
     },
 
+    /**
+     * Move the row at `from` to `to`. The playing row, the rows already played
+     * and the way back follow their tracks, so what plays does not change.
+     */
+    move(from: number, to: number): void {
+      const n = state.queue.length;
+      if (from === to || from < 0 || to < 0 || from >= n || to >= n) return;
+      // The same remapping as state/reorder.ts (kept here: this file loads without a bundler in its tests).
+      const at = (i: number): number => {
+        if (i < 0 || i === from) return i < 0 ? i : to;
+        const x = i > from ? i - 1 : i;
+        return x >= to ? x + 1 : x;
+      };
+      const queue = [...state.queue];
+      queue.splice(to, 0, ...queue.splice(from, 1));
+      played = new Set([...played].map(at));
+      back = back.map(at);
+      replan();
+      set({ queue, index: at(state.index) });
+    },
+
     /** Drop everything after the playing track. */
     clearUpNext(): void {
       if (state.index < 0) return;

@@ -121,6 +121,8 @@ export interface PlayerActions {
   play(ref: PlayRef): void;
   /** Drop everything after the playing track. */
   clearUpNext(): void;
+  /** Move the queue row at `from` to `to` (queue positions); what plays does not change. */
+  moveQueue(from: number, to: number): void;
   /**
    * Ask for more tracks at the end of an endless queue, ahead of need (the
    * queue view calls it when it is scrolled near its end). Resolves to whether

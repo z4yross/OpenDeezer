@@ -183,6 +183,9 @@ export const api = {
     request<ApiQueue>('/queue', { method: 'PUT', body: { tracks, index } }),
   queueAdd: (tracks: Pick<ApiTrack, 'id'>[], next: boolean) => post<ApiQueue>('/queue/add', { tracks, next }),
   queueJump: (index: number) => post<ApiQueue>('/queue/jump', { index }),
+  /** Move the row at `from` to `to`; the cursor follows the playing row. */
+  queueMove: (from: number, to: number) => post<ApiQueue>('/queue/move', { from, to }),
+  queue: (signal?: AbortSignal) => get<ApiQueue>('/queue', signal),
   /** The next batch of an endless queue (Flow, a mix), now. Answers once the engine has fetched it. */
   queueMore: () => post<ApiQueueMore>('/queue/more'),
 

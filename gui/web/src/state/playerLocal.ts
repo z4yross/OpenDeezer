@@ -358,7 +358,7 @@ function tracksOf(ref: PlayRef): Promise<ApiTrack[]> {
 /** The controls that mean "the player" (the rest, likes and the computer's sound settings, stay with the engine). */
 export type PlaybackActions = Pick<
   PlayerActions,
-  'tickMs' | 'toggle' | 'next' | 'prev' | 'seek' | 'tick' | 'playQueue' | 'playTrack' | 'play' | 'clearUpNext' | 'loadMore' | 'setVolume' | 'toggleShuffle' | 'toggleRepeat'
+  'tickMs' | 'toggle' | 'next' | 'prev' | 'seek' | 'tick' | 'playQueue' | 'playTrack' | 'play' | 'clearUpNext' | 'moveQueue' | 'loadMore' | 'setVolume' | 'toggleShuffle' | 'toggleRepeat'
 >;
 
 export const localPlayer: PlaybackActions = {
@@ -426,6 +426,10 @@ export const localPlayer: PlaybackActions = {
 
   clearUpNext(): void {
     ensure().clearUpNext();
+  },
+
+  moveQueue(from: number, to: number): void {
+    ensure().move(from, to);
   },
 
   /** Flow only: the local copy of a mix ends where it ends. Read-only for the computer's queue. */

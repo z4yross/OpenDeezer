@@ -1,0 +1,79 @@
+/*
+ * Reordering the queue (components/panels.tsx, components/rowDrag.ts). The rows themselves are laid
+ * out in shell.css; this file only adds the handle and what a held row looks like.
+ */
+
+/* The handle: a button so it can be focused and moved with the arrow keys. Its hit area reaches past
+   its column so a finger finds it. touch-action: none lets a finger drag the row instead of scrolling. */
+.queue .queue-grip {
+  /* Above the row's stretched play button (base.css .row-hit::after), which covers the whole row. */
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 44px;
+  margin: -8px -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  opacity: 0.7;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  --wails-draggable: no-drag;
+}
+
+.queue .queue-grip svg {
+  width: 18px;
+}
+
+.queue .queue-grip:hover,
+.queue .queue-grip:focus-visible {
+  opacity: 1;
+}
+
+.queue .queue-grip:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
+/* While a row is held: the others slide out of its way, nothing gets selected. */
+.queue.is-sorting {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.queue.is-sorting li {
+  transition: transform 160ms ease-out;
+}
+
+.queue.is-sorting li:hover {
+  background: none;
+}
+
+.queue.is-sorting,
+.queue.is-sorting * {
+  cursor: grabbing;
+}
+
+.queue.is-sorting li.is-held,
+.queue.is-sorting li.is-held:hover {
+  z-index: 3;
+  transition: none;
+  border-radius: 10px;
+  border-top-color: transparent;
+  /* Nearly opaque: the rows it passes over do not show through it. */
+  background: color-mix(in srgb, var(--ink-3) var(--glass-tint), rgba(30, 30, 40, 0.96));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .queue.is-sorting li {
+    transition: none;
+  }
+}

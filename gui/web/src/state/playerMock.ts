@@ -20,6 +20,7 @@ import {
 } from '../data/mock';
 import { demoBlocks } from './blocklist';
 import type { PlayerActions, PlayerState } from './store';
+import { moveItem, movedIndex } from './reorder';
 import { shuffled, store } from './store';
 
 /** Tracks one `loadMore` adds, and how many may be waiting before it adds none. */
@@ -153,6 +154,12 @@ export const mockPlayer: PlayerActions = {
   clearUpNext(): void {
     const state = store.get();
     set({ queue: state.queue.slice(0, state.index + 1) });
+  },
+
+  moveQueue(from: number, to: number): void {
+    const { queue, index } = store.get();
+    if (from === to || from < 0 || to < 0 || from >= queue.length || to >= queue.length) return;
+    set({ queue: moveItem(queue, from, to), index: movedIndex(index, from, to) });
   },
 
   /**

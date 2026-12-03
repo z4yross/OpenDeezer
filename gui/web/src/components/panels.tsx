@@ -9,14 +9,17 @@ import { source, useResource } from '../data/useResource';
 import type { Resource } from '../data/useResource';
 import { Link } from '../router';
 import { player, useCurrentTrack, useEqPreset, useOutput, useOutputMode, usePlayer } from '../state/player';
+import { shiftFor } from '../state/reorder';
 import { useIsDevice } from '../state/session';
 import { AlbumLink, ArtistLink, KeepToggle, MoreButton, NewBadge, Tabs, TrackRow } from './bits';
 import { Cover } from './Cover';
 import { Icon } from './Icon';
 import { NotForMe } from './NotForMe';
 import { OutputSwitch, useCanSwitchOutput, useLocalName } from './OutputSwitch';
+import { useRowDrag } from './rowDrag';
 import { Empty, ErrorState, Loading } from './states';
 import { Seek, Transport, VolumeSlider } from './Transport';
+import '../styles/queue.css';
 
 export type PanelTab = 'queue' | 'lyrics' | 'sound' | 'history';
 
@@ -79,6 +82,22 @@ export function QueueList() {
   const upNext = queue.slice(index + 1);
   const total = upNext.reduce((sum, id) => sum + getTrack(id).duration, 0);
   const more = useMoreTracks(endless, queue, index);
+  // Rows are numbered from the one after the playing track; the queue counts from its start.
+  const sort = useRowDrag<HTMLUListElement>(':scope > li[data-row]', (from, to, id) => {
+    const now = player.getState();
+    const base = now.index + 1;
+    // The queue moved on while the row was held (the track changed, the queue was replaced): drop the move.
+    if (now.queue[base + from] !== id || base + to >= now.queue.length) return;
+    player.moveQueue(base + from, base + to);
+  });
+  const drag = sort.view;
+  // Keyed by track (and which copy of it), not by place: a row keeps its element, and its focus, when it moves.
+  const seen = new Map<string, number>();
+  const keys = upNext.map((id) => {
+    const copy = seen.get(id) ?? 0;
+    seen.set(id, copy + 1);
+    return `${id}#${copy}`;
+  });
 
   if (upNext.length === 0 && !more.open) {
     // A finite queue plays what is queued and stops; an endless one that has nothing more to give reads the same.
@@ -99,12 +118,27 @@ export function QueueList() {
           </button>
         </span>
       </p>
-      <ul className="queue">
+      <ul className={`queue${drag ? ' is-sorting' : ''}`} ref={sort.list}>
         {upNext.map((id, offset) => {
           const track = getTrack(id);
+          const held = drag?.from === offset;
+          const shift = drag ? (held ? drag.dy : shiftFor(offset, drag.from, drag.to, drag.pitch)) : 0;
           return (
-            <li key={`${id}-${offset}`}>
-              <Icon name="grip" className="queue-grip" />
+            <li
+              key={keys[offset]}
+              data-row=""
+              className={held ? 'is-held' : undefined}
+              style={shift ? { transform: `translateY(${shift}px)` } : undefined}
+            >
+              <button
+                type="button"
+                className="queue-grip"
+                aria-label={`Move ${track.title}, ${offset + 1} of ${upNext.length}. Drag, or use the arrow keys`}
+                title="Drag to reorder"
+                {...sort.handleProps(offset, upNext.length, id)}
+              >
+                <Icon name="grip" />
+              </button>
               <Cover id={track.cover} size={38} radius={9} />
               <div className="queue-text">
                 <button

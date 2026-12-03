@@ -15,6 +15,7 @@ import { noteBlocklistVersion } from './blocklistVersion';
 import { notify } from './notice';
 import { isDevice } from './role';
 import type { PlayerActions, PlayerState } from './store';
+import { moveItem, movedIndex } from './reorder';
 import { shuffled, store } from './store';
 
 /** A dragged slider sends at most one request per this many ms. */
@@ -353,6 +354,21 @@ export const livePlayer: PlayerActions = {
     const { queue, index } = store.get();
     if (index < 0) return;
     void queueCommand(() => api.queueSet(queue.slice(0, index + 1).map(wireTrack), index));
+  },
+
+  moveQueue(from: number, to: number): void {
+    const { queue, index } = store.get();
+    if (from === to || from < 0 || to < 0 || from >= queue.length || to >= queue.length) return;
+    // Show the new order at once; the engine's answer confirms it. A refused move puts its order back.
+    store.set({ queue: moveItem(queue, from, to), index: movedIndex(index, from, to) });
+    const sentAt = queueReports;
+    api.queueMove(from, to).then(
+      (answer) => applyQueueAnswer(answer, sentAt),
+      (error: unknown) => {
+        failed(error);
+        api.queue().then((fresh) => applyQueueAnswer(fresh, sentAt), () => {});
+      },
+    );
   },
 
   loadMore(): Promise<boolean> {
