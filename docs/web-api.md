@@ -619,7 +619,7 @@ three are already filtered by the Not for me list; after the list changes,
 | GET | `/api/queue` | | |
 | PUT | `/api/queue` | `{"tracks":[Track],"index":N}` | Replace without touching playback. `tracks` must be an array (missing, `null` or an object is `400`; use `DELETE` to clear) and `index` must be inside it (`0` for an empty array); it is never clamped |
 | DELETE | `/api/queue` | | Clear; the audible row, if any, is kept |
-| POST | `/api/queue/add` | `{"trackId"}` or `{"tracks": Track or [Track]}`, plus `"next":bool` | Append, or insert after the playing row |
+| POST | `/api/queue/add` | `{"trackId"}` or `{"tracks": Track or [Track]}`, plus `"next":bool` | Append, or insert after the playing row. While nothing plays here and another Connect device holds the group's session, the addition is sent to that device instead (see Connect, "One player"); `409 device_offline` when it cannot be reached |
 | POST | `/api/queue/remove` | `{"index"}` | `400` for the playing row |
 | POST | `/api/queue/move` | `{"from","to"}` | Reorder; the cursor follows |
 | POST | `/api/queue/jump` | `{"index"}` | Play that row |
@@ -1476,6 +1476,8 @@ feature is not running, the routes that need it answer `409 connect_off`.
 | `POST /api/connect/devices/{id}/command` | `{"name":..., "args"?:{...}}` | `{"ok":true}` |
 | `GET /api/connect/devices/{id}/queue` | | the `GET /api/queue` shape |
 | `POST /api/connect/transfer` | `{"from":id,"to":id}` | status, once the target plays |
+| `POST /api/connect/devices/{id}/invite` | | `{"enabled","url","qr","opened"}`: the device's join link (see below) |
+| `DELETE /api/connect/devices/{id}/invite` | | the same, after closing the invite |
 
 Device ids are 16 lower-case hex characters. The status:
 
@@ -1536,6 +1538,22 @@ Errors from another device: `502` with `device_bad_request`,
 `device_not_ready` or `device_failed`; `504 device_timeout`; `404
 unknown_device`; `400 wrong_code`.
 
+**Inviting friends** (`invite`): the owner's phone asks a device of the group
+(usually the computer that plays) for its join link, to show its QR code to
+friends on the same Wi-Fi. The device switches joining on exactly as
+`POST /api/remote/sync` `{"enabled":true}` does (LAN access included) when it
+is off, and answers `url` (`http://<lan address>:<port>/join#k=<key>`) and
+`qr` (that URL as a PNG data URL). Friends who scan it join with the ordinary
+device role and its allowlist: there is no other role. `opened` says the
+invite turned joining on; `DELETE` turns off only what the invite turned on
+(joining, and LAN access unless "keep LAN access on" is set), signing out the
+devices that joined, and leaves a link the owner switched on himself as it
+is. The owner switching joining or LAN access by hand afterwards makes it
+his: closing the invite then changes nothing. That memory is not kept across
+a restart of the device. `{id}` may be this device. A device that predates
+invites answers `502 device_unsupported`. The link travels sealed with the
+group's key, like every Connect frame.
+
 **A hand-over** (`transfer`): the target asks the source for its session (the
 `resume-<user id>.json` format: queue rows, cursor, endless source such as
 Flow, shuffle, repeat, item, position, and whether it plays), loads it the way
@@ -1558,7 +1576,12 @@ and when the link is back the older start stops. While another online device
 holds the session and nothing plays here, `POST /api/player/resume` and
 `/toggle` act on the session where it is: they are sent to that device as its
 `resume` or `toggle` (a resume is a new start there, with a new `activeAt`);
-only when it cannot be reached does this device resume its own queue. The
+only when it cannot be reached does this device resume its own queue.
+`POST /api/queue/add` (add and play next, from this device's UI or a phone
+that joined it) is sent to that device as its `queue_add` in the same case,
+so guests who joined an idle computer add to what plays; when that device is
+shown offline the addition is refused (`409 device_offline`) rather than
+queued where nobody listens. The
 device's system media controls (the media notification, the lock screen, a
 headset button) instead bring the session here (a hand-over) and play it, also
 when it was paused there. A peer's `resume` command plays what the receiving
@@ -1621,7 +1644,9 @@ the LAN. Pairing never uses the relay.
 Inside, a frame is one JSON message `{"t": type, "id"?, "re"?, "for"?, ...}`:
 `hello` `{name,kind,version}` (+ `state`), `bye`, `state` (on change and
 every 5 s while playing, 15 s otherwise), `command` `{name,args}` answered
-with `ack` or `error`, `queue_get`/`queue`, `transfer_get`/`transfer`
+with `ack` or `error` (the ack of `invite_get` and `invite_close` carries
+`result`, the invite above; no other ack has it, and a device that predates
+it ignores the key), `queue_get`/`queue`, `transfer_get`/`transfer`
 `{session,playing}`, `transfer_done` `{from,to,ok,reason}`.
 
 **Pairing** uses datagrams prefixed `"ODC2E"` on the rendezvous port,
