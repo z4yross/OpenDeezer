@@ -80,7 +80,7 @@ func main() {
 	log.Printf("OpenDeezer web UI on http://%s/ (API under /api/)", ln.Addr())
 
 	if !*noAutoLogin {
-		go eng.autoLogin()
+		eng.autoLogin()
 	}
 
 	done := make(chan error, 1)

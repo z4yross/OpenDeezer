@@ -130,14 +130,15 @@ func shellStart(opt shellOptions) (shellInfo, error) {
 		login:   broker,
 		logFile: logFile,
 	}
+	// Mark the stored session's login as in flight before the first request.
+	if !opt.NoAutoLogin {
+		eng.autoLogin()
+	}
 	go func() {
 		if err := h.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			odlog.Error("shell: serve: %v", err)
 		}
 	}()
-	if !opt.NoAutoLogin {
-		go eng.autoLogin()
-	}
 	odlog.Info("shell: web UI on %s", h.info.URL)
 	shellCur, started = h, true
 	return h.info, nil

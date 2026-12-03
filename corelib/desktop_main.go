@@ -315,14 +315,15 @@ func (a *desktopApp) serve() error {
 	a.mu.Lock()
 	a.handler, a.srv = handler, srv
 	a.mu.Unlock()
+	// Mark the stored session's login as in flight before the first request.
+	if !a.noAutoLogin {
+		eng.autoLogin()
+	}
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			odlog.Error("desktop: serve: %v", err)
 		}
 	}()
-	if !a.noAutoLogin {
-		go eng.autoLogin()
-	}
 	url := uiOrigin(ln) + "/"
 	odlog.Info("desktop: web UI on %s", url)
 	a.target.Store(url)

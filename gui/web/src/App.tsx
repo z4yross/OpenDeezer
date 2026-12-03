@@ -150,6 +150,7 @@ export function App() {
   const playing = usePlayer((s) => s.playing);
   const phase = useSession((s) => s.phase);
   const loggedIn = useSession((s) => s.auth?.loggedIn ?? false);
+  const auth = useSession((s) => s.auth);
   const device = useSession((s) => s.device);
   const settled = useSettledInks(track);
   const [panelTab, setPanelTab] = useState<PanelTab>('queue');
@@ -160,8 +161,8 @@ export function App() {
 
   // The start-up splash (index.html) stays until the engine has answered; the screens draw their own skeletons from there.
   useEffect(() => {
-    if (splashCanLeave(phase)) hideSplash();
-  }, [phase]);
+    if (splashCanLeave(phase, auth)) hideSplash();
+  }, [phase, auth]);
 
   // Old addresses (#/party, #/party/phone) land on the screen that replaced them.
   useEffect(() => {
