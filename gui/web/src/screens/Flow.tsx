@@ -170,6 +170,21 @@ function KeepIcon() {
   );
 }
 
+/** The line being sung, in large type, as on the computer's lyric column; it opens Lyrics. */
+function LiveLine() {
+  const { openPanel } = useShell();
+  const { has, current } = useCurrentLyric();
+  const track = useCurrentTrack();
+  const text = has ? current : undefined;
+  if (!text) return null;
+  return (
+    <button type="button" className="flow-mobile-line" onClick={() => openPanel('lyrics')} aria-label={`Lyrics: ${text}. Open Lyrics`}>
+      {/* Keyed by the line, so each new line plays the short rise in. */}
+      <span key={`${track.id}:${text}`}>{text}</span>
+    </button>
+  );
+}
+
 function FlowMobile() {
   const track = useCurrentTrack();
   const output = useOutput();
@@ -179,6 +194,7 @@ function FlowMobile() {
   const { openPanel } = useShell();
   const { idle, moreLikeThis, startFlow } = useTrackActions();
   const format = usePlayer((s) => s.format);
+  const playing = usePlayer((s) => s.playing);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const low = useRef<HTMLDivElement>(null);
   const opened = useRef(false);
@@ -201,56 +217,67 @@ function FlowMobile() {
     : device
       ? 'Playing on the computer. Open Sound'
       : `Computer output: ${output.name}, equalizer: ${preset.name}. Open Sound`;
+  const header = (
+    <div className="mobile-header">
+      <span className="chip is-on">
+        <Icon name="flow" />
+        {source || 'Flow'}
+      </span>
+      <span className="spacer" />
+      <NotForMeChip look="compact" />
+      {format && <span className="chip">{format.split(' ')[0]}</span>}
+      <Link to="/search" className="icon-btn" aria-label="Search">
+        <Icon name="search" />
+      </Link>
+      <TrackMenu look="icon" />
+    </div>
+  );
+  const acts = idle ? (
+    <button type="button" className="pill is-primary" onClick={startFlow}>
+      <Icon name="flow" />
+      Start Flow
+    </button>
+  ) : (
+    <div className="flow-mobile-acts">
+      {moreLikeThis && (
+        <button type="button" className="flow-mobile-act" aria-label="More like this" title="More like this" onClick={moreLikeThis}>
+          <Icon name="radio" size={22} />
+        </button>
+      )}
+      <KeepIcon />
+    </div>
+  );
   return (
-    <div className="flow-mobile">
-      <div className="mobile-header">
-        <span className="chip is-on">
-          <Icon name="flow" />
-          {source || 'Flow'}
-        </span>
-        <span className="spacer" />
-        <NotForMeChip look="compact" />
-        {format && <span className="chip">{format.split(' ')[0]}</span>}
-        <Link to="/search" className="icon-btn" aria-label="Search">
-          <Icon name="search" />
-        </Link>
-        <TrackMenu look="icon" />
-      </div>
-      {/* The cover takes the width, and gives way first when the phone is short. */}
-      <div className="flow-mobile-art">
-        <AlbumLink track={track} labelled className="flow-mobile-cover">
-          <Cover id={track.cover} radius={20} />
-        </AlbumLink>
-      </div>
-      <div className="flow-mobile-meta">
-        <div className="flow-mobile-titles">
-          <h1>{track.title}</h1>
-          <div className="flow-by">
-            <ArtistLink track={track} />
-          </div>
+    <div className="flow-mobile" data-playing={playing ? 'true' : 'false'}>
+      {/* The cover, blown up and blurred, runs to the sheet's edges behind the header and the sharp cover. */}
+      <div className="flow-mobile-stage">
+        <div className="flow-mobile-bleed" aria-hidden="true">
+          <Cover id={track.cover} radius={0} />
         </div>
-        {idle ? (
-          <button type="button" className="pill is-primary" onClick={startFlow}>
-            <Icon name="flow" />
-            Start Flow
-          </button>
-        ) : (
-          <div className="flow-mobile-acts">
-            {moreLikeThis && (
-              <button type="button" className="flow-mobile-act" aria-label="More like this" title="More like this" onClick={moreLikeThis}>
-                <Icon name="radio" size={22} />
-              </button>
-            )}
-            <KeepIcon />
-          </div>
-        )}
+        {header}
+        <div className="flow-mobile-art">
+          <AlbumLink track={track} labelled className="flow-mobile-cover">
+            <Cover id={track.cover} radius={20} />
+          </AlbumLink>
+          {/* Which version this is, worn on the sleeve. */}
+          {!idle && (
+            <div className="flow-mobile-sleeve">
+              <VersionsPill />
+            </div>
+          )}
+        </div>
       </div>
-      {/* Versions and why this track came; the row collapses when there is neither. */}
-      <div className="flow-mobile-sub">
-        {!idle && <VersionsPill />}
-        {idle && <p className="flow-why">Start Flow and it sends music you like.</p>}
-        {track.reasonShort && <p className="flow-why">{track.reasonShort}</p>}
+      {(track.reasonShort || idle) && (
+        <p className="flow-mobile-eyebrow">{idle ? 'Start Flow and it sends music you like.' : track.reasonShort}</p>
+      )}
+      <h1>{track.title}</h1>
+      <div className="flow-mobile-meta">
+        <div className="flow-by">
+          <ArtistLink track={track} />
+        </div>
+        {acts}
       </div>
+      <LiveLine />
       <Seek />
       <Transport size={68} />
       <div

@@ -128,9 +128,10 @@
   margin-top: 36px;
 }
 
-/* Flow, mobile: the header, a cover as wide as the sheet, the title with its two actions, the seek bar, the
-   transport, and one glass row for where it plays, volume, lyrics and the queue. The cover takes whatever
-   height is left, so the controls sit right under it and nothing leaves a hole. */
+/* Flow, mobile: the cover as a poster. Its blurred self runs to the sheet's edges behind the header and the
+   sharp cover; then why it came, a heavy title, the artist with the two actions, the line being sung, the seek
+   bar, the transport, and one quiet row for where it plays, volume, lyrics and the queue. The cover takes
+   whatever height is left, so the controls sit right under it and nothing leaves a hole. */
 
 .flow-mobile {
   flex: 1 0 auto !important;
@@ -156,35 +157,57 @@
   display: grid;
   place-items: center;
   container-type: size;
-  margin: 16px 0 18px;
+  position: relative;
+  margin: 16px 0 20px;
 }
 
 .flow-mobile-cover {
+  position: relative;
   width: min(100cqw, 100cqh);
   border-radius: 20px;
-  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.45);
+  box-shadow:
+    0 30px 60px -18px rgba(0, 0, 0, 0.7),
+    0 0 0 1px rgba(0, 0, 0, 0.12);
+  /* Paused, the cover steps back a little; playing, it comes forward. */
+  transition: transform 520ms var(--swap-ease);
+}
+
+/* A hairline of light on the edge, the way a printed sleeve catches it. */
+.flow-mobile-cover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+}
+
+.flow-mobile[data-playing='false'] .flow-mobile-cover {
+  transform: scale(0.9);
 }
 
 .flow-mobile-cover .cover {
   display: block;
 }
 
-.flow-mobile-meta {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-
-.flow-mobile-titles {
-  flex: 1;
-  min-width: 0;
+.flow-mobile-eyebrow {
+  margin: 0 0 8px;
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .flow-mobile h1 {
-  font-size: 26px;
-  line-height: 1.12;
-  letter-spacing: -0.02em;
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 0.98;
+  letter-spacing: -0.045em;
+  padding-bottom: 2px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -192,10 +215,20 @@
   overflow-wrap: anywhere;
 }
 
+.flow-mobile-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  margin-top: 4px;
+}
+
 .flow-mobile .flow-by {
-  font-size: 16px;
-  margin-top: 3px;
-  color: var(--text-soft);
+  flex: 1;
+  min-width: 0;
+  font-size: 17px;
+  font-weight: 500;
+  color: var(--text-dim);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -214,56 +247,40 @@
   width: 46px;
   height: 46px;
   border-radius: 50%;
-  background: var(--glass-chip);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  background: var(--fill-1);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  transition: transform 160ms ease-out;
 }
 
 .flow-mobile-act.is-on {
   background: var(--primary);
   color: var(--on-light);
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--ink-1) 45%, transparent);
+}
+
+.flow-mobile-act:active {
+  transform: scale(0.92);
 }
 
 .flow-mobile-meta .pill {
   flex: none;
 }
 
-.flow-mobile-sub {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  margin-top: 10px;
-}
-
-.flow-mobile-sub:empty {
-  display: none;
-}
-
-.flow-mobile-sub .flow-why {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font-size: var(--fs-note);
-  color: var(--text-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.flow-mobile-sub .pill {
+.flow-mobile .ver-pill {
   padding: 6px 10px 6px 6px;
   font-size: var(--fs-small);
 }
 
-/* The bar spans the width with the times under its ends, the way a phone player reads. */
+/* A thick bar that spans the width, the times under its ends; the knob is small, the bar does the talking. */
 .flow-mobile .seek-row {
   grid-template-columns: 1fr 1fr;
   grid-template-areas:
     'bar bar'
     'now end';
   row-gap: 0;
-  margin-top: 14px;
+  margin-top: 10px;
   font-size: var(--fs-micro);
+  font-weight: 600;
   color: var(--text-dim);
 }
 
@@ -272,6 +289,17 @@
   height: 30px;
   padding: 12px 0;
   border-radius: 3px;
+}
+
+.flow-mobile .seek-row .range::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.flow-mobile .seek-row .range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
 }
 
 .flow-mobile .seek-row span:first-child {
@@ -285,30 +313,42 @@
 .flow-mobile .transport {
   justify-content: space-between;
   gap: 0;
-  margin: 6px 4px 18px;
+  margin: 4px 4px 16px;
 }
 
+/* Shuffle and repeat are quiet until they are on. */
+.flow-mobile .transport .mode:not(.is-on) {
+  opacity: 0.7;
+}
+
+/* The play button glows in the cover's first ink. */
 .flow-mobile .play-btn {
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  box-shadow:
+    0 14px 34px -6px color-mix(in srgb, var(--ink-1) 60%, transparent),
+    0 10px 24px rgba(0, 0, 0, 0.3);
+  transition: transform 160ms ease-out;
 }
 
-/* Where it plays, then the quiet controls; or the volume, once asked for. */
+.flow-mobile .play-btn:active {
+  transform: scale(0.94);
+}
+
+/* Where it plays, then the quiet controls; or the volume, once asked for. No box of its own: the chip is the
+   only shape, the three icons sit on the sheet, a hairline above keeps the row apart from the transport. */
 .flow-mobile-low {
   display: flex;
   align-items: center;
   gap: 4px;
   min-height: 52px;
-  padding: 4px;
-  border-radius: 26px;
-  background: var(--glass-chip);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  padding: 10px 0 0;
+  border-top: 1px solid var(--line);
   font-size: var(--fs-small);
   font-weight: 600;
 }
 
 .flow-mobile-low.is-volume {
   gap: 12px;
-  padding-left: 16px;
+  padding-left: 8px;
   color: var(--text-dim);
 }
 
@@ -322,10 +362,11 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: 44px;
+  min-height: 42px;
   padding: 0 14px 0 12px;
-  border-radius: 22px;
+  border-radius: 21px;
   background: var(--fill-1);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
 .flow-mobile-where span {
@@ -379,16 +420,130 @@
   font-variant-numeric: tabular-nums;
 }
 
+.flow-mobile-stage {
+  /* No z-index: the blurred cover paints under the title and the eyebrow too, which sit outside the stage. */
+  position: relative;
+  flex: 1 1 0;
+  min-height: 190px;
+  display: flex;
+  flex-direction: column;
+  /* Out to the sheet's edges (its padding is 18px 16px on a phone). */
+  margin: -18px -16px 0;
+  padding: 18px 16px 0;
+}
+
+.flow-mobile-bleed {
+  position: absolute;
+  inset: 0 0 -96px;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: var(--radius-sheet-mobile) var(--radius-sheet-mobile) 0 0;
+  -webkit-mask-image: linear-gradient(#000 45%, transparent);
+  mask-image: linear-gradient(#000 45%, transparent);
+}
+
+.flow-mobile-bleed .cover {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: 180% !important;
+  translate: -50% -50%;
+  filter: blur(40px) saturate(1.6) brightness(0.9);
+  opacity: 0.9;
+}
+
+/* The versions pill sits on the cover's lower left corner, and follows it when the cover steps back. */
+.flow-mobile-sleeve {
+  position: absolute;
+  left: calc(50% - 50cqmin + 12px);
+  bottom: calc(50% - 50cqmin + 12px);
+  transition: transform 520ms var(--swap-ease);
+}
+
+.flow-mobile[data-playing='false'] .flow-mobile-sleeve {
+  transform: translate(5cqmin, -5cqmin);
+}
+
+.flow-mobile-sleeve .ver-pill {
+  background: rgba(12, 12, 20, 0.55);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+/* The sung line: large, one at a time, rising in when it changes. */
+.flow-mobile-line {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  min-height: 2.5em;
+  padding: 0;
+  text-align: left;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+
+.flow-mobile-line span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  animation: flow-line-in 420ms var(--swap-ease) both;
+}
+
+@keyframes flow-line-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-mobile-cover,
+  .flow-mobile-sleeve,
+  .flow-mobile-act,
+  .flow-mobile .play-btn {
+    transition: none;
+  }
+
+  .flow-mobile[data-playing='false'] .flow-mobile-cover,
+  .flow-mobile[data-playing='false'] .flow-mobile-sleeve {
+    transform: none;
+  }
+
+  .flow-mobile-line span {
+    animation: none;
+  }
+}
+
 /* A narrow phone: the chip keeps the output's name and lets the preset go (Sound still shows it). */
 @media (max-width: 374px) {
   .flow-mobile-where small {
     display: none;
   }
+
+  .flow-mobile h1 {
+    font-size: 34px;
+  }
+}
+
+/* A phone under 760px tall: the sung line keeps one line, so the cover keeps its size. */
+@media (max-height: 760px) {
+  .flow-mobile-line {
+    min-height: 0;
+  }
+
+  .flow-mobile-line span {
+    -webkit-line-clamp: 1;
+  }
 }
 
 /* A short phone: the reason line goes before the cover gets small. */
 @media (max-height: 700px) {
-  .flow-mobile .flow-why {
+  .flow-mobile-eyebrow {
     display: none;
   }
 
@@ -1472,7 +1627,8 @@
     grid-column: 2;
   }
 
-  .app[data-bp='mobile'] .flow-mobile > .mobile-header {
+  .app[data-bp='mobile'] .flow-mobile > .mobile-header,
+  .app[data-bp='mobile'] .flow-mobile-stage > .mobile-header {
     grid-column: 1 / -1;
     margin-bottom: 8px;
   }
@@ -1495,7 +1651,20 @@
     -webkit-line-clamp: 1;
   }
 
-  .app[data-bp='mobile'] .flow-mobile-sub {
+  /* No poster sideways: the header and the cover join the grid. */
+  .app[data-bp='mobile'] .flow-mobile-stage {
+    display: contents;
+  }
+
+  .app[data-bp='mobile'] .flow-mobile-sleeve {
+    position: static;
+    margin-top: 10px;
+    transform: none;
+  }
+
+  .app[data-bp='mobile'] .flow-mobile-bleed,
+  .app[data-bp='mobile'] .flow-mobile-eyebrow,
+  .app[data-bp='mobile'] .flow-mobile-line {
     display: none;
   }
 
