@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -87,7 +88,13 @@ class MainActivity : Activity() {
     private var checking = false
 
     /** The page did not answer [checkPage] in time: its renderer is stuck. */
-    private val pageSilent = Runnable { endRenderer() }
+    private val pageSilent = Runnable {
+        // A page in the middle of a load may drop the answer: ask again rather than end a healthy renderer.
+        if (loading) checkPage() else endRenderer()
+    }
+
+    /** Unresponsive reports in a row from the renderer, reset when it answers again. */
+    private var unresponsive = 0
 
     /**
      * Sets the --shell-inset-* custom properties of the page to the current
@@ -251,10 +258,17 @@ class MainActivity : Activity() {
                 mainExecutor,
                 object : WebViewRenderProcessClient() {
                     override fun onRenderProcessUnresponsive(view: WebView, renderer: WebViewRenderProcess?) {
-                        renderer?.terminate()
+                        // WebView also reports a slow first load as unresponsive: only a renderer that stays
+                        // stuck across several reports is ended, and only within the restart budget.
+                        if (++unresponsive >= UNRESPONSIVE_LIMIT && mayRestart()) {
+                            unresponsive = 0
+                            renderer?.terminate()
+                        }
                     }
 
-                    override fun onRenderProcessResponsive(view: WebView, renderer: WebViewRenderProcess?) {}
+                    override fun onRenderProcessResponsive(view: WebView, renderer: WebViewRenderProcess?) {
+                        unresponsive = 0
+                    }
                 },
             )
         }
@@ -293,8 +307,23 @@ class MainActivity : Activity() {
     /** Ends a renderer that does not answer; where that is not possible, starts the page again. */
     private fun endRenderer() {
         stopCheck()
+        if (!mayRestart()) return
         val renderer = if (Build.VERSION.SDK_INT >= 29) webView?.webViewRenderProcess else null
         if (renderer?.terminate() != true) restartPage()
+    }
+
+    /**
+     * Whether another automatic restart of the page is allowed: at most
+     * [RESTART_LIMIT] within [RESTART_WINDOW_MS], counted across activity
+     * instances, so a page that keeps failing on a slow device cannot reload
+     * forever.
+     */
+    private fun mayRestart(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        restarts.removeAll { now - it > RESTART_WINDOW_MS }
+        if (restarts.size >= RESTART_LIMIT) return false
+        restarts.add(now)
+        return true
     }
 
     /** A fresh web view on the page, the same way back as from a renderer crash. */
@@ -415,6 +444,16 @@ class MainActivity : Activity() {
         const val PREF_ASKED_NOTIFICATIONS = "asked_notifications"
         const val SPLASH_FADE_MS = 220L
         const val SPLASH_MAX_MS = 5_000L
+
+        /** Unresponsive reports in a row before the renderer is ended. */
+        const val UNRESPONSIVE_LIMIT = 3
+
+        /** At most this many automatic page restarts within [RESTART_WINDOW_MS]. */
+        const val RESTART_LIMIT = 2
+        const val RESTART_WINDOW_MS = 60_000L
+
+        /** Times of recent automatic restarts; outlives the activity across recreate(). */
+        val restarts = ArrayDeque<Long>()
 
         /** How long the page has to answer [PAGE_ALIVE_SCRIPT] after a return from the background. */
         const val PAGE_CHECK_MS = 5_000L
