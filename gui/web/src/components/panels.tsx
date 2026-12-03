@@ -13,7 +13,8 @@ import { useControlled } from '../state/connect';
 import { useShowsLyrics } from '../state/lyricsOnScreen';
 import { shiftFor } from '../state/reorder';
 import { useIsDevice } from '../state/session';
-import { AlbumLink, ArtistLink, KeepToggle, MoreButton, NewBadge, Tabs, TrackRow } from './bits';
+import { titleParts } from '../data/titleParts';
+import { AlbumLink, ArtistWithFeat, KeepToggle, MoreButton, NewBadge, Tabs, TrackRow } from './bits';
 import { Cover } from './Cover';
 import { Icon } from './Icon';
 import { NotForMe } from './NotForMe';
@@ -490,6 +491,7 @@ interface SidePanelProps {
 
 export function SidePanel({ tab, onTab, tabs, showNowPlaying, onClose }: SidePanelProps) {
   const track = useCurrentTrack();
+  const parts = titleParts(track.title);
   const shown = tabs.includes(tab) ? tab : tabs[0];
   useShowsLyrics(shown === 'lyrics');
   return (
@@ -501,10 +503,12 @@ export function SidePanel({ tab, onTab, tabs, showNowPlaying, onClose }: SidePan
               <Cover id={track.cover} size={72} radius={14} />
             </AlbumLink>
             <div className="mini-text">
-              <Link to="/" className="mini-title">
-                {track.title}
+              <Link to="/" className="mini-title" title={track.title}>
+                {parts.main}
               </Link>
-              <ArtistLink track={track} />
+              <span className="mini-by">
+                <ArtistWithFeat track={track} feat={parts.feat} version={parts.version.join(' · ')} />
+              </span>
             </div>
             <NotForMe variant="icon" />
             <KeepToggle track={track} />

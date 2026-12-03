@@ -125,6 +125,20 @@ export function ArtistLink({ track }: { track: Track }) {
   );
 }
 
+/**
+ * The track's artist, then what the title's notes leave for this line (titleParts): the version, dimmed, and the
+ * featured artists ("Ronnie James Dio · feat. Jason Christopher, …"). The line's box cuts it at an ellipsis.
+ */
+export function ArtistWithFeat({ track, feat, version = '' }: { track: Track; feat: string; version?: string }) {
+  const rest = [version, feat && `feat. ${feat}`].filter(Boolean).join(' · ');
+  return (
+    <>
+      <ArtistLink track={track} />
+      {rest && <span className="title-feat"> · {rest}</span>}
+    </>
+  );
+}
+
 interface AlbumLinkProps {
   track: Track;
   className?: string;

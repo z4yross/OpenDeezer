@@ -5,6 +5,7 @@ import { source, useResource } from '../data/useResource';
 import { Link } from '../router';
 import { TrackRow } from '../components/bits';
 import { Cover } from '../components/Cover';
+import { FitTitle } from '../components/FitTitle';
 import { Icon } from '../components/Icon';
 import { ArtistSkeleton } from '../components/Skeleton';
 import { Empty, Loaded } from '../components/states';
@@ -28,7 +29,7 @@ function ArtistPage({ view }: { view: ArtistView }) {
 
   return (
     <div className="artist">
-      <h1>{artist.name}</h1>
+      <FitTitle text={artist.name} />
       {view.facts && <p className="artist-facts">{view.facts}</p>}
       <div className="actions">
         <button type="button" className="pill is-primary" onClick={view.primary.play}>

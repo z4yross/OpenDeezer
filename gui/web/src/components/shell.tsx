@@ -8,6 +8,7 @@ import { ProfileChip } from './ProfileSwitch';
 import { QualityChip } from './QualityChip';
 import { SleepChip } from './SleepChip';
 import { percent } from '../data/format';
+import { titleParts, withFeat } from '../data/titleParts';
 import { source } from '../data/useResource';
 import { Link, goBack, navigate, useCanGoBack } from '../router';
 import type { Route } from '../router';
@@ -296,6 +297,7 @@ export function MobileHeader({ route }: { route: Route }) {
 
 export function MiniPlayer({ withQueue, queueOpen, onQueue }: { withQueue: boolean; queueOpen: boolean; onQueue: () => void }) {
   const track = useCurrentTrack();
+  const parts = titleParts(track.title);
   const playing = usePlayer((s) => s.playing);
   const duration = useDuration();
   const pct = usePlayer((s) => percent(Math.floor(s.position), duration));
@@ -307,11 +309,11 @@ export function MiniPlayer({ withQueue, queueOpen, onQueue }: { withQueue: boole
         className="mini-player-text"
         aria-label={track.id ? `Now playing: ${track.title} by ${artistOf(track).name}. Open Flow` : 'Nothing playing. Open Flow'}
       >
-        <b>{track.title}</b>
+        <b title={track.title}>{parts.main}</b>
         {/* Another device holds the session: the second line says where, before the artist (no extra row). */}
         <small>
           <HolderNote />
-          {artistOf(track).name}
+          {withFeat(artistOf(track).name, parts)}
         </small>
       </Link>
       <KeepToggle track={track} />

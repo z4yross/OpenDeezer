@@ -4,7 +4,9 @@ import { isMock } from '../api/config';
 import { albumOf } from '../data/catalog';
 import { useBreakpoint, useViewport } from '../hooks';
 import { Link } from '../router';
-import { AlbumLink, ArtistLink } from '../components/bits';
+import { AlbumLink, ArtistWithFeat } from '../components/bits';
+import { FitTitle } from '../components/FitTitle';
+import { titleParts, versionLine } from '../data/titleParts';
 import { Cover, coverReady } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import { NotForMeChip } from '../components/NotForMe';
@@ -87,6 +89,7 @@ function LyricStrip() {
 function FlowDesktop() {
   const track = useCurrentTrack();
   const album = albumOf(track);
+  const parts = titleParts(track.title);
   const bp = useBreakpoint();
   const { idle, moreLikeThis, download, startFlow } = useTrackActions();
   const error = usePlayer((s) => s.error);
@@ -118,12 +121,13 @@ function FlowDesktop() {
         </AlbumLink>
         <div className="flow-info">
           {poster && track.reasonShort && <p className="flow-eyebrow">{track.reasonShort}</p>}
-          <h1>{track.title}</h1>
-          <div className="flow-by">
-            <ArtistLink track={track} />
+          <FitTitle text={parts.main} full={track.title} />
+          {versionLine(parts) && <p className="title-version">{versionLine(parts)}</p>}
+          <div className={`flow-by${parts.feat ? ' title-by' : ''}`}>
+            <ArtistWithFeat track={track} feat={parts.feat} />
           </div>
           {album.title && (
-            <div className="flow-album">
+            <div className="flow-album" title={album.title}>
               <AlbumLink track={track} className="quiet-link">
                 {album.title}
               </AlbumLink>
@@ -282,6 +286,7 @@ function Bleed({ cover, className = 'flow-mobile-bleed' }: { cover: CoverRef; cl
 
 function FlowMobile() {
   const track = useCurrentTrack();
+  const parts = titleParts(track.title);
   const output = useOutput();
   const preset = useEqPreset();
   const source = usePlayer((s) => s.source);
@@ -372,10 +377,10 @@ function FlowMobile() {
       {(track.reasonShort || idle) && (
         <p className="flow-mobile-eyebrow">{idle ? 'Start Flow and it sends music you like.' : track.reasonShort}</p>
       )}
-      <h1>{track.title}</h1>
+      <FitTitle text={parts.main} full={track.title} />
       <div className="flow-mobile-meta">
         <div className="flow-by">
-          <ArtistLink track={track} />
+          <ArtistWithFeat track={track} feat={parts.feat} version={versionLine(parts)} />
         </div>
         {acts}
       </div>
