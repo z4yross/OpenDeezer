@@ -22,6 +22,7 @@ import { usePlayer } from '../state/player';
 import { useSession } from '../state/session';
 import { Toggle } from './bits';
 import { Icon } from './Icon';
+import { InviteButton } from './Invite';
 import '../styles/connect.css';
 
 function useShown(): ConnectStatus | null {
@@ -108,6 +109,7 @@ export function ConnectDevices({ onDone }: { onDone?: () => void }) {
           Moving the music…
         </p>
       )}
+      <InviteButton onDone={onDone} />
     </div>
   );
 }

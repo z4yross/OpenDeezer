@@ -15,7 +15,9 @@ import type { IconName } from '../components/Icon';
 import { LyricsView, lyricsBadge, useLyrics } from '../components/panels';
 import { ChartsSkeleton, DownloadsSkeleton, HistorySkeleton, KeptSkeleton } from '../components/Skeleton';
 import { Empty, Loaded } from '../components/states';
+import { useConnect } from '../state/connect';
 import { useSessionDownloads } from '../state/downloads';
+import { isPhoneHere } from '../state/inviteTarget';
 import { player, useCurrentTrack, usePlayer } from '../state/player';
 import { useIsDevice } from '../state/session';
 
@@ -434,7 +436,15 @@ const moreLinks: { to: string; label: string; icon: IconName; note: string; comp
 
 export function More() {
   const device = useIsDevice();
+  const phone = useConnect((v) => isPhoneHere(v.status));
   const links = device ? moreLinks.filter((item) => !item.computer) : moreLinks;
+  const note = (item: (typeof moreLinks)[number]): string => {
+    if (device && item.to === '/settings') return 'Sleep timer, this phone';
+    // The phone app: its Remote screen invites friends to the device that plays.
+    if (phone && item.to === '/remote') return 'Invite friends to play, other phones';
+    if (phone && item.to === '/downloads') return isMock ? item.note : 'Music on this phone';
+    return item.note;
+  };
   return (
     <div className="more">
       <h1>More</h1>
@@ -445,7 +455,7 @@ export function More() {
           </span>
           <span>
             <b>{item.label}</b>
-            <small>{device && item.to === '/settings' ? 'Sleep timer, this phone' : item.note}</small>
+            <small>{note(item)}</small>
           </span>
           <Icon name="chevron" />
         </Link>

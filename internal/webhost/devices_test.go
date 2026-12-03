@@ -117,6 +117,8 @@ var deviceNever = []string{
 	"POST /api/connect/requests/0123456789abcdef", "DELETE /api/connect/requests/0123456789abcdef",
 	"POST /api/connect/devices/0123456789abcdef/command", "GET /api/connect/devices/0123456789abcdef/queue",
 	"POST /api/connect/transfer",
+	"POST /api/connect/devices/0123456789abcdef/invite", "DELETE /api/connect/devices/0123456789abcdef/invite",
+	"GET /api/connect/devices/0123456789abcdef/invite",
 	"POST /api/sync/join", // a device has no business joining again with its token
 	"GET /api/no-such-route",
 }

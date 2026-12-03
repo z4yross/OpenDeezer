@@ -50,6 +50,11 @@ type joinState struct {
 	// LANAddr is the address (a bare IP) LAN access was on.
 	LANAddr string         `json:"lanAddr"`
 	Devices []storedDevice `json:"devices"`
+	// InviteSync and InviteLAN: an invite from another of the owner's
+	// devices turned joining, LAN access on, and closing it turns them off
+	// (invite.go). Absent in a file of an older version: the owner's.
+	InviteSync bool `json:"inviteSync,omitempty"`
+	InviteLAN  bool `json:"inviteLan,omitempty"`
 }
 
 // joinStore reads and writes web-join.json. mu serialises the writers: each
@@ -170,6 +175,7 @@ func (s *Server) loadJoin() {
 	kept := s.sessions.Restore(list)
 	s.mu.Lock()
 	s.syncKey = st.Key
+	s.inviteSync, s.inviteLAN = st.InviteSync, st.InviteLAN
 	if net.ParseIP(st.LANAddr) != nil {
 		s.joinAddr = st.LANAddr
 	}
@@ -210,7 +216,8 @@ func (s *Server) persistJoin() {
 	} else if host != "" {
 		s.joinAddr = host // where the QR code points now
 	}
-	st := joinState{Enabled: true, Key: key, LANAddr: s.joinAddr, Devices: make([]storedDevice, 0, len(devices))}
+	st := joinState{Enabled: true, Key: key, LANAddr: s.joinAddr, Devices: make([]storedDevice, 0, len(devices)),
+		InviteSync: s.inviteSync, InviteLAN: s.inviteLAN}
 	for _, d := range devices {
 		st.Devices = append(st.Devices, storedDevice{StoredSession: d, Label: s.labels[d.ID]})
 	}
