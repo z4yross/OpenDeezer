@@ -19,6 +19,8 @@ export function toTrack(t: ApiTrack, kind: 'track' | 'episode' = 'track'): Track
     duration: Math.max(0, t.durationMs) / 1000,
     cover: t.artworkUrl,
     kind,
+    // Absent unless the row came from a lane of a varied Flow; an empty value keeps what is known.
+    lane: t.lane || undefined,
   });
 }
 

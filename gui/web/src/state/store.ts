@@ -101,7 +101,8 @@ export function setRemoteShown(on: boolean): void {
 
 /** What can be started without listing its tracks first. */
 export interface PlayRef {
-  kind: 'flow' | 'station' | 'album' | 'playlist' | 'artist' | 'artistMix' | 'trackMix' | 'episode';
+  /** "mix": a saved varied Flow; it plays on the computer's engine (its lanes are fetched there). */
+  kind: 'flow' | 'station' | 'album' | 'playlist' | 'artist' | 'artistMix' | 'trackMix' | 'mix' | 'episode';
   /** Unused for "flow". */
   id: string;
   /** Shown as the source of the queue. */

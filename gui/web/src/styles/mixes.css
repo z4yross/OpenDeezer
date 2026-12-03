@@ -1,0 +1,182 @@
+/*
+ * Mixes (the varied Flow): the list and the editor, private mode's chip and
+ * badge, and the "from" line of a queue row. Tokens only; rows are cards of
+ * fill like the Not for me list (blocklist.css), never told apart by strokes.
+ */
+
+/* ---------- the list ---------- */
+
+.mixes-screen {
+  max-width: 760px;
+}
+
+.mixes-row {
+  grid-template-columns: 44px minmax(0, 1fr) auto auto;
+}
+
+.mixes-glyph {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  border-radius: var(--radius-row);
+  background: var(--fill-2);
+  color: var(--text-dim);
+  font-weight: 700;
+}
+
+.mixes-glyph img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mixes-private {
+  margin-top: 14px;
+}
+
+/* ---------- the editor ---------- */
+
+.mixes-input {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: var(--glass-chip);
+  color: inherit;
+  font: inherit;
+}
+
+.mixes-input::placeholder {
+  color: var(--text-dim);
+}
+
+.mixes-name {
+  display: grid;
+  gap: 6px;
+  margin-top: 18px;
+  max-width: 420px;
+}
+
+.mixes-name > span {
+  color: var(--text-dim);
+  font-size: var(--fs-small);
+}
+
+.mixes-name .mixes-input {
+  font-size: var(--fs-lead);
+  font-weight: 600;
+}
+
+.mixes-lanes {
+  margin-top: 6px;
+}
+
+.mixes-lane {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-row);
+  background: var(--fill-1);
+}
+
+.mixes-lane-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.mixes-label {
+  max-width: 260px;
+  font-weight: 600;
+}
+
+.mixes-lane-line {
+  overflow: hidden;
+  color: var(--text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mixes-weights {
+  display: flex;
+  gap: 4px;
+}
+
+.mixes-weights .chip {
+  padding: 5px 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mixes-search {
+  display: grid;
+  gap: 8px;
+  max-width: 420px;
+}
+
+.mixes-add {
+  margin-top: 10px;
+}
+
+/* A profile row holds its style field under the name. */
+.mixes-profile {
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+}
+
+.mixes-profile .mixes-input {
+  max-width: 260px;
+  margin-top: 4px;
+  padding: 5px 9px;
+}
+
+.mixes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 28px;
+  padding: 12px 0;
+}
+
+.mixes-problem {
+  color: var(--text-dim);
+}
+
+@media (max-width: 560px) {
+  .mixes-row {
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+
+  .mixes-row > .pill {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .mixes-lane-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .mixes-lane-head .mixes-weights {
+    grid-row: 2;
+  }
+}
+
+/* ---------- private mode ---------- */
+
+.private-badge {
+  color: var(--text);
+}
+
+span.private-badge {
+  cursor: default;
+}
+
+/* ---------- the queue ---------- */
+
+/* Which lane of a mix sent the row: quieter than the artist it follows. */
+.queue-lane {
+  color: var(--text-soft);
+}
