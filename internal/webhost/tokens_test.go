@@ -604,6 +604,8 @@ var apiRoutes = []struct {
 	{"POST", "/api/connect/devices/0123456789abcdef/command", false, false},
 	{"GET", "/api/connect/devices/0123456789abcdef/queue", false, false},
 	{"POST", "/api/connect/transfer", false, false},
+	{"POST", "/api/connect/devices/0123456789abcdef/invite", false, false},
+	{"DELETE", "/api/connect/devices/0123456789abcdef/invite", false, false},
 	{"GET", "/api/no-such-route", false, false},
 	// sessions
 	{"POST", "/api/sync/join", false, false},

@@ -38,6 +38,29 @@ type Connect interface {
 	ConnectTransfer(from, to string) error
 }
 
+// ConnectInviter is the invite of a Connect engine: a device's join link, for
+// friends to scan. An engine without it answers 501 on the invite routes.
+type ConnectInviter interface {
+	// ConnectInvite asks a device (this one included) for its join link,
+	// turning joining on there if it is off.
+	ConnectInvite(id string) (ConnectInvite, error)
+	// ConnectInviteClose turns joining back off on that device if the invite
+	// turned it on; a link the owner switched on there stays.
+	ConnectInviteClose(id string) (ConnectInvite, error)
+}
+
+// ConnectInvite is the body of POST and DELETE /api/connect/devices/{id}/invite.
+type ConnectInvite struct {
+	// Enabled says whether joining is on on the device now.
+	Enabled bool `json:"enabled"`
+	// URL is the device's join link (http://<lan address>:<port>/join#k=...),
+	// QR the same as a PNG data URL. Empty when off.
+	URL string `json:"url"`
+	QR  string `json:"qr"`
+	// Opened: the invite turned joining on (closing it turns it off).
+	Opened bool `json:"opened"`
+}
+
 // ConnectStatus is the body of GET /api/connect.
 type ConnectStatus struct {
 	// Available: this build has Connect. Enabled is the owner's switch;
@@ -243,6 +266,23 @@ func (h *Handler) connectQueue(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return c.ConnectQueue(id)
+}
+
+func (h *Handler) connectInvite(open bool) endpoint {
+	return func(r *http.Request) (any, error) {
+		_, id, err := h.connectDeviceID(r, "id")
+		if err != nil {
+			return nil, err
+		}
+		inv, ok := h.eng.(ConnectInviter)
+		if !ok {
+			return nil, &StatusError{Code: http.StatusNotImplemented, Err: errors.New("invites are not available")}
+		}
+		if open {
+			return inv.ConnectInvite(id)
+		}
+		return inv.ConnectInviteClose(id)
+	}
 }
 
 func (h *Handler) connectTransfer(r *http.Request) (any, error) {

@@ -45,6 +45,15 @@ func (c *connectEngine) ConnectTransfer(from, to string) error {
 	return nil
 }
 
+func (c *connectEngine) ConnectInvite(id string) (ConnectInvite, error) {
+	c.calls = append(c.calls, "invite "+id)
+	return ConnectInvite{Enabled: true, URL: "http://192.168.1.20:8080/join#k=x", QR: "data:image/png;base64,AA", Opened: true}, nil
+}
+func (c *connectEngine) ConnectInviteClose(id string) (ConnectInvite, error) {
+	c.calls = append(c.calls, "invite close "+id)
+	return ConnectInvite{}, nil
+}
+
 func TestConnectRoutes(t *testing.T) {
 	const dev = "0123456789abcdef"
 	c := &connectEngine{fakeEngine: &fakeEngine{}}
@@ -66,6 +75,8 @@ func TestConnectRoutes(t *testing.T) {
 		{"POST", "/api/connect/devices/" + dev + "/command", `{"name":"pause"}`, "command " + dev + " pause "},
 		{"GET", "/api/connect/devices/" + dev + "/queue", "", ""},
 		{"POST", "/api/connect/transfer", `{"from":"` + dev + `","to":"fedcba9876543210"}`, "transfer " + dev + " fedcba9876543210"},
+		{"POST", "/api/connect/devices/" + dev + "/invite", "", "invite " + dev},
+		{"DELETE", "/api/connect/devices/" + dev + "/invite", "", "invite close " + dev},
 	}
 	for _, tc := range ok {
 		before := len(c.calls)
@@ -89,6 +100,10 @@ func TestConnectRoutes(t *testing.T) {
 		{"POST", "/api/connect/devices/" + dev + "/command", `{"name":"seek","args":[1]}`},
 		{"POST", "/api/connect/transfer", `{"from":"` + dev + `","to":"` + dev + `"}`},
 		{"POST", "/api/connect/transfer", `{"from":"` + dev + `"}`},
+		{"POST", "/api/connect/devices/0123/invite", ""},
+		// The invite has its own route: never a command.
+		{"POST", "/api/connect/devices/" + dev + "/command", `{"name":"invite_get"}`},
+		{"POST", "/api/connect/devices/" + dev + "/command", `{"name":"invite_close"}`},
 	}
 	n := len(c.calls)
 	for _, tc := range bad {
@@ -104,6 +119,28 @@ func TestConnectRoutes(t *testing.T) {
 	plain := New(&fakeEngine{}, Options{})
 	if code, _, raw := doWith(t, plain, "GET", "/api/connect", "", nil); code != 501 {
 		t.Errorf("without Connect: %d %s", code, raw)
+	}
+}
+
+func TestConnectInviteBody(t *testing.T) {
+	const dev = "0123456789abcdef"
+	h := New(&connectEngine{fakeEngine: &fakeEngine{}}, Options{})
+	code, _, raw := doWith(t, h, "POST", "/api/connect/devices/"+dev+"/invite", "", nil)
+	if code != 200 {
+		t.Fatalf("%d %s", code, raw)
+	}
+	var got ConnectInvite
+	if err := json.Unmarshal([]byte(raw), &got); err != nil || !got.Enabled || !got.Opened || got.URL == "" || got.QR == "" {
+		t.Fatalf("body %s (%v)", raw, err)
+	}
+	// Connect without invites (an engine of an older shape) answers 501.
+	type connectOnly struct{ Connect }
+	old := New(struct {
+		*fakeEngine
+		connectOnly
+	}{&fakeEngine{}, connectOnly{&connectEngine{fakeEngine: &fakeEngine{}}}}, Options{})
+	if code, _, raw := doWith(t, old, "POST", "/api/connect/devices/"+dev+"/invite", "", nil); code != 501 {
+		t.Errorf("without invites: %d %s", code, raw)
 	}
 }
 

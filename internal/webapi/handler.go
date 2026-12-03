@@ -745,6 +745,8 @@ func (h *Handler) routes() {
 	h.handle("POST /api/connect/devices/{id}/command", h.connectCommand)
 	h.handle("GET /api/connect/devices/{id}/queue", h.connectQueue)
 	h.handle("POST /api/connect/transfer", h.connectTransfer)
+	h.handle("POST /api/connect/devices/{id}/invite", h.connectInvite(true))
+	h.handle("DELETE /api/connect/devices/{id}/invite", h.connectInvite(false))
 
 	// ---- misc ----
 	h.handle("GET /api/version", func(*http.Request) (any, error) {

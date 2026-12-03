@@ -162,6 +162,8 @@ type Server struct {
 	mu       sync.Mutex // guards the fields below; never held across a call into sessions
 	syncKey  string     // the key in the link; "" while joining is off. Never logged.
 	joinAddr string     // address LAN access was last on while joining is on (joinstate.go)
+	// inviteSync and inviteLAN: an invite turned joining, LAN access on (invite.go).
+	inviteSync, inviteLAN bool
 	tracks   trackCache
 	ltickets map[string]time.Time
 	labels   map[string]string // device label per session
@@ -895,6 +897,7 @@ func (s *Server) handleSync(r *http.Request, _ websession.Identity) (any, error)
 	if req.Enabled == nil {
 		return nil, badRequest("enabled is required")
 	}
+	s.forgetInvite()
 	if !*req.Enabled {
 		s.syncOff()
 		if keep, _ := s.tokens.keepLAN(); !keep {
@@ -1014,6 +1017,7 @@ func (s *Server) handleLAN(r *http.Request, id websession.Identity) (any, error)
 			return nil, badRequest("keep needs enabled")
 		}
 	}
+	s.forgetInvite()
 	if !*req.Enabled {
 		s.DisableLAN()
 		return s.remoteInfo(), nil
