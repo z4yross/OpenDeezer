@@ -100,6 +100,17 @@ const art: Record<CoverId, { box: number; shapes: ReactNode }> = {
   },
 };
 
+/**
+ * Resolves once the cover can be drawn without an empty frame: at once for a demo cover or none, after the
+ * artwork is fetched and decoded otherwise (also when that fails: the blank tile is ready too).
+ */
+export function coverReady(id: CoverRef): Promise<void> {
+  if (!id || id in art) return Promise.resolve();
+  const img = new Image();
+  img.src = id;
+  return img.decode().catch(() => undefined);
+}
+
 interface CoverProps {
   /** A demo cover id, an artwork URL, or "" for none. */
   id: CoverRef;

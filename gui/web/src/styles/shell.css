@@ -92,9 +92,20 @@
   }
 }
 
+/* Without motion the titles cross-fade in place: the old one stays until the new one is there. */
 @media (prefers-reduced-motion: reduce) {
+  .backdrop-word.is-entering {
+    animation: backdrop-fade 500ms ease-out both;
+  }
+
   .backdrop-word.is-leaving {
-    display: none;
+    animation: backdrop-fade 500ms ease-in reverse both;
+  }
+}
+
+@keyframes backdrop-fade {
+  from {
+    opacity: 0;
   }
 }
 

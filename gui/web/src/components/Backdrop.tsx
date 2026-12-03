@@ -79,8 +79,11 @@ export function visibleInks(inks: Inks): Inks {
   }) as unknown as Inks;
 }
 
-/** Longest swap: slide duration plus the stagger of the last row (see shell.css). */
-const SWAP_MS = 1500;
+/**
+ * Longest swap: slide duration (700ms) plus the stagger of the last row (8 x 110ms), with some margin, so no
+ * row is cut off before it lands (see shell.css).
+ */
+const SWAP_MS = 1800;
 
 let measureCtx: CanvasRenderingContext2D | null = null;
 
@@ -137,48 +140,41 @@ export function Backdrop({ content }: { content: BackdropContent }) {
   const span = width * 1.04;
   const wordAt = (c: BackdropContent, row: number) => c.words[row % c.words.length];
 
-  const rows: { top: number; size: number }[] = [];
-  let y = 0;
-  while (y < height + base * 0.4 && rows.length < 24) {
-    const size = Math.min(base * 1.7, Math.max(base * 0.6, span / emWidth(wordAt(current, rows.length))));
-    rows.push({ top: y, size });
-    y += size * 0.795;
-  }
-  const offset = (height - y) / 2;
-
-  const inner = (c: BackdropContent, row: number) => {
-    const word = wordAt(c, row);
-    const size = rows[row].size;
-    const w = emWidth(word) * size;
-    const scale = w < span ? span / w : 1;
-    return (
-      <span className="backdrop-fit" style={{ translate: '-50% 0', transform: `scaleX(${scale})` }}>
-        {word}
-      </span>
-    );
+  // Each title lays out its own rows: the leaving one keeps its sizes while it slides out, so nothing behind
+  // the sheets jumps or goes missing at the moment of the change.
+  const layout = (c: BackdropContent) => {
+    const rows: { top: number; size: number }[] = [];
+    let y = 0;
+    while (y < height + base * 0.4 && rows.length < 24) {
+      const size = Math.min(base * 1.7, Math.max(base * 0.6, span / emWidth(wordAt(c, rows.length))));
+      rows.push({ top: y, size });
+      y += size * 0.795;
+    }
+    const offset = (height - y) / 2;
+    return rows.map((r) => ({ top: offset + r.top, size: r.size }));
   };
+
+  const layer = (c: BackdropContent, role: '' | ' is-entering' | ' is-leaving') =>
+    layout(c).map((r, row) => {
+      const word = wordAt(c, row);
+      const w = emWidth(word) * r.size;
+      const scale = w < span ? span / w : 1;
+      return (
+        // Keyed by title and row, not by role: the entering rows stay the same elements once they have landed.
+        <div className="backdrop-row" key={`${c.id}-${row}`} style={{ top: r.top, fontSize: r.size }}>
+          <span className={`backdrop-word${role}`} style={{ '--row': row, color: c.inks[row % 3] } as CSSProperties}>
+            <span className="backdrop-fit" style={{ translate: '-50% 0', transform: `scaleX(${scale})` }}>
+              {word}
+            </span>
+          </span>
+        </div>
+      );
+    });
 
   return (
     <div className="backdrop" aria-hidden="true">
-      {rows.map((r, row) => {
-        const delay = { '--row': row } as CSSProperties;
-        return (
-          <div className="backdrop-row" key={row} style={{ top: offset + r.top, fontSize: r.size }}>
-            {leaving && (
-              <span key={`out-${leaving.id}`} className="backdrop-word is-leaving" style={{ ...delay, color: leaving.inks[row % 3] }}>
-                {inner(leaving, row)}
-              </span>
-            )}
-            <span
-              key={`in-${current.id}`}
-              className={`backdrop-word${leaving ? ' is-entering' : ''}`}
-              style={{ ...delay, color: current.inks[row % 3] }}
-            >
-              {inner(current, row)}
-            </span>
-          </div>
-        );
-      })}
+      {leaving && layer(leaving, ' is-leaving')}
+      {layer(current, leaving ? ' is-entering' : '')}
     </div>
   );
 }

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import type { CoverRef } from '../data/types';
 import { isMock } from '../api/config';
 import { albumOf } from '../data/catalog';
 import { useBreakpoint } from '../hooks';
 import { Link } from '../router';
 import { AlbumLink, ArtistLink } from '../components/bits';
-import { Cover } from '../components/Cover';
+import { Cover, coverReady } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import { NotForMeChip } from '../components/NotForMe';
 import { useLocalName } from '../components/OutputSwitch';
@@ -12,6 +13,7 @@ import { lyricsBadge, useCurrentLyric, useLyrics } from '../components/panels';
 import { MoodChips, useShell } from '../components/shell';
 import { TrackMenu, VersionsPill } from '../components/Versions';
 import { Seek, Transport, VolumeSlider } from '../components/Transport';
+import { otherDevices, useConnect } from '../state/connect';
 import { startDownload } from '../state/downloads';
 import { useIsDevice } from '../state/session';
 import { player, useCurrentTrack, useEqPreset, useIsKept, useOutput, useOutputMode, usePlayer } from '../state/player';
@@ -185,6 +187,56 @@ function LiveLine() {
   );
 }
 
+/**
+ * The cover to draw: the one asked for once it can be drawn at once, the previous one until then, so a track
+ * change never shows an empty frame while the next artwork loads.
+ */
+function useDrawableCover(id: CoverRef): CoverRef {
+  const [shown, setShown] = useState(id);
+  useEffect(() => {
+    let alive = true;
+    void coverReady(id).then(() => {
+      if (alive) setShown(id);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+  return shown;
+}
+
+/**
+ * The cover, blown up and blurred, behind the top of the sheet. A new cover fades in over the old one, which
+ * stays until the fade is over; the fade starts only once the new artwork can be drawn.
+ */
+function Bleed({ cover }: { cover: CoverRef }) {
+  const [layers, setLayers] = useState<{ cover: CoverRef; key: number }[]>(() => [{ cover, key: 0 }]);
+  const keys = useRef(1);
+  useEffect(() => {
+    // At most three: the settled one, one still fading in, and the newest (a fast run of skips).
+    setLayers((ls) => (ls[ls.length - 1].cover === cover ? ls : [...ls, { cover, key: keys.current++ }].slice(-3)));
+  }, [cover]);
+  // A layer that finished fading in hides every layer under it.
+  const settle = (key: number) =>
+    setLayers((ls) => {
+      const at = ls.findIndex((l) => l.key === key);
+      return at > 0 ? ls.slice(at) : ls;
+    });
+  return (
+    <div className="flow-mobile-bleed" aria-hidden="true">
+      {layers.map((l, i) => (
+        <div
+          key={l.key}
+          className={`flow-mobile-bleed-layer${i > 0 ? ' is-in' : ''}`}
+          onAnimationEnd={i > 0 ? () => settle(l.key) : undefined}
+        >
+          <Cover id={l.cover} radius={0} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function FlowMobile() {
   const track = useCurrentTrack();
   const output = useOutput();
@@ -194,6 +246,7 @@ function FlowMobile() {
   const { openPanel } = useShell();
   const { idle, moreLikeThis, startFlow } = useTrackActions();
   const format = usePlayer((s) => s.format);
+  const cover = useDrawableCover(track.cover);
   const playing = usePlayer((s) => s.playing);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const low = useRef<HTMLDivElement>(null);
@@ -210,6 +263,10 @@ function FlowMobile() {
   // A joined device does not choose the computer's output device or its equalizer either.
   const device = useIsDevice();
   const plainSound = onThisDevice || device;
+  // Where the music plays is only news on a joined device, or when there is another device of the owner's to
+  // move it to. Otherwise a plain Sound button opens the same panel (output, equalizer, volume).
+  const canMove = useConnect((v) => !!v.status?.enabled && otherDevices(v.status).length > 0);
+  const showWhere = device || canMove;
   // One chip says where the music plays; it opens Sound, which holds the switch, the output list, the equalizer and the volume.
   const where = onThisDevice ? localName : device ? 'Computer' : output.short;
   const whereLabel = onThisDevice
@@ -251,13 +308,11 @@ function FlowMobile() {
     <div className="flow-mobile" data-playing={playing ? 'true' : 'false'}>
       {/* The cover, blown up and blurred, runs to the sheet's edges behind the header and the sharp cover. */}
       <div className="flow-mobile-stage">
-        <div className="flow-mobile-bleed" aria-hidden="true">
-          <Cover id={track.cover} radius={0} />
-        </div>
+        <Bleed cover={cover} />
         {header}
         <div className="flow-mobile-art">
           <AlbumLink track={track} labelled className="flow-mobile-cover">
-            <Cover id={track.cover} radius={20} />
+            <Cover id={cover} radius={20} />
           </AlbumLink>
           {/* Which version this is, worn on the sleeve. */}
           {!idle && (
@@ -281,7 +336,7 @@ function FlowMobile() {
       <Seek />
       <Transport size={68} />
       <div
-        className={`flow-mobile-low${volumeOpen ? ' is-volume' : ''}`}
+        className={`flow-mobile-low${volumeOpen ? ' is-volume' : showWhere ? '' : ' is-icons'}`}
         ref={low}
         onKeyDown={(e) => {
           if (volumeOpen && e.key === 'Escape') setVolumeOpen(false);
@@ -298,12 +353,20 @@ function FlowMobile() {
           </>
         ) : (
           <>
-            <button type="button" className="flow-mobile-where" onClick={() => openPanel('sound')} aria-label={whereLabel}>
-              <Icon name={onThisDevice ? 'phone' : 'device'} />
-              <span>{where}</span>
-              {!plainSound && preset.name && <small>{preset.name}</small>}
-            </button>
-            <span className="spacer" />
+            {showWhere ? (
+              <>
+                <button type="button" className="flow-mobile-where" onClick={() => openPanel('sound')} aria-label={whereLabel}>
+                  <Icon name={onThisDevice ? 'phone' : 'device'} />
+                  <span>{where}</span>
+                  {!plainSound && preset.name && <small>{preset.name}</small>}
+                </button>
+                <span className="spacer" />
+              </>
+            ) : (
+              <button type="button" className="flow-mobile-low-btn" aria-label={`Sound: ${preset.name || 'output and equalizer'}`} title="Sound" onClick={() => openPanel('sound')}>
+                <Icon name="eq" />
+              </button>
+            )}
             <button type="button" className="flow-mobile-low-btn" aria-label="Volume" title="Volume" data-volume onClick={() => setVolumeOpen(true)}>
               <Icon name="volume" />
             </button>
