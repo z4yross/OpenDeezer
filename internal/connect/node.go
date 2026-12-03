@@ -173,6 +173,14 @@ type Node struct {
 	kick       chan struct{}
 	handling   chan struct{} // bounds the requests served at once
 	takingOver atomic.Bool
+
+	// One player per group (claim.go): this device's claim (State.ActiveAt),
+	// the latest claim heard of from anybody, whether the player was playing
+	// when last looked at, and a stop for a newer player under way.
+	claim     int64
+	maxClaim  int64
+	wasActive bool
+	yielding  atomic.Bool
 }
 
 // NewNode builds a node; nothing runs before Start.
@@ -778,7 +786,7 @@ func (n *Node) broadcast(m Message) {
 }
 
 func (n *Node) helloMessage(re string) Message {
-	st := n.cfg.Handler.State()
+	st := n.localState()
 	return Message{Type: TypeHello, Re: re, Hello: &Hello{Name: n.Name(), Kind: n.cfg.Kind, Version: n.cfg.Version}, State: &st}
 }
 
@@ -841,6 +849,7 @@ func (n *Node) handle(h Header, m *Message) {
 		p = &peer{}
 		n.peers[h.Sender] = p
 	}
+	var heard *State // the sender's player, when this message carries it
 	restarted := known && p.session != h.Session
 	introduced := p.hello.Kind != ""
 	p.session, p.seen = h.Session, now
@@ -868,6 +877,7 @@ func (n *Node) handle(h Header, m *Message) {
 		}
 		if m.State != nil {
 			p.state, p.stateAt, changed = m.State, now, true
+			heard = m.State
 		}
 	case TypeBye:
 		delete(n.peers, h.Sender)
@@ -879,6 +889,7 @@ func (n *Node) handle(h Header, m *Message) {
 	case TypeState:
 		if m.State != nil {
 			p.state, p.stateAt, changed = m.State, now, true
+			heard = m.State
 		}
 	case TypePong:
 		p.pongs = true
@@ -886,6 +897,7 @@ func (n *Node) handle(h Header, m *Message) {
 		if m.Type == TypeAck && m.State != nil {
 			// The state right after the command: shown at once.
 			p.state, p.stateAt, changed = m.State, now, true
+			heard = m.State
 		}
 		if w, ok := n.waiters[m.Re]; ok && w.from == h.Sender {
 			delete(n.waiters, m.Re)
@@ -899,7 +911,14 @@ func (n *Node) handle(h Header, m *Message) {
 			}
 		}
 	}
+	if heard != nil && heard.ActiveAt > n.maxClaim {
+		n.maxClaim = heard.ActiveAt
+	}
 	n.mu.Unlock()
+	if heard != nil && heard.Status == "playing" {
+		// Another device plays: if it started after this one, this one stops.
+		n.arbitrate(n.localState())
+	}
 
 	// Introduce this device to one that did not know it (or restarted).
 	if m.Type == TypeHello && m.Re == "" && (!introduced || restarted) {
@@ -921,6 +940,7 @@ func (n *Node) handle(h Header, m *Message) {
 		if d := m.Done; d != nil && d.OK && d.From == n.self.String() && d.To == h.Sender.String() {
 			n.cfg.Logf("connect: playback taken over by %s", shortID(h.Sender))
 			n.cfg.Handler.Release(n.peerInfo(h.Sender))
+			n.released()
 		}
 		changed = true
 	}
@@ -953,7 +973,7 @@ func (n *Node) serveRequest(from DeviceID, m *Message) {
 		}
 		n.mu.Unlock()
 		if reply.Type == TypeAck {
-			st := n.cfg.Handler.State()
+			st := n.localState()
 			reply.State = &st
 		}
 		_ = n.send(from, reply)
@@ -1049,7 +1069,7 @@ func (n *Node) serve(from DeviceID, m *Message) Message {
 		if err != nil {
 			return fail(reason(err))
 		}
-		st := n.cfg.Handler.State()
+		st := n.localState()
 		return Message{Type: TypeAck, Re: m.ID, State: &st}
 	case TypeQueueGet:
 		q, err := n.cfg.Handler.Queue()
@@ -1082,7 +1102,8 @@ func (n *Node) loop(done chan struct{}) {
 	var last time.Time
 	var lastSent []byte
 	publish := func(force bool) {
-		st := n.cfg.Handler.State()
+		st := n.localState()
+		n.arbitrate(st)
 		key := st
 		key.PositionMS, key.AtMS = 0, 0
 		b, _ := json.Marshal(key)

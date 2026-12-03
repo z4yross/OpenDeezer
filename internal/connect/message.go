@@ -111,6 +111,13 @@ type State struct {
 	FormatLabel string `json:"formatLabel,omitempty"`
 	IsPreview   bool   `json:"isPreview,omitempty"`
 	Error       string `json:"error,omitempty"`
+
+	// ActiveAt is when this device last started playback (Unix ms, at least
+	// one more than any start it had heard of then): its claim to be the
+	// group's one player. 0 when it has not played since Connect started.
+	// Of two devices that play, the one with the later claim (then the larger
+	// device id) plays on and the other stops (Node.arbitrate).
+	ActiveAt int64 `json:"activeAt,omitempty"`
 }
 
 // Command names (Command.Name). Args is the JSON body the web API route of
