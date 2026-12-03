@@ -1204,3 +1204,85 @@ func TestBlocklistRoutes(t *testing.T) {
 		}
 	}
 }
+
+// ---- versions ----
+
+func (f *fakeEngine) versions(name string, args ...any) (Versions, error) {
+	if err := f.act(name, args...); err != nil {
+		return Versions{}, err
+	}
+	return Versions{Version: 3, Entries: []VersionEntry{{ID: "ab12", SongKey: "hurt", Title: "Hurt", Mode: "prefer", PreferID: "4", Composers: []string{}, Enabled: true}}}, nil
+}
+func (f *fakeEngine) Versions() (Versions, error) { return f.versions("Versions") }
+func (f *fakeEngine) VersionsAdd(r VersionAddRequest) (Versions, error) {
+	return f.versions("VersionsAdd", r.TrackID, r.Mode, r.PreferID)
+}
+func (f *fakeEngine) VersionsRemove(id string) (Versions, error) {
+	return f.versions("VersionsRemove", id)
+}
+func (f *fakeEngine) VersionsSetEnabled(id string, on bool) (Versions, error) {
+	return f.versions("VersionsSetEnabled", id, on)
+}
+func (f *fakeEngine) TrackVersions(id string, candidates bool) (TrackVersions, error) {
+	if err := f.act("TrackVersions", id, candidates); err != nil {
+		return TrackVersions{}, err
+	}
+	return TrackVersions{Track: VersionTrack{ID: id, Title: "Hurt"}, SongKey: "hurt"}, nil
+}
+
+func TestVersionsRoutes(t *testing.T) {
+	for _, tc := range []struct{ method, path, body, call string }{
+		{"GET", "/api/versions", "", "Versions"},
+		{"POST", "/api/versions", `{"trackId":"5","mode":"prefer","preferId":"4"}`, "VersionsAdd 5 prefer 4"},
+		{"POST", "/api/versions", `{"trackId":"5","mode":"noCovers"}`, "VersionsAdd 5 noCovers"},
+		{"PATCH", "/api/versions/ab12", `{"enabled":false}`, "VersionsSetEnabled ab12 false"},
+		{"DELETE", "/api/versions/ab12", "", "VersionsRemove ab12"},
+	} {
+		f := &fakeEngine{}
+		code, body, raw := do(t, f, tc.method, tc.path, tc.body)
+		if entries, _ := body["entries"].([]any); code != 200 || len(entries) != 1 || body["version"] != float64(3) {
+			t.Errorf("%s %s: status %d body %s", tc.method, tc.path, code, raw)
+			continue
+		}
+		if got := f.lastCall(); got != strings.TrimSpace(tc.call) {
+			t.Errorf("%s %s: engine call %q, want %q", tc.method, tc.path, got, tc.call)
+		}
+	}
+	f := &fakeEngine{}
+	if code, body, raw := do(t, f, "GET", "/api/tracks/3135556/versions", ""); code != 200 || body["songKey"] != "hurt" || f.lastCall() != "TrackVersions 3135556 true" {
+		t.Errorf("track versions: status %d body %s call %q", code, raw, f.lastCall())
+	}
+	if code, _, _ := do(t, f, "GET", "/api/tracks/3135556/versions?candidates=0", ""); code != 200 || f.lastCall() != "TrackVersions 3135556 false" {
+		t.Errorf("track versions, light: status %d call %q", code, f.lastCall())
+	}
+
+	for _, tc := range []struct{ method, path, body string }{
+		{"POST", "/api/versions", ``},
+		{"POST", "/api/versions", `{"trackId":"5","mode":"always"}`},
+		{"POST", "/api/versions", `{"mode":"prefer"}`},
+		{"POST", "/api/versions", `{"trackId":"a b","mode":"prefer"}`},
+		{"POST", "/api/versions", `{"trackId":"5","mode":"prefer","preferId":"x/y"}`},
+		{"POST", "/api/versions", `{"trackId":"5","mode":"noCovers","preferId":"4"}`},
+		{"PATCH", "/api/versions/ab12", `{}`},
+		{"PATCH", "/api/versions/a%20b", `{"enabled":true}`},
+		{"DELETE", "/api/versions/a%20b", ""},
+		{"GET", "/api/tracks/a%20b/versions", ""},
+		{"GET", "/api/tracks/1/versions?candidates=maybe", ""},
+	} {
+		f := &fakeEngine{}
+		if code, _, raw := do(t, f, tc.method, tc.path, tc.body); code != 400 || f.lastCall() != "" {
+			t.Errorf("%s %s %.40s: status %d (%s), engine call %q; want 400 and no call", tc.method, tc.path, tc.body, code, raw, f.lastCall())
+		}
+	}
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/api/versions", ""},
+		{"POST", "/api/versions", `{"trackId":"5","mode":"noCovers"}`},
+		{"DELETE", "/api/versions/ab12", ""},
+		{"GET", "/api/tracks/1/versions", ""},
+	} {
+		f := &fakeEngine{err: ErrNotLoggedIn}
+		if code, _, _ := do(t, f, tc.method, tc.path, tc.body); code != 401 {
+			t.Errorf("%s %s logged out: status %d, want 401", tc.method, tc.path, code)
+		}
+	}
+}

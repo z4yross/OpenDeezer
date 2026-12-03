@@ -401,6 +401,18 @@ func (q *Queue) Remove(i int) bool {
 	return true
 }
 
+// Replace puts t in place of the track at i and reports whether it did. The
+// cursor, history and shuffle cycle stay as they are: the row is the same
+// row, holding another track.
+func (q *Queue) Replace(i int, t deezer.Track) bool {
+	if i < 0 || i >= len(q.tracks) {
+		return false
+	}
+	q.tracks[i] = t
+	q.version++
+	return true
+}
+
 // Move relocates the track at i to position j, reporting whether it did. The
 // cursor, history and shuffle cycle all follow the tracks they referenced, so
 // reordering never changes what's playing or what Prev retraces to.

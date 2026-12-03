@@ -260,3 +260,15 @@ func TestInsertAfterCurrentUnderShufflePlaysNext(t *testing.T) {
 		}
 	}
 }
+
+func TestReplaceKeepsTheCursor(t *testing.T) {
+	q := New()
+	q.Set(tracks(3), 1)
+	v := q.Version()
+	if !q.Replace(2, deezer.Track{ID: "z"}) || q.Tracks()[2].ID != "z" || q.Index() != 1 || q.Version() == v {
+		t.Fatalf("replace: %v index %d", q.Tracks(), q.Index())
+	}
+	if q.Replace(3, deezer.Track{ID: "y"}) || q.Replace(-1, deezer.Track{ID: "y"}) {
+		t.Fatal("out of range")
+	}
+}

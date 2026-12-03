@@ -79,7 +79,7 @@ function useTrackChoices(track: Track, lookup: Lookup) {
 }
 
 /** Closes on a press outside `inside` and on Escape. */
-function useDismiss(open: boolean, close: () => void, inside: RefObject<HTMLElement | null>[]) {
+export function useDismiss(open: boolean, close: () => void, inside: RefObject<HTMLElement | null>[]) {
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
@@ -109,7 +109,7 @@ const GAP = 8;
  * always inside the window and above the dock. It is drawn on the page itself, not inside the
  * sheet the button is in: a sheet clips what leaves it.
  */
-function placeMenu(button: DOMRect, alignRight: boolean, wantWidth: number, tallest: number): CSSProperties {
+export function placeMenu(button: DOMRect, alignRight: boolean, wantWidth: number, tallest: number): CSSProperties {
   // In layout pixels, the unit the style is written in (they differ when a big screen zooms the UI).
   const { width: vw, height: vh } = layoutViewport();
   const width = Math.min(wantWidth, vw - 2 * EDGE);
@@ -131,7 +131,7 @@ function placeMenu(button: DOMRect, alignRight: boolean, wantWidth: number, tall
 }
 
 /** Keeps a dropdown placed by its button while it is open. */
-function usePlacement(open: boolean, root: RefObject<HTMLElement | null>, menu: RefObject<HTMLElement | null>, place: (r: DOMRect) => CSSProperties) {
+export function usePlacement(open: boolean, root: RefObject<HTMLElement | null>, menu: RefObject<HTMLElement | null>, place: (r: DOMRect) => CSSProperties) {
   const [style, setStyle] = useState<CSSProperties | null>(null);
   useLayoutEffect(() => {
     if (!open) {

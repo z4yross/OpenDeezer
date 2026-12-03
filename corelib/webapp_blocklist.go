@@ -232,7 +232,7 @@ func endlessStart(c *deezer.Client, src queue.Source) ([]deezer.Track, error) {
 		if err != nil || len(batch) == 0 {
 			return nil, err
 		}
-		if ts := blockFilter(c, batch, keep); len(ts) > 0 {
+		if ts := versionFilter(c, blockFilter(c, batch, keep), keep); len(ts) > 0 {
 			return ts, nil
 		}
 	}
@@ -543,7 +543,7 @@ func recommended(src queue.Source) (any, error) {
 	if src.Kind == queue.SourceMixTrack {
 		keep = src.ID
 	}
-	return map[string]any{"tracks": bridge.FromTracks(blockFilter(c, ts, keep))}, nil
+	return map[string]any{"tracks": bridge.FromTracks(versionFilter(c, blockFilter(c, ts, keep), keep))}, nil
 }
 
 // ---- artwork ----

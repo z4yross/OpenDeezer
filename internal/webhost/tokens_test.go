@@ -575,6 +575,11 @@ var apiRoutes = []struct {
 	{"PATCH", "/api/blocklist", false, false},
 	{"PATCH", "/api/blocklist/genre/1", false, false},
 	{"DELETE", "/api/blocklist/genre/1", false, false},
+	{"GET", "/api/versions", false, false},
+	{"POST", "/api/versions", false, false},
+	{"PATCH", "/api/versions/ab12", false, false},
+	{"DELETE", "/api/versions/ab12", false, false},
+	{"GET", "/api/tracks/1/versions", false, false},
 	// engine: settings and the rest
 	{"GET", "/api/settings", true, false},
 	{"PATCH", "/api/settings", false, false},

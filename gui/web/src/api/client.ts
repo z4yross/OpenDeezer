@@ -1,5 +1,6 @@
 /** Typed client for the local engine API (docs/web-api.md). */
 import type { BlockArt, BlockChange, BlockGenre, BlockKind, BlockOptions } from '../data/blocklist';
+import type { TrackVersions, VersionMode, VersionsChange } from '../data/versions';
 import { apiBase } from './config';
 import { ApiError, createHttp } from './http';
 import { getToken } from './token';
@@ -202,6 +203,17 @@ export const api = {
   blockOptions: (trackId: string, signal?: AbortSignal) => get<BlockOptions>(`/blocklist/options/${id(trackId)}`, signal),
   /** Which of these tracks are blocked now. For a queue this browser keeps itself. */
   blockCheck: async (trackIds: string[]) => list((await post<{ blocked: string[] | null }>('/blocklist/check', { trackIds })).blocked),
+
+  /* versions: which recording of a song Flow and the mixes send; every change answers with the list */
+  versions: (signal?: AbortSignal) => get<VersionsChange>('/versions', signal),
+  /** `preferId` absent: the track itself. */
+  versionsAdd: (trackId: string, mode: VersionMode, preferId?: string) =>
+    post<VersionsChange>('/versions', preferId ? { trackId, mode, preferId } : { trackId, mode }),
+  versionsSetEnabled: (entryId: string, enabled: boolean) => request<VersionsChange>(`/versions/${id(entryId)}`, { method: 'PATCH', body: { enabled } }),
+  versionsRemove: (entryId: string) => request<VersionsChange>(`/versions/${id(entryId)}`, { method: 'DELETE' }),
+  /** What the engine makes of a track; with `candidates`, its other recordings found by search. */
+  trackVersions: (trackId: string, candidates: boolean, signal?: AbortSignal) =>
+    get<TrackVersions>(`/tracks/${id(trackId)}/versions${candidates ? '' : '?candidates=0'}`, signal),
 
   /* audio and settings */
   devices: (signal?: AbortSignal) => get<ApiDevices>('/audio/devices', signal),

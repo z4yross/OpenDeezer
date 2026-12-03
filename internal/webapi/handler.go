@@ -628,6 +628,66 @@ func (h *Handler) routes() {
 		return map[string]any{"blocked": blocked}, nil
 	})
 
+	// ---- versions (which recording of a song Flow and the mixes send) ----
+	h.handle("GET /api/versions", func(*http.Request) (any, error) { return e.Versions() })
+	h.handle("POST /api/versions", func(r *http.Request) (any, error) {
+		var req VersionAddRequest
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		if !validVersionMode(req.Mode) {
+			return nil, BadRequestf(`mode must be "prefer" or "noCovers"`)
+		}
+		if !validID(req.TrackID) {
+			return nil, BadRequestf("invalid trackId")
+		}
+		if req.PreferID != "" && !validID(req.PreferID) {
+			return nil, BadRequestf("invalid preferId")
+		}
+		if req.Mode == "noCovers" && req.PreferID != "" {
+			return nil, BadRequestf(`preferId goes with mode "prefer" only`)
+		}
+		return e.VersionsAdd(req)
+	})
+	h.handle("PATCH /api/versions/{id}", func(r *http.Request) (any, error) {
+		id, err := pathID(r, "id")
+		if err != nil {
+			return nil, err
+		}
+		var req struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		if req.Enabled == nil {
+			return nil, BadRequestf("enabled is required")
+		}
+		return e.VersionsSetEnabled(id, *req.Enabled)
+	})
+	h.handle("DELETE /api/versions/{id}", func(r *http.Request) (any, error) {
+		id, err := pathID(r, "id")
+		if err != nil {
+			return nil, err
+		}
+		return e.VersionsRemove(id)
+	})
+	h.handle("GET /api/tracks/{id}/versions", func(r *http.Request) (any, error) {
+		id, err := pathID(r, "id")
+		if err != nil {
+			return nil, err
+		}
+		with := true
+		switch r.URL.Query().Get("candidates") {
+		case "", "1", "true":
+		case "0", "false":
+			with = false
+		default:
+			return nil, BadRequestf("candidates must be 0 or 1")
+		}
+		return e.TrackVersions(id, with)
+	})
+
 	// ---- audio + settings ----
 	h.handle("GET /api/audio/devices", func(*http.Request) (any, error) { return e.AudioDevices() })
 	h.handle("GET /api/settings", func(*http.Request) (any, error) { return e.Settings(), nil })

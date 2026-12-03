@@ -35,6 +35,21 @@ type Track struct {
 	// featured ones, when the source names them (gw ARTISTS). Artists stays
 	// the display credit; Credits is for matching. Nil means unknown.
 	Credits []Artist
+
+	// Version is the recording's version label when the source names it apart
+	// from the title (gw VERSION, REST title_version): "(Live)", "Remastered
+	// 2011". Empty means none or unknown.
+	Version string
+	// ISRC identifies the recording (not the song: every cover and every
+	// version has its own). Empty means unknown.
+	ISRC string
+	// Composers lists the songwriters (composers, authors, lyricists) when
+	// the source names them (gw SNG_CONTRIBUTORS). Nil means unknown, which
+	// is not the same as "none": see ComposersKnown.
+	Composers []string
+	// ComposersKnown: the source carried a contributor list for this track,
+	// so an empty Composers means Deezer files no songwriter for it.
+	ComposersKnown bool
 }
 
 // CreditedArtists returns every artist known for the track: Artists followed

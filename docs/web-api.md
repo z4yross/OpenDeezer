@@ -727,6 +727,112 @@ BlockOptions {
   device.
 - Every route needs a Deezer session (`401` otherwise).
 
+### Versions (which recording of a song)
+
+Per song, which recording Flow and the mixes send: "prefer this version",
+"prefer the original" (a recording picked from a list), or "no covers of
+this song". Like the Not for me list it is OpenDeezer's own, stored on this
+computer per Deezer user (`<config dir>/versions-<user id>.json`, written
+atomically), never written to the Deezer account. It applies where the Not
+for me list applies (the endless sources and `GET /api/flow`,
+`/api/mix/...`), right after it; never to what the listener picks, and the
+seed of a track mix always plays as it is.
+
+**Detection.** Deezer does not link the recordings of a song (every cover and
+every version has its own ISRC). The engine compares:
+
+- the *song key*: the title lowercased, accents folded, punctuation dropped,
+  bracketed parts (`(Live)`, `[2011 Remaster]`) and a dashed version suffix
+  (`- Remastered 2009`, `- Live at …`) dropped, `feat. X` dropped;
+- the *version label*: gw `VERSION` / REST `title_version`, else what the
+  brackets and dashed suffix of the title say;
+- the *songwriters*: the composer, author and lyricist roles of gw
+  `SNG_CONTRIBUTORS`, when Deezer files them ("Traditional", "Unknown" and
+  the like are ignored).
+
+Two recordings are a **cover** (high confidence) when their keys match, their
+main artists differ and they share a songwriter; a **version** (medium) when
+their keys match, the main artist is the same and the labels differ. The
+title alone never links two tracks, and generic titles ("Intro",
+"Interlude 2", anything under three characters) are never linked. Without
+songwriters only the version tier works: covers are not recognised, and a
+`noCovers` entry drops nothing; an entry still links the artists it was made
+with (the track's and the preferred recording's).
+
+```jsonc
+VersionEntry {
+  "id": "3f9c0a1b2c3d4e5f",              // the entry's own id
+  "songKey": "hallelujah", "title": "Hallelujah",
+  "mode": "prefer|noCovers",
+  "preferId": "3135556",                 // mode "prefer": the recording to play
+  "composers": ["leonard cohen"],        // normalised; [] when Deezer filed none
+  "enabled": true, "addedAt": "2026-12-02T10:00:00Z",
+  "subtitle": "Leonard Cohen · Live",    // the preferred (or the source) recording; left out when unknown
+  "image": "https://cdn-images.dzcdn.net/…"
+}
+Versions { "version": 1764669600000, "entries": [VersionEntry], "swapped": 0, "removed": 0 }
+VersionTrack {
+  "id", "title", "artistId", "artist", "album", "image", "durationMs",
+  "version": "(Live)", "label": "live", "isrc": "…",
+  "composers": ["Leonard Cohen"], "composersKnown": true,
+  "relation": "cover|version|",          // to the asked track; "" = the same title, nothing more known
+  "original": true                       // one of its artists is one of the song's songwriters
+}
+TrackVersions {
+  "track": VersionTrack, "songKey": "hallelujah", "generic": false,
+  "likely": "cover|version|",            // see below
+  "original": VersionTrack|null,         // the songwriter's recording, when likely is "cover"
+  "rule": VersionEntry|null,             // the entry about this song, on or off
+  "candidates": [VersionTrack]|null,     // null with candidates=0
+  "diagnostics": {
+    "engine": VersionTrack|null,         // the track as the engine held it (what Flow sent)
+    "songDataFields": ["ALB_ID", …],     // field names of the gw song.getData object
+    "contributorsShape": "object|empty array|absent|other",
+    "roles": {"composer": ["…"]},        // SNG_CONTRIBUTORS as read
+    "lyricsId": "…", "searches": ["Leonard Cohen / Hallelujah"], "lookups": 1,
+    "errors": []                         // failed lookups, redacted
+  }
+}
+```
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/api/versions` | | `Versions` |
+| POST | `/api/versions` | `{"trackId","mode","preferId"}` (`mode`: `prefer` or `noCovers`) | `Versions`. Sets the preference for the song of `trackId` (`preferId` absent: that track itself), switched on. An entry about the same song (same key, an artist or a songwriter in common) is replaced. `400` bad mode or id, `preferId` with `noCovers`, a `preferId` whose song key differs, or a full list (1000); `502` a track that cannot be read |
+| PATCH | `/api/versions/{id}` | `{"enabled":bool}` | `Versions`; `404` unknown entry |
+| DELETE | `/api/versions/{id}` | | `Versions` ("any version" again); `404` unknown entry |
+| GET | `/api/tracks/{id}/versions` | `?candidates=0` | `TrackVersions`. Read-only. `502` when the track cannot be read at all |
+
+- **prefer.** A recording of the song other than `preferId` (by an artist the
+  entry names, or sharing a songwriter) is replaced by `preferId` at the same
+  position. The preferred track is read once (gw `song.getData`) and kept in
+  memory; when it cannot be read, or is on the Not for me list, the
+  recording Deezer sent stays. A replacement already queued or queued
+  recently is dropped by the refiller's dedupe, like any repeat.
+- **noCovers.** Recordings of the song by other artists that share a
+  songwriter are dropped. The artist the entry was made on, and a
+  songwriter's own recordings, still play.
+- **Songwriters on demand.** A recommended track whose song key is the key of
+  an entry and that came without `SNG_CONTRIBUTORS` is read once with
+  `song.getData` (kept, 1000 tracks); other tracks cost nothing.
+- **Effect on the queue.** `POST` and switching on (`PATCH`) apply the entry
+  to the upcoming rows of an endless queue: `swapped` rows got the preferred
+  recording, `removed` rows went (covers, or a replacement already queued).
+  The playing track and played rows stay; a finite queue is left alone.
+- **`GET /api/tracks/{id}/versions`** reads the track with `song.getData`.
+  `likely` is `version` when it carries a version label, `cover` when it has
+  songwriters, is not their own recording, and a search for a songwriter
+  plus the title finds that songwriter's recording of the same key
+  (at most 2 searches, cached per track). Without `candidates=0` it also
+  searches the main artist plus the title and the title alone (public
+  `GET https://api.deezer.com/search/track`), keeps results of the same key,
+  and reads the songwriters of up to 8 results by other artists (4 at a
+  time). Candidates come originals first, then covers, versions, and
+  same-title results nothing more is known about (offered to pick by hand).
+- **Who may call it.** The host only, every route: a `control` token gets
+  `403 forbidden_scope` and a joined device `403 forbidden_for_devices`.
+- Every route needs a Deezer session (`401` otherwise).
+
 ### Audio and settings
 
 | Method | Path | Body | Response |
@@ -919,7 +1025,7 @@ walks every registered route and checks both columns.
 | Denied: account | `POST /api/auth/login`, `logout`, the sign-in window (`/api/auth/web-login`), Family profiles (`/api/auth/profiles`, `/api/auth/profile`) |
 | Denied: settings | `PATCH /api/settings` (quality, download folder, audio device, ...), `GET`/`PATCH /api/eq`, `GET /api/audio/devices` |
 | Denied: the computer | every `POST /api/downloads/*`, `GET /api/history`, `/api/history/stats` (the owner's listening log), `GET /api/update` |
-| Denied: lasting library changes | create, rename, delete a playlist (`POST /api/playlists`, `PATCH`/`DELETE /api/playlists/{id}`), remove a track from one (`DELETE /api/playlists/{id}/tracks/{trackId}`), the "not for me" list (`/api/blocklist`, every method) |
+| Denied: lasting library changes | create, rename, delete a playlist (`POST /api/playlists`, `PATCH`/`DELETE /api/playlists/{id}`), remove a track from one (`DELETE /api/playlists/{id}/tracks/{trackId}`), the "not for me" list (`/api/blocklist`, every method), the versions preferences (`/api/versions`, `GET /api/tracks/{id}/versions`) |
 | Denied: the door | everything under `/api/remote`: the link (its key), switching it on or off, a new link, the device list, LAN access, integration tokens |
 
 The borderline choices: likes, podcast follows and playlist additions are

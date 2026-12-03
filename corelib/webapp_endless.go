@@ -248,6 +248,8 @@ func endlessRefill(requested bool) endlessOutcome {
 		// that is blocked whole adds nothing and is handled like a batch
 		// with nothing new: the same back-off, then the next fetch.
 		ts = blockFilter(c, ts, "")
+		// Then which recording of a song (webapp_versions.go).
+		ts = versionFilter(c, ts, "")
 		if relaxed {
 			endless.seen, endless.order = nil, nil
 		}

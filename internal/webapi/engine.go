@@ -268,6 +268,106 @@ const (
 
 func validBlockKind(kind string) bool { return kind == "track" || kind == "artist" || kind == "genre" }
 
+// VersionEntry is one row of the versions list: the preference for one song
+// (GET /api/versions). Mode "prefer" plays PreferID in place of the song's
+// other recordings in Flow and the mixes; "noCovers" leaves out recordings by
+// other artists. Composers are the song's songwriters as normalised for
+// matching; empty when Deezer filed none (covers are then not recognised).
+type VersionEntry struct {
+	ID        string   `json:"id"`
+	SongKey   string   `json:"songKey"`
+	Title     string   `json:"title"`
+	Mode      string   `json:"mode"`
+	PreferID  string   `json:"preferId,omitempty"`
+	Composers []string `json:"composers"`
+	Enabled   bool     `json:"enabled"`
+	AddedAt   string   `json:"addedAt"` // RFC 3339, UTC
+	Subtitle  string   `json:"subtitle,omitempty"`
+	Image     string   `json:"image,omitempty"`
+}
+
+// Versions is the body of GET /api/versions and of every route that changes
+// the list. Swapped and Removed say what a change did to the upcoming rows
+// of an endless queue.
+type Versions struct {
+	Version uint64         `json:"version"`
+	Entries []VersionEntry `json:"entries"` // oldest first
+	Swapped int            `json:"swapped"`
+	Removed int            `json:"removed"`
+}
+
+// VersionAddRequest is the body of POST /api/versions. TrackID is the track
+// the preference is made on; PreferID the recording to prefer (mode
+// "prefer"; absent means TrackID itself).
+type VersionAddRequest struct {
+	TrackID  string `json:"trackId"`
+	Mode     string `json:"mode"`
+	PreferID string `json:"preferId"`
+}
+
+// VersionTrack is a recording as GET /api/tracks/{id}/versions reports it.
+type VersionTrack struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	ArtistID   string `json:"artistId"`
+	Artist     string `json:"artist"`
+	Album      string `json:"album"`
+	Image      string `json:"image"`
+	DurationMS int64  `json:"durationMs"`
+	// Version is the version label as Deezer names it ("(Live)"), Label the
+	// normalised label detection compares ("live"; "" for the plain take).
+	Version        string   `json:"version"`
+	Label          string   `json:"label"`
+	ISRC           string   `json:"isrc,omitempty"`
+	Composers      []string `json:"composers"`
+	ComposersKnown bool     `json:"composersKnown"`
+	// Relation to the asked track: "version" (same artist, another version
+	// label), "cover" (another artist, a songwriter in common) or "" (only
+	// the title is the same: nothing more is known).
+	Relation string `json:"relation"`
+	// Original: one of its artists is one of the song's songwriters.
+	Original bool `json:"original"`
+}
+
+// VersionDiagnostics says where the facts behind detection came from, for
+// checking what Deezer really sends. Engine is the track as the engine held
+// it (a queue row or a recommended batch: what Flow sent), nil when it held
+// nothing. The rest is the gw song.getData answer: its field names, the
+// shape and roles of SNG_CONTRIBUTORS, LYRICS_ID. Errors are lookups that
+// failed, redacted.
+type VersionDiagnostics struct {
+	Engine            *VersionTrack       `json:"engine"`
+	SongDataFields    []string            `json:"songDataFields"`
+	ContributorsShape string              `json:"contributorsShape"`
+	Roles             map[string][]string `json:"roles"`
+	LyricsID          string              `json:"lyricsId"`
+	Searches          []string            `json:"searches"`
+	Lookups           int                 `json:"lookups"`
+	Errors            []string            `json:"errors"`
+}
+
+// TrackVersions is the body of GET /api/tracks/{id}/versions: what version
+// detection makes of one track, its preference if one is set, and (unless
+// candidates=0) the other recordings of the same title found by search.
+type TrackVersions struct {
+	Track   VersionTrack `json:"track"`
+	SongKey string       `json:"songKey"`
+	// Generic: the title names many unrelated pieces ("Intro"); nothing is
+	// linked by it.
+	Generic bool `json:"generic"`
+	// Likely is "version" when the track carries a version label, "cover"
+	// when its songwriters' own recording of the song was found, else "".
+	Likely string `json:"likely"`
+	// Original is that songwriter's recording, when Likely is "cover".
+	Original *VersionTrack `json:"original"`
+	Rule     *VersionEntry `json:"rule"`
+	// Candidates are left out (null) with candidates=0.
+	Candidates  []VersionTrack     `json:"candidates"`
+	Diagnostics VersionDiagnostics `json:"diagnostics"`
+}
+
+func validVersionMode(mode string) bool { return mode == "prefer" || mode == "noCovers" }
+
 // Settings is the body of GET /api/settings.
 type Settings struct {
 	Quality      int    `json:"quality"` // 0 = MP3 128, 1 = MP3 320, 2 = FLAC
@@ -444,6 +544,18 @@ type Engine interface {
 	BlocklistCheck(trackIDs []string) ([]string, error)
 	// BlocklistGenres lists Deezer's genres, to pick from (cached).
 	BlocklistGenres() ([]BlockGenre, error)
+
+	// Versions: the local preference, per song, of which recording Flow and
+	// the mixes send (see VersionEntry). Every method needs a session. The
+	// methods that change the list return it afterwards; a change applies to
+	// the upcoming rows of an endless queue (never the playing track).
+	Versions() (Versions, error)
+	VersionsAdd(req VersionAddRequest) (Versions, error)
+	VersionsRemove(id string) (Versions, error)
+	VersionsSetEnabled(id string, on bool) (Versions, error)
+	// TrackVersions reports what detection makes of a track, and with
+	// candidates its other recordings found by search. Read-only.
+	TrackVersions(trackID string, candidates bool) (TrackVersions, error)
 
 	// Audio and settings. UpdateSettings receives a patch that already passed
 	// SettingsPatch.Validate; it must apply all of it or none of it.

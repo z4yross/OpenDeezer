@@ -9,6 +9,7 @@ import { NotForMeChip } from '../components/NotForMe';
 import { OutputSwitch, useLocalName } from '../components/OutputSwitch';
 import { lyricsBadge, useCurrentLyric, useLyrics } from '../components/panels';
 import { MoodChips, useShell } from '../components/shell';
+import { TrackMenu, VersionsPill } from '../components/Versions';
 import { Seek, Transport, VolumeSlider } from '../components/Transport';
 import { startDownload } from '../state/downloads';
 import { useIsDevice } from '../state/session';
@@ -126,6 +127,7 @@ function FlowDesktop() {
                   More like this
                 </button>
               )}
+              <VersionsPill />
               <button type="button" className="pill is-icon" aria-label="Add to a playlist">
                 <Icon name="plus" />
               </button>
@@ -134,9 +136,7 @@ function FlowDesktop() {
                   <Icon name="download" />
                 </button>
               )}
-              <button type="button" className="pill is-icon" aria-label={`More options for ${track.title}`}>
-                <Icon name="more" />
-              </button>
+              <TrackMenu look="pill" />
             </div>
           )}
         </div>
@@ -178,9 +178,7 @@ function FlowMobile() {
         <Link to="/search" className="icon-btn" aria-label="Search">
           <Icon name="search" />
         </Link>
-        <button type="button" className="icon-btn" aria-label={`More options for ${track.title}`}>
-          <Icon name="more" />
-        </button>
+        <TrackMenu look="icon" />
       </div>
       <AlbumLink track={track} labelled className="flow-mobile-cover">
         <Cover id={track.cover} radius={22} />
@@ -206,6 +204,7 @@ function FlowMobile() {
               More like this
             </button>
           )}
+          <VersionsPill />
         </div>
       )}
       <Seek />

@@ -601,9 +601,12 @@ type restTrackDTO struct {
 	// TrackPosition is the album track number, present on album-tracks listings.
 	TrackPosition json.Number `json:"track_position"`
 	// ReleaseDate is an ISO date ("2021-06-15"); present on track/album objects.
-	ReleaseDate string     `json:"release_date"`
-	Artist      restArtist `json:"artist"`
-	Album       struct {
+	ReleaseDate string `json:"release_date"`
+	// TitleVersion is the version label Title already ends with ("(Live)").
+	TitleVersion string     `json:"title_version"`
+	ISRC         string     `json:"isrc"`
+	Artist       restArtist `json:"artist"`
+	Album        struct {
 		Title       string `json:"title"`
 		CoverMedium string `json:"cover_medium"`
 	} `json:"album"`
@@ -622,6 +625,8 @@ func (r restTrackDTO) toTrack() Track {
 		Explicit:    r.ExplicitLyric,
 		TrackNumber: int(pos),
 		Year:        yearFromDate(r.ReleaseDate),
+		Version:     strings.TrimSpace(r.TitleVersion),
+		ISRC:        strings.TrimSpace(r.ISRC),
 	}
 }
 
@@ -659,6 +664,12 @@ type gwTrackDTO struct {
 		ArtID   json.Number `json:"ART_ID"`
 		ArtName string      `json:"ART_NAME"`
 	} `json:"ARTISTS"`
+	// Optional song facts (see songfacts.go), decoded loosely: a missing key,
+	// null, a number for a string or an empty array for an object must not
+	// fail the whole batch.
+	Version      json.RawMessage `json:"VERSION"`
+	ISRC         json.RawMessage `json:"ISRC"`
+	Contributors json.RawMessage `json:"SNG_CONTRIBUTORS"`
 }
 
 func (g gwTrackDTO) toTrack() Track {
@@ -680,6 +691,11 @@ func (g gwTrackDTO) toTrack() Track {
 		if id := a.ArtID.String(); id != "" && id != "0" {
 			t.Credits = append(t.Credits, Artist{ID: id, Name: a.ArtName})
 		}
+	}
+	t.Version = looseString(g.Version)
+	t.ISRC = looseString(g.ISRC)
+	if roles, ok := parseContributors(g.Contributors); ok {
+		t.Composers, t.ComposersKnown = Songwriters(roles), true
 	}
 	return t
 }

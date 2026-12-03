@@ -657,6 +657,8 @@ var (
 		"POST /api/queue/more",
 		// The "not for me" list (/api/blocklist) is the host's alone, every
 		// method: it is not listed here (see docs/web-api.md).
+		// So are the versions preferences (/api/versions) and the version
+		// detection report (GET /api/tracks/{id}/versions).
 		// search and browse
 		"GET /api/search",
 		"GET /api/search/podcasts",

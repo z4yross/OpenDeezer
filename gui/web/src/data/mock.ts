@@ -21,6 +21,7 @@ import type {
   SentStation,
   Track,
 } from './types';
+import type { TrackVersions, VersionEntry, VersionTrack } from './versions';
 
 
 /** Three inks per cover. Chosen from each cover's own shapes, kept bright enough for the ground. */
@@ -584,3 +585,93 @@ export const mockBlockGenres: { id: string; name: string; image: string }[] = [
   { id: 'g-soul', name: 'Soul & Funk', image: 'c8' },
   { id: 'g-country', name: 'Country', image: 'c2' },
 ];
+
+/* ---------- versions ---------- */
+
+/** The preferences the demo opens with: one song kept to its original, one with no covers. */
+export const mockVersionEntries: VersionEntry[] = [
+  {
+    id: 'v-ceilings',
+    songKey: 'ceilings',
+    title: 'Ceilings',
+    mode: 'prefer',
+    preferId: 'ceilings',
+    composers: ['ines varga'],
+    enabled: true,
+    addedAt: '2026-11-21T20:10:00Z',
+    subtitle: 'Ines Varga',
+    image: 'c2',
+  },
+  {
+    id: 'v-tin-roof',
+    songKey: 'tin roof',
+    title: 'Tin Roof',
+    mode: 'noCovers',
+    composers: ['dovetail union'],
+    enabled: false,
+    addedAt: '2026-10-30T09:00:00Z',
+    subtitle: 'Dovetail Union',
+    image: 'c3',
+  },
+];
+
+const recording = (over: Partial<VersionTrack> & Pick<VersionTrack, 'id' | 'title' | 'artist'>): VersionTrack => ({
+  artistId: '',
+  album: '',
+  image: '',
+  durationMs: 240000,
+  version: '',
+  label: '',
+  composers: [],
+  composersKnown: true,
+  relation: '',
+  original: false,
+  ...over,
+});
+
+/**
+ * What the engine would make of a demo track. "Harbour Lights", the track
+ * the demo opens on, is a cover: the control shows on Flow at once. "Ceniza"
+ * comes without songwriters, so "No covers" cannot be offered for it.
+ */
+export function mockTrackVersions(trackId: string): TrackVersions {
+  const t = tracks.find((x) => x.id === trackId);
+  const title = t?.title ?? 'Unknown track';
+  const base = recording({
+    id: trackId,
+    title,
+    artist: t?.artistName ?? '',
+    artistId: t?.artistId ?? '',
+    album: t?.albumTitle ?? '',
+    image: t?.cover ?? '',
+    durationMs: (t?.duration ?? 240) * 1000,
+    composers: [t?.artistName ?? ''],
+  });
+  if (trackId === 'harbour-lights') {
+    const original = recording({ id: 'harbour-lights-ines', title, artist: 'Ines Varga', artistId: 'ines-varga', album: 'Field Notes', image: 'c7', composers: ['Ines Varga'], relation: 'cover', original: true });
+    return {
+      track: { ...base, composers: ['Ines Varga'] },
+      songKey: 'harbour lights',
+      generic: false,
+      likely: 'cover',
+      original,
+      rule: null,
+      candidates: [
+        original,
+        recording({ id: 'harbour-lights-dovetail', title, artist: 'Dovetail Union', artistId: 'dovetail-union', album: 'After Hours Radio', image: 'c3', composers: ['Ines Varga'], relation: 'cover' }),
+        recording({ id: 'harbour-lights-live', title: `${title} (Live)`, version: '(Live)', label: 'live', artist: base.artist, artistId: base.artistId, album: 'Live at the Pier', image: 'c5', relation: 'version' }),
+        recording({ id: 'harbour-lights-okabe', title, artist: 'Okabe & Renn', artistId: 'okabe-renn', album: 'Slow Cartography', image: 'c9', composersKnown: false }),
+      ],
+    };
+  }
+  const noWriters = trackId === 'ceniza-track';
+  return {
+    track: noWriters ? { ...base, composers: [], composersKnown: false } : base,
+    songKey: title.toLowerCase(),
+    generic: false,
+    likely: '',
+    original: null,
+    rule: null,
+    candidates: [recording({ id: `${trackId}-live`, title: `${title} (Live)`, version: '(Live)', label: 'live', artist: base.artist, artistId: base.artistId, album: 'Live', image: 'c5', relation: 'version' })],
+  };
+}
