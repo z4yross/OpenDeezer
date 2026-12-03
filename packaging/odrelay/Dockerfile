@@ -28,7 +28,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -trimpath -ldflags "-s -w" -o /out/odrelay ./cmd/odrelay
 
 FROM gcr.io/distroless/static-debian12:nonroot AS prebuilt
-COPY odrelay /odrelay
+COPY --chmod=0755 odrelay /odrelay
 USER nonroot:nonroot
 ENTRYPOINT ["/odrelay"]
 
