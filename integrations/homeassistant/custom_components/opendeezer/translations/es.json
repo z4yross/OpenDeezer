@@ -1,0 +1,154 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Conectar con OpenDeezer",
+        "description": "En la aplicación de escritorio de OpenDeezer, activa el acceso por LAN y crea un token para Home Assistant. Escribe la dirección IP del PC (no su nombre) y pega el token.",
+        "data": {
+          "host": "Dirección IP",
+          "port": "Puerto",
+          "token": "Token"
+        },
+        "data_description": {
+          "host": "La dirección LAN que muestra OpenDeezer, por ejemplo 192.168.1.20. OpenDeezer rechaza los nombres de equipo.",
+          "port": "7655, salvo que lo hayas cambiado.",
+          "token": "Empieza por odt_. Solo se muestra una vez, al crearlo."
+        }
+      },
+      "reauth_confirm": {
+        "title": "El token de OpenDeezer ya no es válido",
+        "description": "OpenDeezer en {host} rechazó el token. Crea uno nuevo en la aplicación de escritorio y pégalo aquí.",
+        "data": {
+          "token": "Token"
+        }
+      },
+      "reconfigure": {
+        "title": "Cambiar la conexión con OpenDeezer",
+        "data": {
+          "host": "Dirección IP",
+          "port": "Puerto",
+          "token": "Token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "No se pudo contactar con OpenDeezer. Comprueba que la aplicación está abierta, que el acceso por LAN está activado, y la dirección y el puerto.",
+      "invalid_auth": "OpenDeezer rechazó el token.",
+      "insufficient_scope": "Al token le falta el permiso \"control\". Crea uno con \"control\" y \"stream\".",
+      "forbidden_host": "OpenDeezer solo acepta una dirección IP, no un nombre de equipo.",
+      "rate_limited": "Demasiados intentos fallidos. Espera un minuto y vuelve a intentarlo.",
+      "unknown": "Respuesta inesperada de OpenDeezer."
+    },
+    "abort": {
+      "already_configured": "Este OpenDeezer ya está configurado.",
+      "reauth_successful": "El token se actualizó.",
+      "reconfigure_successful": "La conexión se actualizó.",
+      "wrong_instance": "Ese token pertenece a otra instalación de OpenDeezer."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Reproducir en otros altavoces",
+        "data": {
+          "stream_quality": "Calidad del stream",
+          "stream_base_url": "Dirección alternativa para el stream"
+        },
+        "data_description": {
+          "stream_quality": "Calidad del audio que se envía a otros reproductores. El límite lo pone la cuenta de Deezer.",
+          "stream_base_url": "Solo si los altavoces no alcanzan la dirección que OpenDeezer pone en sus enlaces, por ejemplo http://192.168.1.20:7655. Si no, déjalo vacío."
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Escribe una dirección como http://192.168.1.20:7655, sin ruta."
+    }
+  },
+  "selector": {
+    "stream_quality": {
+      "options": {
+        "default": "La misma que el reproductor de OpenDeezer",
+        "mp3_128": "MP3 128 kbps",
+        "mp3_320": "MP3 320 kbps",
+        "flac": "FLAC (sin pérdida)"
+      }
+    },
+    "enqueue": {
+      "options": {
+        "replace": "Reemplazar la cola y reproducir",
+        "play": "Reproducir ahora y conservar la cola",
+        "next": "Reproducir a continuación",
+        "add": "Añadir al final de la cola"
+      }
+    }
+  },
+  "services": {
+    "play_on": {
+      "name": "Reproducir en un altavoz",
+      "description": "Reproduce música de OpenDeezer en reproductores de otras integraciones (Cast, Sonos, DLNA, etc.). Una lista se envía pista a pista; los reproductores que no admiten cola solo reciben la primera.",
+      "fields": {
+        "entity_id": {
+          "name": "Altavoces",
+          "description": "Los reproductores donde sonará."
+        },
+        "media_content_id": {
+          "name": "Qué reproducir",
+          "description": "track/ID, album/ID, playlist/ID, artist/ID, mix/ID_DE_PISTA, flow, liked, charts, un enlace de deezer.com o un elemento copiado del explorador multimedia."
+        },
+        "media_content_type": {
+          "name": "Tipo",
+          "description": "Solo hace falta cuando \"Qué reproducir\" es un ID de Deezer sin más."
+        },
+        "enqueue": {
+          "name": "Comportamiento de la cola",
+          "description": "Qué hace el altavoz con lo que ya está reproduciendo."
+        },
+        "limit": {
+          "name": "Máximo de pistas",
+          "description": "Número máximo de pistas que se envían. Los enlaces caducan a las pocas horas, así que una lista muy larga puede detenerse."
+        },
+        "shuffle": {
+          "name": "Aleatorio",
+          "description": "Mezcla la lista antes de enviarla."
+        },
+        "send_url": {
+          "name": "Enviar enlaces directos",
+          "description": "Envía el enlace del stream en lugar de un elemento de fuente multimedia. Actívalo para reproductores que no admiten las fuentes multimedia de Home Assistant. El enlace aparecerá en el registro."
+        },
+        "config_entry_id": {
+          "name": "Instancia de OpenDeezer",
+          "description": "Solo hace falta cuando hay más de un OpenDeezer configurado."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_logged_in": {
+      "message": "OpenDeezer no ha iniciado sesión en Deezer. Inicia sesión en el PC."
+    },
+    "invalid_token": {
+      "message": "OpenDeezer rechazó el token. Vuelve a autenticar la integración."
+    },
+    "command_failed": {
+      "message": "La petición a OpenDeezer falló: {error}"
+    },
+    "unsupported_media": {
+      "message": "OpenDeezer solo reproduce pistas, álbumes, playlists y artistas de Deezer, Flow y las pistas favoritas."
+    },
+    "nothing_to_play": {
+      "message": "No hay pistas que reproducir."
+    },
+    "entry_not_found": {
+      "message": "No hay ningún OpenDeezer configurado y accesible."
+    },
+    "entry_required": {
+      "message": "Hay más de un OpenDeezer configurado: elige la instancia."
+    },
+    "target_is_self": {
+      "message": "Esta acción es para otros altavoces. Usa media_player.play_media para reproducir en el propio OpenDeezer."
+    },
+    "target_not_found": {
+      "message": "{entity_id} no es un reproductor disponible."
+    }
+  }
+}
