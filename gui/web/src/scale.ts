@@ -82,6 +82,7 @@ function apply(): void {
   if (zoom === 1) {
     rectFactor = 1;
     root.style.removeProperty('--vp-fix');
+    root.style.removeProperty('--ui-zoom');
   } else {
     // A fixed 100px × 100vh box: its rect says how zoom maps layout pixels and viewport units here.
     const probe = document.createElement('div');
@@ -92,6 +93,8 @@ function apply(): void {
     rectFactor = r.width > 0 ? r.width / 100 : 1;
     const vpFix = window.innerHeight > 0 && r.height > 0 ? r.height / window.innerHeight : 1;
     root.style.setProperty('--vp-fix', String(vpFix));
+    // Window pixels per layout pixel: the start-up splash (index.html) divides by it to keep the logo at window size.
+    root.style.setProperty('--ui-zoom', String(rectFactor));
   }
   listeners.forEach((l) => l());
 }
