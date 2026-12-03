@@ -52,12 +52,12 @@ async function start(): Promise<void> {
   startDesktopShell();
   const root = createRoot(document.getElementById('root')!);
 
-  // Loaded only now: these modules pick the demo or the engine implementation as they load.
-  const [{ App }, { session }, { startMockPlayer }] = await Promise.all([
-    import('./App'),
-    import('./state/session'),
-    import('./state/playerMock'),
-  ]);
+  // Loaded only now: these modules pick the demo or the engine implementation as they load. The app first, and
+  // alone: state/player and the players it picks import each other in a cycle (playerMock → … → liveSource →
+  // player), and loading playerMock in parallel could start that cycle from playerMock, so player.ts ran before
+  // mockPlayer existed ("Cannot access 'mockPlayer' before initialization") and the app never came up.
+  const { App } = await import('./App');
+  const [{ session }, { startMockPlayer }] = await Promise.all([import('./state/session'), import('./state/playerMock')]);
   if (isMock) startMockPlayer();
   else session.start();
 
