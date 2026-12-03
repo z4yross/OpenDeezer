@@ -124,7 +124,7 @@ function FlowDesktop() {
           )}
           {idle && <p className="flow-why">Start Flow and it sends music you like, one track after another.</p>}
           {error && <p className="flow-why">Playback failed: {error}</p>}
-          {track.reason && <p className="flow-why">{track.reason}</p>}
+          {track.reason && <p className="flow-why is-reason">{track.reason}</p>}
           {idle ? (
             <div className="actions">
               <button type="button" className="pill is-primary" onClick={startFlow}>
@@ -158,7 +158,7 @@ function FlowDesktop() {
         <Transport size={60} />
         <Seek />
       </div>
-      {poster ? <PosterStage /> : <LyricStrip />}
+      {poster ? <PosterStage strip={<LyricStrip />} /> : <LyricStrip />}
     </div>
   );
 }

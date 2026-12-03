@@ -43,12 +43,12 @@
 /* ---------- the top half: cover and title ---------- */
 
 .flow.is-poster .flow-now {
-  grid-template-columns: min(340px, 36 * var(--vh)) minmax(0, 1fr);
+  grid-template-columns: min(340px, 33 * var(--vh)) minmax(0, 1fr);
   gap: 36px;
 }
 
 .app[data-bp='large'] .flow.is-poster .flow-now {
-  grid-template-columns: min(440px, 41 * var(--vh)) minmax(0, 1fr);
+  grid-template-columns: min(440px, 36 * var(--vh)) minmax(0, 1fr);
   gap: 44px;
 }
 
@@ -74,25 +74,93 @@
   font-weight: 800;
   line-height: 0.94;
   letter-spacing: -0.04em;
+  /* Shorter windows get a smaller title, so the card fits without scrolling. */
+  font-size: min(var(--fs-flow), 7 * var(--vh));
+}
+
+.app[data-bp='large'] .flow.is-poster .flow-info h1 {
+  font-size: min(var(--fs-flow-large), 7.8 * var(--vh));
+}
+
+/* The eyebrow already says why it came; a short window lets the long sentence go. */
+@media (max-height: 1000px) {
+  .flow.is-poster .flow-why.is-reason {
+    display: none;
+  }
+}
+
+/* A very short window: the eyebrow goes too, and the title steps down again. */
+@media (max-height: 760px) {
+  .flow.is-poster .flow-eyebrow {
+    display: none;
+  }
+
+  .app[data-bp] .flow.is-poster .flow-info h1 {
+    font-size: min(var(--fs-flow), 6.4 * var(--vh));
+  }
+
+  .app[data-bp] .flow.is-poster .flow-now {
+    grid-template-columns: min(340px, 30 * var(--vh)) minmax(0, 1fr);
+  }
+
+  .app .flow.is-poster .flow-controls {
+    margin-top: 20px;
+  }
+}
+
+/* ---------- a tall card: the cover above the title, as large as the height allows ---------- */
+
+.app[data-bp] .flow.is-poster[data-shape='tall'] .flow-now {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
+}
+
+.app .flow.is-poster[data-shape='tall'] .flow-cover {
+  width: min(100%, calc(var(--sheet-h) * 0.4));
 }
 
 /* ---------- the stage: the space under the controls ---------- */
 
+/* Takes exactly what the card has left, never more (no scrolling); FlowPoster.tsx decides what fits in it. */
 .flow-stage {
-  /* Takes what the sheet has left; type inside is sized from it (cqh), so a tall TV gets larger type. */
   flex: 1 1 0;
+  min-height: 0;
   container: flow-stage / size;
   display: flex;
   flex-direction: column;
-  min-height: 120px;
+  gap: 12px;
+  overflow: hidden;
 }
 
 .flow-stage-box {
-  height: 100%;
+  flex: none;
   min-width: 0;
   padding-top: 16px;
   border-top: 1px solid rgba(255, 255, 255, 0.16);
   color: var(--text);
+}
+
+/* The compact lyric strip, given a fixed height: it keeps the sung line and lets the lines around it go when short. */
+.flow-stage-strip {
+  flex: none;
+  container: flow-strip / size;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.flow-stage-strip .flow-lyrics {
+  margin-top: 0;
+}
+
+@container flow-strip (max-height: 139px) {
+  .flow-stage-strip .flow-lyrics p:not(.is-now) {
+    display: none;
+  }
+
+  .flow-stage-strip .flow-lyrics p.is-now {
+    padding-right: 120px;
+  }
 }
 
 /* Small capitals that name a block; when it leads somewhere, a chevron nudges on hover. */
@@ -105,7 +173,6 @@
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: rgba(255, 255, 255, 0.62);
-  text-decoration: none;
 }
 
 .flow-kicker svg {
@@ -113,19 +180,20 @@
   transition: transform 200ms var(--swap-ease);
 }
 
-a.flow-kicker:hover {
-  color: var(--text);
+/* ---------- the spread: portrait | artist and tracks | hairline, the record's label ---------- */
+
+/* Its height comes from FlowPoster.tsx (--spread-h); type and portrait are sized from it. */
+.flow-spread {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(200px, 27%);
+  align-items: end;
+  gap: clamp(18px, 3cqw, 40px);
 }
 
-a.flow-kicker:hover svg {
-  transform: translateX(3px);
-}
-
-/* The artist's portrait: round, as tall as the stage lets it be, sharp at that size. */
 .flow-portrait {
   display: block;
   align-self: end;
-  width: min(calc(100cqh - 16px), 280px);
+  width: min(calc(var(--spread-h) - 16px), 260px);
 }
 
 .flow-portrait > span {
@@ -136,10 +204,42 @@ a.flow-kicker:hover svg {
   box-shadow: 0 18px 50px -16px rgba(0, 0, 0, 0.6);
 }
 
+.flow-spread-artist {
+  min-width: 0;
+}
+
+/* The kicker and the name are one link to the artist. */
+.flow-spread-who {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.flow-spread-who:hover .flow-kicker {
+  color: var(--text);
+}
+
+.flow-spread-who:hover .flow-kicker svg,
+.flow-spread-label.is-link:hover .flow-kicker svg {
+  transform: translateX(3px);
+}
+
+.flow-spread-who:hover .flow-spread-name {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.12em;
+}
+
 .flow-spread-name {
-  margin: 2px 0 0;
+  display: block;
+  max-width: 100%;
+  margin-top: 2px;
+  font-size: clamp(26px, min(calc(var(--spread-h) * 0.21), 4.4cqw), 68px);
   font-weight: 800;
-  line-height: 1;
+  line-height: 1.02;
   letter-spacing: -0.035em;
   white-space: nowrap;
   overflow: hidden;
@@ -148,35 +248,18 @@ a.flow-kicker:hover svg {
 
 .flow-spread-line {
   margin: 6px 0 0;
-  font-size: clamp(13px, 5.5cqh, 17px);
+  font-size: clamp(13px, calc(var(--spread-h) * 0.055), 17px);
   color: var(--text-dim);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* ---------- the spread: portrait | artist and tracks | hairline, the record's label ---------- */
-
-.flow-spread {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(190px, 26%);
-  align-items: end;
-  gap: clamp(18px, 3cqw, 40px);
-}
-
-.flow-spread .flow-spread-name {
-  font-size: clamp(26px, min(21cqh, 4.4cqw), 68px);
-}
-
-.flow-spread-artist {
-  min-width: 0;
-}
-
+/* As many cards as fit whole (FlowPoster.tsx counts them); each title gets two full lines. */
 .flow-spread-cards {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
-  margin: clamp(10px, 6cqh, 22px) 0 0;
+  margin: clamp(10px, calc(var(--spread-h) * 0.06), 22px) 0 0;
   padding: 0;
   list-style: none;
 }
@@ -186,7 +269,8 @@ a.flow-kicker:hover svg {
   align-items: center;
   gap: 9px;
   width: 100%;
-  padding: 5px 10px 5px 5px;
+  height: 100%;
+  padding: 6px 10px 6px 6px;
   border-radius: 11px;
   text-align: left;
   color: var(--text);
@@ -208,15 +292,13 @@ a.flow-kicker:hover svg {
   min-width: 0;
 }
 
-.flow-spread-cards b,
-.flow-spread-cards small {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .flow-spread-cards b {
   font-size: 13.5px;
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .flow-spread-cards small {
@@ -224,24 +306,21 @@ a.flow-kicker:hover svg {
   color: var(--text-dim);
 }
 
-/* The museum label: its own column behind a hairline, title in bold, then date, place, length and medium. */
+/* The museum label: its own column behind a hairline, the title in bold, then one fact per row. The whole of it
+   opens the album. */
 .flow-spread-label {
   align-self: stretch;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
   min-width: 0;
-  padding-left: clamp(16px, 2.4cqw, 28px);
+  margin: -6px 0 -6px;
+  padding: 6px 10px 6px clamp(16px, 2.4cqw, 28px);
   border-left: 1px solid rgba(255, 255, 255, 0.16);
-}
-
-.flow-spread-label p {
-  margin: 0;
-  font-size: clamp(13px, 6cqh, 17px);
-  line-height: 1.35;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  border-radius: 0 12px 12px 0;
+  color: var(--text);
+  text-decoration: none;
+  transition: background 160ms ease;
 }
 
 .flow-spread-label .flow-kicker {
@@ -249,36 +328,47 @@ a.flow-kicker:hover svg {
   margin-bottom: auto;
 }
 
-p.flow-spread-label-title {
-  margin-top: 6px;
-  font-size: clamp(16px, 9cqh, 24px);
+.flow-spread-label.is-link:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.flow-spread-label.is-link:hover .flow-kicker {
+  color: var(--text);
+}
+
+.flow-spread-label.is-link:hover .flow-spread-label-title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.flow-spread-label-title {
+  margin: 6px 0 4px;
+  font-size: clamp(16px, calc(var(--spread-h) * 0.09), 24px);
   font-weight: 800;
   line-height: 1.15;
   letter-spacing: -0.015em;
-  white-space: normal;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
-.flow-spread-label-dim {
+.flow-spread-label-row {
+  font-size: clamp(13px, calc(var(--spread-h) * 0.06), 17px);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.flow-spread-label-row:last-child:not(:nth-child(3)) {
   color: var(--text-dim);
-}
-
-@container flow-stage (max-height: 175px) {
-  .flow-spread .flow-spread-line {
-    display: none;
-  }
-
-  p.flow-spread-label-title {
-    -webkit-line-clamp: 1;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .flow-kicker svg,
-  .flow-spread-cards button {
+  .flow-spread-cards button,
+  .flow-spread-label {
     transition: none;
   }
 }
-
