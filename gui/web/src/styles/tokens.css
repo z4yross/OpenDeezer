@@ -80,6 +80,17 @@
   --pad-x: 28px;
   --pad-top: 22px;
   --pad-bottom: 24px;
+  /*
+   * What the screen keeps for itself on each side: a notch, a home indicator,
+   * and in the Android app the status and navigation bars, which the page
+   * runs under. A browser reports its own through env(); the Android shell
+   * sets --shell-inset-* (WebView's env() does not know the system bars).
+   * Both are 0 on a desktop. Rules use these, never env() directly.
+   */
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--shell-inset-top, 0px));
+  --safe-right: max(env(safe-area-inset-right, 0px), var(--shell-inset-right, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--shell-inset-bottom, 0px));
+  --safe-left: max(env(safe-area-inset-left, 0px), var(--shell-inset-left, 0px));
   --gap-x: 16px;
   --gap-y: 18px;
   --topbar-h: 46px;

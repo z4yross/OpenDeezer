@@ -383,7 +383,7 @@ class PlaybackService : Service() {
             MediaButtonReceiver.buildMediaButtonPendingIntent(this, action),
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_logo)
             .setLargeIcon(currentArt(st.artworkUrl))
             .setContentTitle(st.title.ifEmpty { getString(R.string.app_name) })
             .setContentText(st.artist)

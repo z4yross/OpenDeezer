@@ -10,4 +10,13 @@
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
         <item name="android:colorAccent">@color/deezer_purple</item>
     </style>
+
+    <!-- The main window: edge to edge, the page's backdrop behind transparent
+         bars (MainActivity sets the rest in code). The sign-in screen keeps
+         the solid bars of the base theme: it shows Deezer's page, which
+         cannot be told about the insets. -->
+    <style name="Theme.OpenDeezerWeb.EdgeToEdge">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 </resources>

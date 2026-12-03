@@ -22,6 +22,17 @@ use `io.github.z4yross.opendeezer.debug` and sit next to a release install.
   (a free port when that one is taken). It never leaves that origin: other
   links open in the browser. Back is the page's own back; at the first screen
   the app goes to the background and keeps playing.
+- **Edge to edge**: the main window draws behind transparent status and
+  navigation bars. WebView's `env(safe-area-inset-*)` does not report the
+  system bars, so `MainActivity` passes the real insets (bars and cutout, in
+  CSS pixels) to the page as `--shell-inset-top/right/bottom/left` on every
+  inset change and page load; `gui/web/src/styles/tokens.css` folds them into
+  `--safe-*`, which the layout rules use. The keyboard shrinks the web view
+  instead. The sign-in screen keeps solid bars: it shows Deezer's page.
+- **Icon**: the adaptive icon's foreground (`mipmap-*/ic_launcher_foreground.png`)
+  is rasterised from `gui/web/public/icons/icon-maskable-512.png`, because the
+  mark's blur and grain cannot be written as a vector drawable. The themed
+  (monochrome) layer and the notification icon are vectors of the same outline.
 - **Loopback guard**: on Android every app can reach `127.0.0.1`. The engine
   creates a random secret at each start and answers 403 to any request that
   does not carry it in a cookie; only this app's WebView has the cookie.

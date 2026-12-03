@@ -715,8 +715,8 @@
 
 .gp-page.is-party {
   align-items: stretch;
-  padding: max(14px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom))
-    max(10px, env(safe-area-inset-left));
+  padding: max(14px, var(--safe-top)) max(10px, var(--safe-right)) max(10px, var(--safe-bottom))
+    max(10px, var(--safe-left));
 }
 
 .gp {
@@ -940,8 +940,8 @@
 
 @media (max-width: 700px) {
   .pp-solo {
-    padding: max(14px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom))
-      max(10px, env(safe-area-inset-left));
+    padding: max(14px, var(--safe-top)) max(10px, var(--safe-right)) max(10px, var(--safe-bottom))
+      max(10px, var(--safe-left));
   }
 
   .pp-solo > .main-sheet {

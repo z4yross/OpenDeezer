@@ -95,7 +95,9 @@
   grid-template-columns: minmax(0, 1fr) var(--side-w);
   grid-template-rows: var(--topbar-h) minmax(0, 1fr) auto;
   gap: var(--gap-y) var(--gap-x);
-  padding: var(--pad-top) var(--pad-x) var(--pad-bottom);
+  /* The safe sides only count where the page runs under a bar or a notch (a tablet in the Android app). */
+  padding: max(var(--pad-top), var(--safe-top)) max(var(--pad-x), var(--safe-right)) max(var(--pad-bottom), var(--safe-bottom))
+    max(var(--pad-x), var(--safe-left));
 }
 
 .topbar,
@@ -158,8 +160,8 @@
   grid-auto-rows: auto;
   gap: 8px;
   /* The page runs under the notch and the home indicator (viewport-fit=cover); the sheets stay clear of them. */
-  padding: max(14px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom))
-    max(10px, env(safe-area-inset-left));
+  padding: max(14px, var(--safe-top)) max(10px, var(--safe-right)) max(10px, var(--safe-bottom))
+    max(10px, var(--safe-left));
 }
 
 .app[data-bp='mobile'] .sheet {
@@ -795,7 +797,7 @@
     grid-template-columns: auto minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
     gap: 0 8px;
-    padding-top: max(10px, env(safe-area-inset-top));
+    padding-top: max(10px, var(--safe-top));
   }
 
   .app[data-bp='mobile'] .mobile-bar {
@@ -834,8 +836,8 @@
   display: grid;
   justify-items: center;
   align-items: start;
-  padding: max(24px, 19vh, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom))
-    max(16px, env(safe-area-inset-left));
+  padding: max(24px, 19vh, var(--safe-top)) max(16px, var(--safe-right)) max(16px, var(--safe-bottom))
+    max(16px, var(--safe-left));
   overflow-y: auto;
 }
 
@@ -847,14 +849,14 @@
 /* A phone held sideways has no height to give away above the card. */
 @media (max-height: 500px) {
   .solo {
-    padding-top: max(14px, env(safe-area-inset-top));
+    padding-top: max(14px, var(--safe-top));
   }
 }
 
 .solo.is-guest {
   align-items: stretch;
-  padding: max(14px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom))
-    max(10px, env(safe-area-inset-left));
+  padding: max(14px, var(--safe-top)) max(10px, var(--safe-right)) max(10px, var(--safe-bottom))
+    max(10px, var(--safe-left));
 }
 
 /* ---------- scrollbar inside the rounded sheet ---------- */
