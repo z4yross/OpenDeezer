@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConnectDevice, ConnectState, ConnectStatus } from '../api/connect.ts';
-import { followTarget, pickDevice, startsHere } from './oneplayer.ts';
+import { followTarget, holderLine, pickDevice, startsHere, togglesOnHolder } from './oneplayer.ts';
 
 const state = (status: ConnectState['status']): ConnectState => ({
   status, positionMs: 0, durationMs: 1000, volume: 1, repeat: 'off', shuffle: false, queueIndex: 0, queueLength: 3, activeAt: 1,
@@ -40,6 +40,24 @@ test('a start goes to the followed device while it plays, and here otherwise', (
   // Out of reach: this device cannot wait for it.
   assert.equal(startsHere(dev(PHONE, false, state('playing'), false)), true);
   assert.equal(startsHere(null), true);
+});
+
+test('o51: play and pause act on the holder while it can be reached, paused or playing', () => {
+  // The bug: a paused holder counted as "nothing plays", so play moved the session here, where it arrived paused.
+  assert.equal(togglesOnHolder(dev(PHONE, false, state('paused'))), true);
+  assert.equal(togglesOnHolder(dev(PHONE, false, state('playing'))), true);
+  assert.equal(togglesOnHolder(dev(PHONE, false, state('stopped'))), true);
+  // Out of reach: what this device has plays.
+  assert.equal(togglesOnHolder(dev(PHONE, false, state('paused'), false)), false);
+  assert.equal(togglesOnHolder(null), false);
+});
+
+test('the holder line says where the music is', () => {
+  assert.equal(holderLine(dev('Desk', false, state('playing'))), 'Playing on Desk');
+  assert.equal(holderLine(dev('Desk', false, state('loading'))), 'Playing on Desk');
+  assert.equal(holderLine(dev('Desk', false, state('paused'))), 'Paused on Desk');
+  assert.equal(holderLine(dev('Desk', false, null)), 'Paused on Desk');
+  assert.equal(holderLine(dev('Desk', false, state('playing'), false)), 'Reconnecting to Desk…');
 });
 
 test('picking a device moves the session from its holder', () => {

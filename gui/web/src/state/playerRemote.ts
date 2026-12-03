@@ -5,11 +5,12 @@
  * the now-playing view, the mini bar, the seek bar, the volume and the queue
  * are the session's, wherever it plays.
  *
- * While the holder plays, a new start (a track, an album, Flow) goes to it:
- * the group's music stays where it is and gets the new queue. While nothing
- * plays, play and a new start happen here: "play" brings the session over
- * (a hand-over), a new start begins here, and this device holds the session
- * from then on; the other device stays stopped.
+ * Play and pause act on the holder, paused or playing: the session stays on
+ * the device it is on and resumes there, as with Spotify (picking a device in
+ * the list is what moves it). While the holder plays, a new start (a track,
+ * an album, Flow) goes to it too: the group's music stays where it is and
+ * gets the new queue. While nothing plays, a new start begins here, and this
+ * device holds the session from then on; the other device stays stopped.
  *
  * The device's player arrives with the Connect status (pushed by the
  * engine). Controls show their effect at once and hold it until the device
@@ -28,8 +29,8 @@ import { nextAnchor, positionAt, viewOf } from '../api/reduce';
 import type { ApiPlayerState, PlayRequest } from '../api/types';
 import { getTrack } from '../data/catalog';
 import { toTrack, toTracks, wireTrack } from '../data/map';
-import { claimHere, connect, controlledDevice, getConnect, sendCommand, subscribeConnect } from './connect';
-import { startsHere } from './oneplayer';
+import { claimHere, controlledDevice, sendCommand, subscribeConnect } from './connect';
+import { startsHere, togglesOnHolder } from './oneplayer';
 import { notify } from './notice';
 import { getOutputMode } from './output';
 import { setEngineMuted } from './playerLive';
@@ -87,22 +88,6 @@ function startHere(run: (local: PlaybackActions) => void): boolean {
   claimHere();
   run(localBackend());
   return true;
-}
-
-/** Play from here while nothing plays: the session comes over from its holder, at its position. */
-function playHere(): void {
-  const device = controlledDevice();
-  const self = getConnect().status?.devices.find((d) => d.self);
-  if (!device || !self || isMock) {
-    startHere((local) => local.toggle());
-    return;
-  }
-  if (device.online === false) {
-    // Out of reach: what this device has plays (the engine tries the hand-over itself first).
-    startHere((local) => local.toggle());
-    return;
-  }
-  void connect.transfer(device.id, self.id);
 }
 
 /* ---------- following the controlled device ---------- */
@@ -227,7 +212,6 @@ function mirror(device: ConnectDevice): void {
   const playing = holdPlaying ? holdPlaying.value : view.playing;
   const patch: Partial<PlayerState> = {
     ...view,
-    sleep: undefined,
     source: sourceLabel(st.sourceKind),
     status: holdPlaying ? (playing ? 'playing' : 'paused') : view.status,
     playing,
@@ -237,6 +221,8 @@ function mirror(device: ConnectDevice): void {
     repeat: repeatMode !== 'off',
     position: positionAt(anchor, at) / 1000,
   };
+  // The sleep timer is this computer's (playerLive keeps it up to date): the device does not report one.
+  delete patch.sleep;
   // Until the queue is read, the playing track stands for it.
   if (queueIds.length === 0) {
     patch.queue = [view.currentId];
@@ -421,8 +407,8 @@ export const remotePlayer: PlaybackActions = {
   toggle(): void {
     const state = store.get();
     if (!state.currentId) return remotePlayer.play({ kind: 'flow', id: '', label: 'Flow' });
-    // Nothing plays: play here, with the session.
-    if (startsHere(controlledDevice())) return playHere();
+    // The session stays where it is, paused or not; only a device out of reach leaves play to this one.
+    if (!togglesOnHolder(controlledDevice())) return void startHere((local) => local.toggle());
     const playing = !state.playing;
     const at = now();
     holdPlaying = hold(playing);

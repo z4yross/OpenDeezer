@@ -131,6 +131,21 @@ export function otherDevices(status: ConnectStatus | null): ConnectDevice[] {
 /* ---------- the demo group ---------- */
 
 function sample(): ConnectStatus {
+  // `?holder=paused`, `?holder=offline` or `?holder=here`: the demo's other device paused, out of reach, or not
+  // holding the session (the music is on this one), to look at each case.
+  const holder = new URLSearchParams(window.location.search).get('holder') ?? '';
+  const s = sampleGroup();
+  const desk = s.devices[1];
+  if (holder === 'paused' && desk.state) desk.state.status = 'paused';
+  if (holder === 'offline') desk.online = false;
+  if (holder === 'here') {
+    s.active = undefined;
+    if (desk.state) desk.state.status = 'paused';
+  }
+  return s;
+}
+
+function sampleGroup(): ConnectStatus {
   return {
     available: true, enabled: true, running: true, relay: '', relayState: 'off', relayPeers: 0,
     device: { id: '1111111111111111', name: 'Pixel', kind: 'phone' },

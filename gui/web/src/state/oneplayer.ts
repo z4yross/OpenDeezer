@@ -31,6 +31,23 @@ export function startsHere(device: ConnectDevice | null): boolean {
   return device.online === false || !isPlaying(device.state);
 }
 
+/**
+ * Whether play/pause on this window acts on the followed device. It does
+ * whenever that device can be reached, paused or not: as with Spotify, the
+ * session stays on the device it is on and resumes there (o51: moving a
+ * paused session here brought it over paused, and nothing played). Only a
+ * device out of reach leaves play to this one.
+ */
+export function togglesOnHolder(device: ConnectDevice | null): boolean {
+  return !!device && device.online !== false;
+}
+
+/** Where the group's music is, for a small label: "Playing on Desk", "Paused on Desk". */
+export function holderLine(device: ConnectDevice): string {
+  if (device.online === false) return `Reconnecting to ${device.name}…`;
+  return `${isPlaying(device.state) ? 'Playing' : 'Paused'} on ${device.name}`;
+}
+
 /** What picking a device in the list does. */
 export type DevicePick =
   | { kind: 'none' }
