@@ -1,8 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
+import { api, isAbort } from '../api/client';
 import { isMock } from '../api/config';
+import { discordLine, discordSwitchable } from '../data/discord';
+import type { DiscordView } from '../data/discord';
 import { percent } from '../data/format';
-import { source, useResource } from '../data/useResource';
+import { errorText, source, useResource } from '../data/useResource';
+import { notify } from '../state/notice';
 import { Link } from '../router';
 import { Tabs, Toggle } from '../components/bits';
 import { ConnectSetting } from '../components/Connect';
@@ -204,6 +208,56 @@ function EngineDownloads() {
   );
 }
 
+/**
+ * Discord Rich Presence. The switch lives in the engine (discord.json), so it
+ * holds for every window and survives a restart. The demo data keeps it here.
+ */
+function DiscordSetting() {
+  const [view, setView] = useState<DiscordView>(() =>
+    isMock ? { state: 'ready', status: { enabled: true, configured: true } } : { state: 'loading' },
+  );
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (isMock) return;
+    const control = new AbortController();
+    api.discord(control.signal).then(
+      (status) => setView({ state: 'ready', status }),
+      (error: unknown) => {
+        if (!isAbort(error)) setView({ state: 'error', error: errorText(error) });
+      },
+    );
+    return () => control.abort();
+  }, []);
+  const on = view.state === 'ready' && view.status.enabled;
+  const change = (enabled: boolean) => {
+    if (view.state !== 'ready' || saving) return;
+    const before = view.status;
+    // Shown at once; the engine's answer settles it.
+    setView({ state: 'ready', status: { ...before, enabled } });
+    if (isMock) return;
+    setSaving(true);
+    api
+      .setDiscord(enabled)
+      .then(
+        (status) => setView({ state: 'ready', status }),
+        (error: unknown) => {
+          setView({ state: 'ready', status: before });
+          notify(`Discord: ${errorText(error)}`);
+        },
+      )
+      .finally(() => setSaving(false));
+  };
+  return (
+    <div className="setting">
+      <div>
+        <b>Show on Discord</b>
+        <small>{discordLine(view)}</small>
+      </div>
+      {discordSwitchable(view) && <Toggle label="Show on Discord" on={on} onChange={change} />}
+    </div>
+  );
+}
+
 function Account() {
   const account = useSession((s) => s.auth?.account ?? null);
   const [leaving, setLeaving] = useState(false);
@@ -222,6 +276,7 @@ function Account() {
         </div>
         <ProfileSetting />
         <ConnectSetting />
+        <DiscordSetting />
       </div>
     );
   }
@@ -248,6 +303,7 @@ function Account() {
       </div>
       <ProfileSetting />
       <ConnectSetting />
+      <DiscordSetting />
     </div>
   );
 }

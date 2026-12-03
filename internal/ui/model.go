@@ -305,6 +305,10 @@ func (m *Model) publishDiscord() {
 		ds.Artist = t.ArtistLine()
 		ds.Album = t.AlbumName
 		ds.DurationMS = t.DurationMS
+		ds.CoverURL = deezer.LargeArtworkURL(t.ArtworkURL)
+		if !m.episodeMode {
+			ds.TrackID = t.ID // episodes get no "Open in Deezer" track link
+		}
 	}
 	ds.PositionMS = m.player.PositionMS()
 	m.discord.Update(ds)
@@ -406,6 +410,10 @@ func (m *Model) publishControl() {
 	}
 	if t, ok := m.q.Current(); ok {
 		st.Track = ctrlTrack(t)
+		st.Track.Kind = control.KindTrack
+		if m.episodeMode {
+			st.Track.Kind = control.KindEpisode
+		}
 	}
 	st.PositionMS = m.player.PositionMS()
 	st.DurationMS = m.player.DurationMS()

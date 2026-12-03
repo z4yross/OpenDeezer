@@ -730,6 +730,8 @@ func (h *Handler) routes() {
 		}
 		return e.EQ()
 	})
+	h.handle("GET /api/discord", h.discordGet)
+	h.handle("PATCH /api/discord", h.discordPatch)
 
 	// ---- Connect: the owner's other devices (connect.go; the web host
 	// serves these to the desktop UI only) ----

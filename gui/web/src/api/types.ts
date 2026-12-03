@@ -306,6 +306,13 @@ export interface ApiEqPatch {
   band?: { index: number; gainDb: number };
 }
 
+/** GET/PATCH /api/discord: the Discord Rich Presence switch (desktop UI only). */
+export interface ApiDiscord {
+  enabled: boolean;
+  /** A Discord application id is known; without one nothing is shown on Discord. */
+  configured: boolean;
+}
+
 /* ---------- web sessions and the remote ---------- */
 
 /** POST /api/sse-ticket: single use, 30 s. Every client needs one per stream connection, the desktop UI included. */

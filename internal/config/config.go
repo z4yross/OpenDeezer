@@ -5,6 +5,8 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -316,14 +318,82 @@ func SaveMedia(m Media) error {
 	return writeFile("media.json", string(b))
 }
 
+// defaultDiscordAppID is the Discord application id used for Rich Presence when
+// neither $OPENDEEZER_DISCORD_APP_ID nor discord-app-id.txt names one: the
+// OpenDeezer Discord application, whose "opendeezer" art asset is the fallback
+// presence image. A build can replace it with
+//
+//	-ldflags "-X github.com/Cycl0o0/OpenDeezer/v3/internal/config.defaultDiscordAppID=<id>"
+//
+// (an empty value turns the built-in default off). It is a var, not a const,
+// because -X can only set package-level string vars.
+var defaultDiscordAppID = "1578073374792486912"
+
 // LoadDiscordAppID returns the Discord application id for Rich Presence, from
-// $OPENDEEZER_DISCORD_APP_ID or ~/.config/opendeezer/discord-app-id.txt. Empty
-// disables the feature.
+// $OPENDEEZER_DISCORD_APP_ID, else ~/.config/opendeezer/discord-app-id.txt,
+// else the build-time defaultDiscordAppID. Empty disables the feature.
 func LoadDiscordAppID() string {
 	if v := strings.TrimSpace(os.Getenv("OPENDEEZER_DISCORD_APP_ID")); v != "" {
 		return v
 	}
-	return readFile("discord-app-id.txt")
+	if v := readFile("discord-app-id.txt"); v != "" {
+		return v
+	}
+	return strings.TrimSpace(defaultDiscordAppID)
+}
+
+// DiscordSettings is the persisted Discord Rich Presence switch (discord.json
+// in the config dir), shared by every client like EQ.
+type DiscordSettings struct {
+	// Enabled publishes the now-playing track to Discord. A missing file
+	// means enabled, so presence works out of the box; see LoadDiscordSettings.
+	Enabled bool `json:"enabled"`
+}
+
+// LoadDiscordSettings reads discord.json (config dir, then ~/.config/opendeezer
+// like readFile). No file anywhere: enabled. A file that exists but cannot be
+// read or parsed, or has no boolean "enabled" (a truncated write, a hand edit):
+// disabled, so a damaged switch never publishes what the owner turned off.
+func LoadDiscordSettings() DiscordSettings {
+	for _, dir := range configDirs() {
+		b, err := os.ReadFile(filepath.Join(dir, "discord.json"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return DiscordSettings{Enabled: false}
+		}
+		var v struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if err := json.Unmarshal(b, &v); err != nil || v.Enabled == nil {
+			return DiscordSettings{Enabled: false}
+		}
+		return DiscordSettings{Enabled: *v.Enabled}
+	}
+	return DiscordSettings{Enabled: true}
+}
+
+// configDirs are the directories readFile looks in, in order.
+func configDirs() []string {
+	var dirs []string
+	if dir, err := Dir(); err == nil {
+		dirs = append(dirs, dir)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(home, ".config", "opendeezer"))
+	}
+	return dirs
+}
+
+// SaveDiscordSettings writes discord.json to the config dir, atomically
+// (writeFile: temp file + rename), so a reader never sees a torn file.
+func SaveDiscordSettings(d DiscordSettings) error {
+	b, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	return writeFile("discord.json", string(b))
 }
 
 // LoadLanguage returns the persisted UI language code (e.g. "fr", "zh"), from
