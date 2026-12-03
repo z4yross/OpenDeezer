@@ -92,24 +92,6 @@
   }
 }
 
-/* A phone: the whole title cross-fades, two layers only, and the backdrop keeps its painting to itself
-   (see Backdrop.tsx for why the rows do not slide there). */
-.backdrop.is-phone {
-  contain: strict;
-  isolation: isolate;
-}
-
-.backdrop-set.is-entering {
-  animation: backdrop-fade 450ms ease-out both;
-  will-change: opacity;
-}
-
-/* The old title starts to go a little after the new one starts to come, so the two never thin out together. */
-.backdrop-set.is-leaving {
-  animation: backdrop-fade 450ms 150ms ease-in reverse both;
-  will-change: opacity;
-}
-
 /* Without motion the titles cross-fade in place: the old one stays until the new one is there. */
 @media (prefers-reduced-motion: reduce) {
   .backdrop-word.is-entering {
@@ -125,6 +107,44 @@
   from {
     opacity: 0;
   }
+}
+
+/* ---------- phone stand-ins for GPU-heavy effects (phoneFx.ts, ticket o63) ----------
+   The Android app's WebView flickers while the backdrop letters move. Each rule below replaces one effect that
+   the GPU redoes on every frame over the moving letters; the flags in phoneFx.ts switch them on and off. */
+
+/* A tinted fill, nearly opaque, instead of blurring the moving letters live. */
+html[data-phone-fx~='glass'] .sheet {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: color-mix(in srgb, var(--ink-3) var(--glass-tint), rgba(12, 12, 20, 0.95));
+  /* The blur made each sheet a stacking context; the blurred cover inside (z-index: -1) relies on that. */
+  isolation: isolate;
+}
+
+html[data-phone-fx~='glass'] .flow-mobile-sleeve .ver-pill {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: rgba(12, 12, 20, 0.72);
+}
+
+/* No ink blobs blended over the letters: they keep their own flat colours. */
+html[data-phone-fx~='blend'] .backdrop::before {
+  display: none;
+}
+
+/* The cover's colours arrive at once: one repaint instead of one per frame for 900ms. */
+html[data-phone-fx~='inks'] {
+  transition: none;
+}
+
+/* The blurred cover behind the Flow sheet swaps at once. */
+html[data-phone-fx~='bleed'] .flow-mobile-bleed-layer.is-in {
+  animation-duration: 1ms;
+}
+
+html[data-phone-fx~='grain'] .backdrop::after {
+  display: none;
 }
 
 /* ---------- glass ---------- */

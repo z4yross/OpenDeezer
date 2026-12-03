@@ -29,6 +29,7 @@ import { Settings } from './screens/Settings';
 import { TunedOut } from './screens/TunedOut';
 import { player, useCurrentTrack, usePlayer } from './state/player';
 import { useSession } from './state/session';
+import { applyPhoneFx } from './phoneFx';
 
 const loginBackdrop: BackdropContent = {
   id: 'login',
@@ -143,6 +144,8 @@ function useGlobalKeys(route: Route, mobile: boolean): void {
 export function App() {
   const route = useRoute();
   const bp = useBreakpoint();
+  // The phone layout swaps a few GPU-heavy effects for cheaper ones (see phoneFx.ts).
+  useEffect(() => applyPhoneFx(bp === 'mobile'), [bp]);
   const track = useCurrentTrack();
   const playing = usePlayer((s) => s.playing);
   const phase = useSession((s) => s.phase);
@@ -264,7 +267,7 @@ export function App() {
 
   return (
     <ShellContext.Provider value={shell}>
-      <Backdrop content={trackBackdrop} phone={bp === 'mobile'} />
+      <Backdrop content={trackBackdrop} />
       <div className="app" data-bp={bp} data-screen={screen.name}>
         {bp !== 'mobile' && <TopBar route={route} />}
 
