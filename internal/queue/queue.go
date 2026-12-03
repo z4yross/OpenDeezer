@@ -413,6 +413,19 @@ func (q *Queue) Replace(i int, t deezer.Track) bool {
 	return true
 }
 
+// ReplaceCurrent puts t in place of the current track, provided the current
+// track is still oldID (a caller that looked the replacement up without the
+// lock passes what it saw), and reports whether it did. Like Replace it
+// leaves the cursor, history, shuffle cycle, source and generation alone:
+// the rest of the queue and what comes next are unchanged.
+func (q *Queue) ReplaceCurrent(oldID string, t deezer.Track) bool {
+	cur, ok := q.Current()
+	if !ok || oldID == "" || cur.ID != oldID || t.ID == "" {
+		return false
+	}
+	return q.Replace(q.index, t)
+}
+
 // Move relocates the track at i to position j, reporting whether it did. The
 // cursor, history and shuffle cycle all follow the tracks they referenced, so
 // reordering never changes what's playing or what Prev retraces to.
