@@ -62,7 +62,7 @@ func TestBootstrapWaitsForStartup(t *testing.T) {
 	close(a.ready)
 	select {
 	case body := <-got:
-		if !strings.Contains(body, `location.replace("http://127.0.0.1:7655/")`) || strings.Contains(body, "http-equiv") {
+		if !strings.Contains(body, `location.replace("http://127.0.0.1:7655/")`) || strings.Contains(body, "http-equiv") || !strings.Contains(body, `id="splash"`) {
 			t.Fatalf("page after startup: %s", body)
 		}
 	case <-time.After(3 * time.Second):
@@ -78,12 +78,12 @@ func TestBootstrapWaitsForStartup(t *testing.T) {
 	}
 
 	// Still starting (the wait timed out): the page asks again by itself.
-	if page := b.bootstrapPage(); !strings.Contains(page, `http-equiv="refresh"`) || !strings.Contains(page, "Starting") {
+	if page := b.bootstrapPage(); !strings.Contains(page, `http-equiv="refresh"`) || !strings.Contains(page, "Starting") || !strings.Contains(page, `id="splash"`) {
 		t.Fatalf("page while starting: %s", page)
 	}
 	// An error is shown, escaped, and does not reload.
 	b.startErr.Store("Invalid command line: <b>bad</b>")
-	if page := b.bootstrapPage(); strings.Contains(page, "http-equiv") || !strings.Contains(page, "&lt;b&gt;bad&lt;/b&gt;") {
+	if page := b.bootstrapPage(); strings.Contains(page, "http-equiv") || !strings.Contains(page, "&lt;b&gt;bad&lt;/b&gt;") || strings.Contains(page, `id="splash"`) {
 		t.Fatalf("error page: %s", page)
 	}
 
