@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 import random
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -33,6 +33,9 @@ from .const import (
     SSE_UNSUPPORTED_RETRY,
 )
 
+if TYPE_CHECKING:
+    from .ambient import AmbientController
+
 type OpenDeezerConfigEntry = ConfigEntry[OpenDeezerCoordinator]
 
 # PlayerState fields that change every second and are tracked separately (or
@@ -53,11 +56,32 @@ class OpenDeezerData:
     position_at: datetime | None = None
     queue_index: int = -1
     queue_length: int = 0
+    # AmbientStatus ``{"enabled", "trackId", "inks"}``; None while the engine
+    # has not reported one (an engine without the ambient lights switch).
+    ambient: Mapping[str, Any] | None = None
 
     @property
     def state(self) -> str:
         """Return the engine player state."""
         return str(self.player.get("state") or "stopped")
+
+    @property
+    def ambient_supported(self) -> bool:
+        """Return whether the engine has the ambient lights switch."""
+        return self.ambient is not None
+
+    @property
+    def ambient_enabled(self) -> bool:
+        """Return the engine's ambient lights switch."""
+        return bool(self.ambient and self.ambient.get("enabled"))
+
+    @property
+    def ambient_inks(self) -> tuple[str, ...]:
+        """Return the inks of the playing cover, ``()`` while there are none."""
+        inks = self.ambient.get("inks") if self.ambient else None
+        if not isinstance(inks, list):
+            return ()
+        return tuple(ink for ink in inks if isinstance(ink, str))
 
     @property
     def track(self) -> Mapping[str, Any] | None:
@@ -135,6 +159,11 @@ def reduce_queue(prev: OpenDeezerData, queue: Mapping[str, Any]) -> OpenDeezerDa
     )
 
 
+def reduce_ambient(prev: OpenDeezerData, ambient: Mapping[str, Any]) -> OpenDeezerData:
+    """Apply an AmbientStatus."""
+    return replace(prev, ambient=dict(ambient))
+
+
 def reduce_event(
     prev: OpenDeezerData, event: str, payload: Any, now: datetime
 ) -> OpenDeezerData:
@@ -147,6 +176,8 @@ def reduce_event(
         return reduce_auth(prev, payload)
     if event == "queue":
         return reduce_queue(prev, payload)
+    if event == "ambient":
+        return reduce_ambient(prev, payload)
     return prev
 
 
@@ -156,7 +187,7 @@ def reduce_document(
     """Apply the GET /api/state document."""
     data = prev
     # The queue goes first: PlayerState carries its own queueIndex/queueLength.
-    for key in ("auth", "queue", "state"):
+    for key in ("auth", "queue", "state", "ambient"):
         data = reduce_event(data, key, doc.get(key), now)
     return data
 
@@ -187,6 +218,8 @@ class OpenDeezerCoordinator(DataUpdateCoordinator[OpenDeezerData]):
         self.push_reconnects = 0
         self._etag: str | None = None
         self._push_task: asyncio.Task[None] | None = None
+        # The ambient lights controller (ambient.py), set once set up.
+        self.ambient: AmbientController | None = None
 
     async def _async_setup(self) -> None:
         """Fetch what does not change while running."""
@@ -228,6 +261,11 @@ class OpenDeezerCoordinator(DataUpdateCoordinator[OpenDeezerData]):
         updated = reduce_event(current, event.event, event.data, dt_util.utcnow())
         if updated != current or not self.last_update_success:
             self.async_set_updated_data(updated)
+
+    def async_apply_ambient(self, status: Mapping[str, Any]) -> None:
+        """Apply the AmbientStatus a switch command answered with."""
+        if status:
+            self.async_apply_event(SseEvent("ambient", status))
 
     def async_apply_player_state(self, state: Mapping[str, Any]) -> None:
         """Apply the PlayerState a player command answered with."""

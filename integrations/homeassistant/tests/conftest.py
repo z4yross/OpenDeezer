@@ -66,12 +66,17 @@ AUTH = {
 }
 
 
+INKS = ["#ff5a36", "#3d39e0", "#ffb347"]
+AMBIENT_OFF: dict[str, Any] = {"enabled": False, "trackId": "", "inks": []}
+
+
 def state_document(**player: Any) -> dict[str, Any]:
     """Return a GET /api/state document."""
     return {
         "auth": deepcopy(AUTH),
         "queue": {"version": 3, "index": 0, "tracks": [TRACK, TRACK2]},
         "state": {**deepcopy(PLAYER_STATE), **player},
+        "ambient": deepcopy(AMBIENT_OFF),
     }
 
 
@@ -120,6 +125,19 @@ class FakeClient:
         self._check("state")
         self.calls.append(("state", etag))
         return deepcopy(self.document), "etag-1"
+
+    async def async_get_ambient(self) -> dict:
+        self._check("ambient")
+        return deepcopy(self.document.get("ambient") or {})
+
+    async def async_set_ambient(self, enabled: bool) -> dict:
+        self._check("ambient")
+        self.calls.append(("set_ambient", enabled))
+        ambient = self.document.setdefault("ambient", deepcopy(AMBIENT_OFF))
+        ambient["enabled"] = enabled
+        ambient["inks"] = list(INKS) if enabled else []
+        ambient["trackId"] = "101" if enabled else ""
+        return deepcopy(ambient)
 
     async def async_player_command(self, command: str, body: Any = None) -> dict:
         self._check("player")

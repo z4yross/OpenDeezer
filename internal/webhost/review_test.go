@@ -95,6 +95,52 @@ func TestEventStreamCaps(t *testing.T) {
 	}
 }
 
+// The token list says which integration is following the player right now
+// (an open event stream), so the desktop UI can tell whether Home Assistant
+// is there to drive the ambient lights.
+func TestTokenListConnected(t *testing.T) {
+	s, _ := newStreamServer(t, nil)
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	id, secret := mintToken(t, s, "Home Assistant")
+	mintToken(t, s, "idle")
+	connected := func() map[string]bool {
+		out := map[string]bool{}
+		r := exec(t, s, local("GET", "/api/remote/tokens", ""))
+		for _, tk := range r.body["tokens"].([]any) {
+			m := tk.(map[string]any)
+			on, ok := m["connected"].(bool)
+			if !ok {
+				t.Fatalf("token without connected: %v", m)
+			}
+			out[m["id"].(string)] = on
+		}
+		return out
+	}
+	for tid, on := range connected() {
+		if on {
+			t.Fatalf("%s connected before any stream", tid)
+		}
+	}
+	streamCtx, closeStream := context.WithCancel(ctx)
+	if resp, _ := openStream(t, streamCtx, ts.URL+"/api/events", secret); resp.StatusCode != 200 {
+		t.Fatalf("stream: %d", resp.StatusCode)
+	}
+	got := connected()
+	if !got[id] || len(got) != 2 {
+		t.Fatalf("with a stream open: %v", got)
+	}
+	for tid, on := range got {
+		if tid != id && on {
+			t.Fatalf("the idle token shows connected: %v", got)
+		}
+	}
+	closeStream()
+	waitFor(t, "the closed stream to count", func() bool { return !connected()[id] })
+}
+
 func tokenIDOf(t *testing.T, s *Server, token string) string {
 	t.Helper()
 	return exec(t, s, call{method: "GET", path: "/api/session", token: token}).str("tokenId")

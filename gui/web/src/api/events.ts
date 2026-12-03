@@ -9,7 +9,7 @@ import { ApiError, api, http, isAbort } from './client';
 import { backoffDelay, createSseParser, queueChanged, retryDelay } from './sse';
 import type { SseEvent } from './sse';
 import type { ConnectStatus } from './connect';
-import type { ApiPlayerState, ApiQueue, ApiSnapshot, AuthStatus } from './types';
+import type { ApiAmbient, ApiPlayerState, ApiQueue, ApiSnapshot, AuthStatus } from './types';
 
 /** stream: events are arriving. polling: the fallback is working. down: neither answers. */
 export type Link = 'stream' | 'polling' | 'down';
@@ -22,6 +22,8 @@ export interface EventHandlers {
   onLink(link: Link): void;
   /** The owner's devices (Connect), pushed by an engine that has them, to the computer's own window only. */
   onConnect?(status: ConnectStatus): void;
+  /** The ambient lights switch and inks, from an engine that has them. */
+  onAmbient?(status: ApiAmbient): void;
 }
 
 /** Stream attempts that may fail in a row before polling takes over. */
@@ -164,6 +166,7 @@ export function followEngine(handlers: EventHandlers): () => void {
       else if (event === 'queue') queue(body as ApiQueue);
       else if (event === 'state') handlers.onState(body as ApiPlayerState);
       else if (event === 'connect') handlers.onConnect?.(body as ConnectStatus);
+      else if (event === 'ambient') handlers.onAmbient?.(body as ApiAmbient);
     });
   }
 
@@ -185,6 +188,7 @@ export function followEngine(handlers: EventHandlers): () => void {
           handlers.onAuth(body.auth);
           queue(body.queue);
           handlers.onState(body.state);
+          if (body.ambient) handlers.onAmbient?.(body.ambient);
         }
         await sleep(POLL_MS, stop.signal);
       } catch (error) {

@@ -634,6 +634,10 @@ var (
 		"GET /api/auth/status",
 		"GET /api/settings",
 		"GET /api/version",
+		// the ambient lights switch: the integration that drives the lights
+		// mirrors it both ways (it changes nothing but the colours published)
+		"GET /api/ambient",
+		"PATCH /api/ambient",
 		// player and queue control
 		"POST /api/player/play",
 		"POST /api/player/pause",
@@ -827,7 +831,20 @@ func (s *Server) handleTokenList(_ *http.Request, id websession.Identity) (any, 
 	if err := localOnly(id); err != nil {
 		return nil, err
 	}
-	return map[string]any{"tokens": s.tokens.list()}, nil
+	type listed struct {
+		TokenInfo
+		// Connected: the token holds an event stream open right now (the
+		// integration is running and following the player).
+		Connected bool `json:"connected"`
+	}
+	infos := s.tokens.list()
+	out := make([]listed, 0, len(infos))
+	s.mu.Lock()
+	for _, t := range infos {
+		out = append(out, listed{TokenInfo: t, Connected: s.eventsBy[streamKey(websession.Identity{TokenID: t.ID})] > 0})
+	}
+	s.mu.Unlock()
+	return map[string]any{"tokens": out}, nil
 }
 
 func (s *Server) handleTokenMint(r *http.Request, id websession.Identity) (any, error) {

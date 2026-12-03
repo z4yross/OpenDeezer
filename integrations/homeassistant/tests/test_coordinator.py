@@ -51,6 +51,22 @@ def test_reduce_document() -> None:
     assert "positionMs" not in data.player and "sleep" not in data.player
 
 
+def test_reduce_ambient() -> None:
+    data = reduce_document(OpenDeezerData(), state_document(), T0)
+    assert data.ambient_supported and not data.ambient_enabled
+    assert data.ambient_inks == ()
+    on = {"enabled": True, "trackId": "101", "inks": ["#ff5a36", 3, "#3d39e0"]}
+    data = reduce_event(data, "ambient", on, T0)
+    assert data.ambient_enabled
+    assert data.ambient_inks == ("#ff5a36", "#3d39e0")
+    assert reduce_event(data, "ambient", on, T0) == data
+    # An engine without the switch sends no "ambient" at all.
+    doc = state_document()
+    del doc["ambient"]
+    old = reduce_document(OpenDeezerData(), doc, T0)
+    assert not old.ambient_supported and not old.ambient_enabled
+
+
 def test_position_anchor_is_stable_while_playing() -> None:
     """The 1 s position tick must not produce a new snapshot."""
     data = reduce_event(OpenDeezerData(), "state", PLAYER_STATE, T0)

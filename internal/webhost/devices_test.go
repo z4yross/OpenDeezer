@@ -102,7 +102,7 @@ var deviceNever = []string{
 	"GET /api/auth/web-login", "POST /api/auth/web-login", "DELETE /api/auth/web-login",
 	"GET /api/auth/profiles", "POST /api/auth/profile",
 	"PATCH /api/settings", "GET /api/eq", "PATCH /api/eq", "GET /api/audio/devices",
-	"GET /api/discord", "PATCH /api/discord",
+	"GET /api/discord", "PATCH /api/discord", "GET /api/ambient", "PATCH /api/ambient",
 	"GET /api/mixes", "POST /api/mixes", "PUT /api/mixes/m1", "DELETE /api/mixes/m1", "PATCH /api/mixes/profiles/5",
 	"GET /api/private", "PUT /api/private",
 	"GET /api/spotify/import", "POST /api/spotify/import", "DELETE /api/spotify/import", "GET /api/spotify/callback",

@@ -11,6 +11,7 @@ import { clearToken, getToken, saveToken } from '../api/token';
 import { linkKey, linkWasStale, spendLink } from '../entry';
 import type { Link } from '../api/events';
 import type { AuthStatus, LoginErrorKind, SessionInfo } from '../api/types';
+import { applyAmbientStatus } from './ambient';
 import { restoreOutput } from './player';
 import { applyConnectStatus } from './connect';
 import { applyQueue, applyState, clearAccountData, loadAccountData } from './playerLive';
@@ -173,6 +174,7 @@ async function connect(quiet = false): Promise<void> {
     applyQueue(snapshot.queue, true);
     applyState(snapshot.state);
     applyAuth(snapshot.auth);
+    if (snapshot.ambient) applyAmbientStatus(snapshot.ambient);
     set({ phase: 'ready', outside: 'none', retryAt: 0 });
     // A browser left on "play here" goes back to it (paused: sound needs a tap).
     restoreOutput();
@@ -183,6 +185,7 @@ async function connect(quiet = false): Promise<void> {
       onQueue: applyQueue,
       onState: applyState,
       onConnect: applyConnectStatus,
+      onAmbient: applyAmbientStatus,
       onLink: (link) => (link === 'down' ? lost() : set({ link })),
     });
   } catch (error) {

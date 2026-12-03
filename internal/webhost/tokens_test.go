@@ -590,6 +590,10 @@ var apiRoutes = []struct {
 	// Discord Rich Presence is the owner's profile: the host's alone.
 	{"GET", "/api/discord", false, false},
 	{"PATCH", "/api/discord", false, false},
+	// Ambient lights: the integration that drives the lights mirrors the
+	// switch both ways.
+	{"GET", "/api/ambient", true, false},
+	{"PATCH", "/api/ambient", true, false},
 	{"GET", "/api/version", true, false},
 	{"GET", "/api/update", false, false},
 	// The varied Flow, private mode and the Spotify import are the owner's:
