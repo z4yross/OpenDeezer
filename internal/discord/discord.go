@@ -50,6 +50,10 @@ type Presence interface {
 	Close()
 }
 
+// statusDisplayDetails makes Discord's short status line use the activity's
+// details field (the song title) instead of the application name.
+const statusDisplayDetails = 2
+
 // IPC opcodes.
 const (
 	opHandshake int32 = 0
@@ -327,6 +331,9 @@ func (r *richPresence) activityFrame(s State) []byte {
 	act := map[string]any{
 		"type":    2, // Listening
 		"details": pad2(trim(s.Title, 128)),
+		// Show the song title, not the app name, in the short status line
+		// (member list, profile): "Listening to <title>".
+		"status_display_type": statusDisplayDetails,
 		"assets": map[string]any{
 			"large_image": largeImage(s.CoverURL),
 			"large_text":  pad2(trim(firstNonEmpty(s.Album, "OpenDeezer"), 128)),

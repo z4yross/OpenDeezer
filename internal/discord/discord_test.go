@@ -35,6 +35,7 @@ func TestActivityFramePlaying(t *testing.T) {
 			PID      int `json:"pid"`
 			Activity struct {
 				Type       int            `json:"type"`
+				StatusDisp int            `json:"status_display_type"`
 				Details    string         `json:"details"`
 				State      string         `json:"state"`
 				Timestamps map[string]any `json:"timestamps"`
@@ -49,7 +50,7 @@ func TestActivityFramePlaying(t *testing.T) {
 		t.Fatalf("cmd/pid wrong: %+v", p)
 	}
 	a := p.Args.Activity
-	if a.Type != 2 || a.Details != "Song" || a.State != "by Artist" {
+	if a.Type != 2 || a.Details != "Song" || a.State != "by Artist" || a.StatusDisp != statusDisplayDetails {
 		t.Fatalf("activity wrong: %+v", a)
 	}
 	if a.Timestamps["start"] == nil || a.Timestamps["end"] == nil {
