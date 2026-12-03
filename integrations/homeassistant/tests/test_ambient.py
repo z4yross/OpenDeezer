@@ -7,6 +7,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import (
@@ -16,7 +17,7 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.opendeezer.ambient import ink_to_rgb, spread
-from custom_components.opendeezer.api import SseEvent
+from custom_components.opendeezer.api import OpenDeezerConnectionError, SseEvent
 from custom_components.opendeezer.const import (
     CONF_AMBIENT_LIGHTS,
     CONF_AMBIENT_TRANSITION,
@@ -311,3 +312,114 @@ async def test_options_pick_colour_lights(
         CONF_AMBIENT_TURN_ON: True,
         CONF_AMBIENT_TRANSITION: 4.0,
     }
+
+
+async def test_a_light_back_later_is_saved_before_it_is_coloured(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_client: FakeClient,
+    services: dict[str, list[ServiceCall]],
+    lights: None,
+) -> None:
+    hass.states.async_set("light.shelf", "unavailable", {})
+    await _setup(hass, config_entry)
+    scene = f"scene.opendeezer_ambient_{config_entry.entry_id.lower()}"
+    await _push(hass, fake_client, _ambient(True, INKS))
+    assert services["create"][0].data["snapshot_entities"] == [
+        "light.sofa",
+        "light.desk",
+    ]
+    assert "light.shelf" not in _colours(services["light_on"])
+
+    # Back: saved in a scene of its own first, then coloured.
+    hass.states.async_set("light.shelf", "on", {"supported_color_modes": ["xy"]})
+    calls = len(services["light_on"])
+    await _push(hass, fake_client, _ambient(True, OTHER_INKS, "102"))
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=3))
+    await settle(hass)
+    assert services["create"][1].data == {
+        "scene_id": scene.removeprefix("scene.") + "_2",
+        "snapshot_entities": ["light.shelf"],
+    }
+    assert _colours(services["light_on"][calls:])["light.shelf"] == ink_to_rgb(
+        OTHER_INKS[2]
+    )
+
+    # Off: both scenes are put back.
+    await _push(hass, fake_client, _ambient(False, []))
+    assert [c.data["entity_id"] for c in services["scene_on"]] == [
+        scene,
+        scene + "_2",
+    ]
+
+
+async def test_no_snapshot_no_colours(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_client: FakeClient,
+    lights: None,
+) -> None:
+    def refuse(call: ServiceCall) -> None:
+        raise HomeAssistantError("no scenes here")
+
+    hass.services.async_register("scene", "create", refuse)
+    light_on = async_mock_service(hass, "light", "turn_on")
+    await _setup(hass, config_entry)
+    await _push(hass, fake_client, _ambient(True, INKS))
+    # A light that could not be saved could not be put back: it is left alone.
+    assert light_on == []
+
+
+async def test_other_options_keep_the_snapshot(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_client: FakeClient,
+    services: dict[str, list[ServiceCall]],
+    lights: None,
+) -> None:
+    await _setup(hass, config_entry)
+    await _push(hass, fake_client, _ambient(True, INKS))
+    calls = len(services["light_on"])
+    hass.config_entries.async_update_entry(
+        config_entry,
+        options={**config_entry.options, CONF_AMBIENT_TRANSITION: 5.0},
+    )
+    await settle(hass)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=3))
+    await settle(hass)
+    assert services["scene_on"] == []
+    assert len(services["create"]) == 1
+    # The colours are sent again with the new transition.
+    assert services["light_on"][calls:]
+    assert all(c.data["transition"] == 5.0 for c in services["light_on"][calls:])
+
+
+async def test_lights_are_put_back_when_the_engine_is_gone(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_client: FakeClient,
+    services: dict[str, list[ServiceCall]],
+    lights: None,
+) -> None:
+    await _setup(hass, config_entry)
+    await _push(hass, fake_client, _ambient(True, INKS))
+    coordinator = config_entry.runtime_data
+    fake_client.errors["state"] = OpenDeezerConnectionError("gone")
+    await coordinator.async_refresh()
+    await settle(hass)
+    assert not coordinator.last_update_success
+    # A short outage changes nothing.
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=60))
+    await settle(hass)
+    assert services["scene_on"] == []
+    # Two minutes: the lights are put back.
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=125))
+    await settle(hass)
+    assert len(services["scene_on"]) == 1
+
+    # The engine is back, still on: the lights are saved and coloured again.
+    del fake_client.errors["state"]
+    fake_client.document["ambient"] = {"enabled": True, "trackId": "101", "inks": INKS}
+    await coordinator.async_refresh()
+    await settle(hass)
+    assert len(services["create"]) == 2

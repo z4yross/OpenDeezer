@@ -25,6 +25,8 @@ MAX_AMBIENT_TRANSITION: Final = 30.0
 # At most one colour change of the lights in this many seconds; a newer
 # colour waits and replaces any older one still waiting.
 AMBIENT_MIN_INTERVAL: Final = 2.0
+# The lights are put back when the engine has not answered for this long.
+AMBIENT_ENGINE_LOST_AFTER: Final = 120.0
 
 QUALITY_DEFAULT: Final = "default"
 STREAM_QUALITIES: Final = (QUALITY_DEFAULT, "mp3_128", "mp3_320", "flac")

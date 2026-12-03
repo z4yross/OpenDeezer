@@ -137,17 +137,20 @@ While it is on:
 
 Before the first colour, the integration saves the chosen lights as they are
 (`scene.create` with `snapshot_entities`, a scene named
-`scene.opendeezer_ambient_<entry id>`). When the switch goes off, or the
-integration is unloaded, that scene is applied, so the lights go back to
-their colour, brightness and on/off state, and then removed. Changing the
-chosen lights while it is on puts the old ones back first.
+`scene.opendeezer_ambient_<entry id>`). A light that is unavailable then is
+saved in a scene of its own (`..._2`, `..._3`) once it is back, before it gets
+a colour; a light that could not be saved is never coloured. When the switch
+goes off, the integration is unloaded, or OpenDeezer has not answered for two
+minutes (the PC was shut down), those scenes are applied, so the lights go
+back to their colour, brightness and on/off state, and then removed. When
+OpenDeezer answers again with the switch still on, the lights follow again.
+Changing the chosen lights while it is on puts the old ones back first; other
+options apply with the next colours.
 
 Limits: the saved state lives in memory. If Home Assistant restarts while
 ambient lights are on, the lights are saved again as they are then (already
-coloured), so switching off afterwards leaves them that way. The colours come
-from the PC: with OpenDeezer closed or unreachable the lights keep the last
-colours. The switch is unavailable with an OpenDeezer version that does not
-have ambient lights.
+coloured), so switching off afterwards leaves them that way. The switch is
+unavailable with an OpenDeezer version that does not have ambient lights.
 
 ### Options
 

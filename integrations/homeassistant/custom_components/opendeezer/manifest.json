@@ -1,6 +1,7 @@
 {
   "domain": "opendeezer",
   "name": "OpenDeezer",
+  "after_dependencies": ["scene"],
   "codeowners": ["@z4yross"],
   "config_flow": true,
   "dependencies": ["media_source"],
