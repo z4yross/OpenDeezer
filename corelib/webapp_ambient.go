@@ -33,7 +33,7 @@ var (
 
 	// ambientSampler fetches covers only while the switch is on: it is only
 	// asked then. A read cover wakes the event streams.
-	ambientSampler = ambient.NewSampler(ambient.HTTPFetch(nil), func() {
+	ambientSampler = ambient.NewSampler(ambient.HTTPFetch(nil, ambient.DeezerImage), func() {
 		if h := webHandler.Load(); h != nil {
 			h.Notify()
 		}

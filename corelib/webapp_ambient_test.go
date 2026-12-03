@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,7 +44,9 @@ func TestAmbientStatus(t *testing.T) {
 
 	changed := make(chan struct{}, 8)
 	prev := ambientSampler
-	ambientSampler = ambient.NewSampler(ambient.HTTPFetch(srv.Client()), func() { changed <- struct{}{} })
+	// The test server is not Deezer's image CDN: let it through here only.
+	local := func(u string) bool { return strings.HasPrefix(u, srv.URL+"/") }
+	ambientSampler = ambient.NewSamplerAllowing(ambient.HTTPFetch(srv.Client(), local), local, func() { changed <- struct{}{} })
 	t.Cleanup(func() { ambientSampler = prev })
 	prevTrack, _ := currentTrackSnapshot()
 	t.Cleanup(func() { setCurrentTrack(prevTrack) })

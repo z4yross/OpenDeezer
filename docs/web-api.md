@@ -1151,6 +1151,10 @@ cover itself, so the colours do not depend on a window being open. On a track
 change the previous inks stay until the new cover has been read, at most
 1.5 s, then a cover that could not be read gets a fallback palette, as in the
 UI: the colours change once per track. While off, no cover is fetched.
+Only covers on Deezer's image hosts are downloaded (`https`, `*.dzcdn.net` or
+`*.deezer.com`, no port, redirects held to the same rule, one download at a
+time): the cover URL of a queue can come from a client, so any other cover
+gets its fallback palette without a request.
 
 The status is also pushed as the `ambient` event and is the `ambient` key of
 `GET /api/state`. The desktop UI and a `control` token may read and switch

@@ -159,19 +159,19 @@ func TestSamplerKeepsPreviousInksUntilTheCoverIsRead(t *testing.T) {
 		t.Fatalf("idle: %v %q %v", inks, id, ok)
 	}
 	// A new track: the idle inks stay while the cover loads.
-	inks, id, ok := s.Settled("101", "https://cdn.example/a.jpg")
+	inks, id, ok := s.Settled("101", "https://e-cdns-images.dzcdn.net/images/cover/a.jpg")
 	if !ok || inks != IdleInks || id != "" {
 		t.Fatalf("loading: %v %q %v", inks, id, ok)
 	}
 	close(f.gate)
 	waitFor(t, changed)
-	inks, id, ok = s.Settled("101", "https://cdn.example/a.jpg")
+	inks, id, ok = s.Settled("101", "https://e-cdns-images.dzcdn.net/images/cover/a.jpg")
 	if !ok || id != "101" || inks[0] != "#ff5a36" {
 		t.Fatalf("read: %v %q %v", inks, id, ok)
 	}
 	// Remembered: the same cover again is not fetched again.
 	s.Settled("102", "")
-	s.Settled("101", "https://cdn.example/a.jpg")
+	s.Settled("101", "https://e-cdns-images.dzcdn.net/images/cover/a.jpg")
 	if n := f.calls.Load(); n != 1 {
 		t.Fatalf("fetched %d times", n)
 	}
@@ -183,12 +183,12 @@ func TestSamplerFallsBackWhenTheCoverIsSlowOrBroken(t *testing.T) {
 	clock := time.Unix(1000, 0)
 	s.now = func() time.Time { return clock }
 
-	if _, _, ok := s.Settled("101", "https://cdn.example/slow.jpg"); ok {
+	if _, _, ok := s.Settled("101", "https://e-cdns-images.dzcdn.net/images/cover/slow.jpg"); ok {
 		t.Fatal("nothing to show before the first cover")
 	}
 	clock = clock.Add(WaitTimeout)
-	inks, id, ok := s.Settled("101", "https://cdn.example/slow.jpg")
-	if !ok || id != "101" || inks != FallbackInks("https://cdn.example/slow.jpg") {
+	inks, id, ok := s.Settled("101", "https://e-cdns-images.dzcdn.net/images/cover/slow.jpg")
+	if !ok || id != "101" || inks != FallbackInks("https://e-cdns-images.dzcdn.net/images/cover/slow.jpg") {
 		t.Fatalf("slow: %v %q %v", inks, id, ok)
 	}
 	close(f.gate)
@@ -197,9 +197,9 @@ func TestSamplerFallsBackWhenTheCoverIsSlowOrBroken(t *testing.T) {
 	changed := make(chan struct{}, 8)
 	s2 := NewSampler(f2.fetch, func() { changed <- struct{}{} })
 	s2.wait = time.Hour
-	s2.Settled("7", "https://cdn.example/missing.jpg")
+	s2.Settled("7", "https://e-cdns-images.dzcdn.net/images/cover/missing.jpg")
 	waitFor(t, changed)
-	if inks, _, _ := s2.Settled("7", "https://cdn.example/missing.jpg"); inks != FallbackInks("https://cdn.example/missing.jpg") {
+	if inks, _, _ := s2.Settled("7", "https://e-cdns-images.dzcdn.net/images/cover/missing.jpg"); inks != FallbackInks("https://e-cdns-images.dzcdn.net/images/cover/missing.jpg") {
 		t.Fatalf("broken: %v", inks)
 	}
 	// A track without a usable cover gets the fallback of its id at once.
