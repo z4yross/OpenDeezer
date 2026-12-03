@@ -550,18 +550,16 @@ html[data-phone-fx~='grain'] .backdrop::after {
   background: none;
 }
 
-.queue-more .state-row {
-  padding: 8px 4px 8px 32px;
+.queue-more-row {
+  display: grid;
+  grid-template-columns: 18px 38px minmax(0, 1fr) 38px 20px;
   gap: 10px;
+  align-items: center;
+  padding: 8px 4px;
 }
 
-.queue-more .state-row i {
-  width: 38px;
-  height: 38px;
-  border-radius: 9px;
-}
-
-.queue-more:not([aria-busy='true']) .state-row * {
+/* Nothing is being asked for right now: the row stays, without its shine. */
+.queue-more:not([aria-busy='true']) .queue-more-row * {
   animation: none;
   opacity: 0.6;
 }

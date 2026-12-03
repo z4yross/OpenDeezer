@@ -9,6 +9,7 @@ import { useBreakpoint } from '../hooks';
 import { Link } from '../router';
 import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
+import { AlbumSkeleton, PodcastsSkeleton } from '../components/Skeleton';
 import { Empty, Loaded } from '../components/states';
 import { notify } from '../state/notice';
 import { player, usePlayer } from '../state/player';
@@ -92,7 +93,7 @@ function Overview() {
   const podcasts = useResource('podcasts', (signal) => source.podcasts(signal));
   return (
     <div className="podcasts">
-      <Loaded resource={podcasts} label="Loading podcasts" rows={6}>
+      <Loaded resource={podcasts} skeleton={<PodcastsSkeleton />}>
         {(view) => <OverviewLists view={view} />}
       </Loaded>
     </div>
@@ -166,7 +167,7 @@ const followPressed = new Map<string, boolean>();
 function Show({ id }: { id: string }) {
   const show = useResource(`podcast:${id}`, (signal) => source.podcastShow(id, signal));
   return (
-    <Loaded resource={show} label="Loading podcast" rows={8}>
+    <Loaded resource={show} skeleton={<AlbumSkeleton kind="podcast" rows={6} />}>
       {(view) => (view ? <ShowPage view={view} /> : <NotFound what="podcast" />)}
     </Loaded>
   );

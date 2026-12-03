@@ -8,7 +8,8 @@ import { Link, navigate } from '../router';
 import { MoreButton, Tabs, TrackRow, byline } from '../components/bits';
 import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
-import { ErrorState, Loading } from '../components/states';
+import { SearchSkeleton } from '../components/Skeleton';
+import { ErrorState } from '../components/states';
 import { player } from '../state/player';
 
 const scopes = [
@@ -78,7 +79,7 @@ export function Search({ route }: { route: Route }) {
           {results.status === 'error' ? (
             <ErrorState message={results.error ?? ''} onRetry={results.reload} />
           ) : results.status === 'loading' || !results.data ? (
-            <Loading label="Searching" rows={5} />
+            <SearchSkeleton />
           ) : (
             <Results found={results.data} scope={scope} query={query} />
           )}
