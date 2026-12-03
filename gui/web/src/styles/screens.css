@@ -170,15 +170,55 @@
   flex-direction: column;
 }
 
+/* Seven things in the header of a narrow phone (where it plays, Private, Not for me, the format, search, the track
+   menu): the gaps and chips give up some room, the controls never shrink, and only the source's name gives way, cut
+   at an ellipsis, so the track menu always stays on screen. */
 .flow-mobile .mobile-header {
-  gap: 12px;
+  gap: 8px;
   margin-bottom: 0;
 }
 
-/* Six things in the header of a narrow phone: the chips give up some padding so the track menu stays on screen. */
+.flow-mobile .mobile-header > * {
+  flex-shrink: 0;
+}
+
+/* The spacer pushes the controls right without a gap of its own on both sides. */
+.flow-mobile .mobile-header > .spacer {
+  flex-shrink: 1;
+  margin-left: -8px;
+}
+
 .flow-mobile .mobile-header .chip {
   padding-left: 11px;
   padding-right: 11px;
+}
+
+.flow-mobile .mobile-header > .mobile-source {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.mobile-source-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Under 380px only the icon shows; the name is still read out, and is the chip's tooltip. */
+@media (max-width: 379px) {
+  .flow-mobile .mobile-header > .mobile-source {
+    flex-shrink: 0;
+    gap: 0;
+  }
+
+  .mobile-source-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .flow-mobile-art {
