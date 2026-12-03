@@ -19,14 +19,46 @@ const OPEN: Record<string, string> = { ')': '(', ']': '[', '）': '（', '］': 
 const CLOSE = new Set(Object.keys(OPEN));
 const OPENS = new Set(Object.values(OPEN));
 
-/** A featuring credit at the start of a bracket group: "feat. X", "ft X", "featuring X". */
-const FEAT_HEAD = /^\s*(?:featuring|feat\.?|ft\.?)\s+(.+)$/iu;
+/**
+ * A featuring credit at the start of a bracket group: "feat. X", "ft. X", "featuring X". The dot is required, so
+ * "(Feat of Clay)" stays part of the name.
+ */
+const FEAT_HEAD = /^\s*(?:featuring\s+|feat\.\s*|ft\.\s*)(\S.*)$/iu;
 /** The same, inside the bare title: " feat. X", " ft. X", " featuring X" (with the dot, so "Little Feat" stays). */
 const FEAT_BARE = /\s(?:feat\.|ft\.|featuring\s)/iu;
+/** The same words, at the start of what FEAT_BARE found. */
+const FEAT_WORD = /^\s*(?:featuring|feat\.|ft\.)\s*/iu;
 
-/** Words that make a trailing note a version of the recording, not part of the song's name. */
-const VERSION =
-  /\b(?:remaster(?:ed)?|live|radio edit|edit|remix(?:ed)?|mix|version|mono|stereo|acoustic|demo|instrumental|extended|deluxe|edition|bonus(?: track)?|single|unplugged|re-?recorded|explicit|clean|reprise|session|take \d+|en vivo|ao vivo|karaoke|anniversary)\b|^from\s/iu;
+/* Word edges for any script: \b only knows ASCII letters, so "Mixé" would end at "Mix". */
+const START = '(?<![\\p{L}\\p{N}])';
+const END = '(?![\\p{L}\\p{N}])';
+
+/** Words that make a note a version wherever they stand in it: "2011 Remaster", "Taylor's Version", "Live (Remastered)". */
+const STRONG = new RegExp(
+  `${START}(?:remaster(?:ed)?|remix(?:ed)?|version|mono|stereo|demo|deluxe|edition|instrumental|acoustic|unplugged|re-?recorded|karaoke|anniversary|reprise|bonus track|en vivo|ao vivo)${END}`,
+  'iu',
+);
+
+/**
+ * Notes made of words that are also everyday words (live, edit, clean, single, mix, session, from, take): a version
+ * only when the whole note reads as one. "Live at Wembley 1986" is; "Live Forever", "Edit Your Life", "Come Clean",
+ * "Single Ladies" and "From Me to You" are names.
+ */
+const WEAK: readonly RegExp[] = [
+  /^live(?:\s+(?:at|from|in|on)\s.+|\s+\d{4})?$/iu,
+  /^(?:(?:radio|single|album|clean|dirty|explicit|extended|original|club|short)\s+)?edit$/iu,
+  /^(?:clean|dirty|explicit|single|extended)$/iu,
+  /^(?:[\p{L}\p{N}'’.&-]+\s+){0,3}mix$/iu,
+  /^(?:[\p{L}\p{N}'’.&-]+\s+){0,3}sessions?(?:\s+\d{4})?$/iu,
+  /^from\s+(?:the\s+)?(?:original\s+)?(?:motion\s+picture|film|movie|(?:tv\s+)?series|soundtrack|musical|video\s+game)/iu,
+  /^from\s+["“'‘«「『]/iu,
+  /^take\s+\d+$/iu,
+];
+
+/** Whether a trailing note names a version of the recording rather than being part of the song's name. */
+function isVersion(note: string): boolean {
+  return STRONG.test(note) || WEAK.some((re) => re.test(note));
+}
 
 const tidy = (s: string): string => s.replace(/\s+/gu, ' ').trim();
 
@@ -61,7 +93,7 @@ function dashNote(s: string): { at: number; note: string } | null {
   const m = /\s[-–—]\s+([^-–—]+)$/u.exec(s);
   if (!m || unbalanced(s.slice(0, m.index))) return null;
   const note = tidy(m[1]);
-  return VERSION.test(note) ? { at: m.index, note } : null;
+  return isVersion(note) ? { at: m.index, note } : null;
 }
 
 export function titleParts(title: string): TitleParts {
@@ -81,7 +113,7 @@ export function titleParts(title: string): TitleParts {
         main = rest;
         continue;
       }
-      if (rest && VERSION.test(inner)) {
+      if (rest && isVersion(inner)) {
         version.unshift(inner);
         main = rest;
         continue;
@@ -101,7 +133,7 @@ export function titleParts(title: string): TitleParts {
   // A credit written into the title itself: "Song ft. Someone". Never inside a bracket, never at the start.
   const bare = FEAT_BARE.exec(main);
   if (bare && bare.index > 0 && !unbalanced(main.slice(0, bare.index))) {
-    const names = tidy(main.slice(bare.index).replace(/^\s*(?:featuring|feat\.?|ft\.?)\s*/iu, ''));
+    const names = tidy(main.slice(bare.index).replace(FEAT_WORD, ''));
     const rest = tidy(main.slice(0, bare.index)).replace(/[\s,;:–—-]+$/u, '');
     if (rest && names) {
       feats.unshift(names);

@@ -19,7 +19,46 @@ test('a featuring credit in brackets moves to feat', () => {
   assert.deepEqual(titleParts('Song [feat. A & B]'), parts('Song', 'A & B'));
   assert.deepEqual(titleParts('Song (ft. A)'), parts('Song', 'A'));
   assert.deepEqual(titleParts('Song (Featuring A)'), parts('Song', 'A'));
-  assert.deepEqual(titleParts('Song (FEAT A)'), parts('Song', 'A'));
+  assert.deepEqual(titleParts('Song (FEAT. A)'), parts('Song', 'A'));
+  assert.deepEqual(titleParts('Song (feat.A)'), parts('Song', 'A'));
+});
+
+test('feat without its dot is a word of the name', () => {
+  assert.deepEqual(titleParts('Song (Feat of Clay)'), parts('Song (Feat of Clay)'));
+  assert.deepEqual(titleParts('Song (ft Lauderdale)'), parts('Song (ft Lauderdale)'));
+  assert.deepEqual(titleParts('Song (Featuring)'), parts('Song (Featuring)'));
+});
+
+test('everyday words in a note keep it part of the name', () => {
+  assert.deepEqual(titleParts('Song (Live Forever)'), parts('Song (Live Forever)'));
+  assert.deepEqual(titleParts('Hold On (Edit Your Life)'), parts('Hold On (Edit Your Life)'));
+  assert.deepEqual(titleParts('Come Back (Come Clean)'), parts('Come Back (Come Clean)'));
+  assert.deepEqual(titleParts('Song (Single Ladies)'), parts('Song (Single Ladies)'));
+  assert.deepEqual(titleParts('Song (From Me to You)'), parts('Song (From Me to You)'));
+  assert.deepEqual(titleParts('Song (Mixé)'), parts('Song (Mixé)'));
+  assert.deepEqual(titleParts('Song (Mixed Feelings)'), parts('Song (Mixed Feelings)'));
+  assert.deepEqual(titleParts('Song (Take Me Home)'), parts('Song (Take Me Home)'));
+  assert.deepEqual(titleParts('Song - Live Forever'), parts('Song - Live Forever'));
+  assert.deepEqual(titleParts('Song (Démo d’amour)'), parts('Song (Démo d’amour)'));
+});
+
+test('everyday words that read as a version are cut', () => {
+  assert.deepEqual(titleParts('Song (Live at Wembley 1986)'), parts('Song', '', ['Live at Wembley 1986']));
+  assert.deepEqual(titleParts('Song (Live 1986)'), parts('Song', '', ['Live 1986']));
+  assert.deepEqual(titleParts('Song (Clean Version)'), parts('Song', '', ['Clean Version']));
+  assert.deepEqual(titleParts('Song (Clean)'), parts('Song', '', ['Clean']));
+  assert.deepEqual(titleParts('Song (Edit)'), parts('Song', '', ['Edit']));
+  assert.deepEqual(titleParts('Song (Single Edit)'), parts('Song', '', ['Single Edit']));
+  assert.deepEqual(titleParts('Song (Extended Mix)'), parts('Song', '', ['Extended Mix']));
+  assert.deepEqual(titleParts('Song (BBC Session)'), parts('Song', '', ['BBC Session']));
+  assert.deepEqual(titleParts('Song (Take 2)'), parts('Song', '', ['Take 2']));
+  assert.deepEqual(
+    titleParts('Song (From the Motion Picture "Night Bus")'),
+    parts('Song', '', ['From the Motion Picture "Night Bus"']),
+  );
+  assert.deepEqual(titleParts('Song - Live'), parts('Song', '', ['Live']));
+  assert.deepEqual(titleParts('Song (Démo)'), parts('Song (Démo)'));
+  assert.deepEqual(titleParts('Song (Remixé)'), parts('Song (Remixé)'));
 });
 
 test('a featuring credit without brackets moves to feat', () => {
