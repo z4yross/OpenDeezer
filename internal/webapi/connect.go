@@ -49,6 +49,9 @@ type ConnectStatus struct {
 	// Error is a short reason why it is enabled but not running ("" when none):
 	// "signed_out" or "network".
 	Error string `json:"error,omitempty"`
+	// AutoPaused: automatic pairing is paused for a while (too many attempts
+	// in the last hour); pairing with a code still works.
+	AutoPaused bool `json:"autoPaused,omitempty"`
 	// Device is this device: {id,name,kind}.
 	Device any `json:"device"`
 	// Devices are the devices of the group seen now, this one first:

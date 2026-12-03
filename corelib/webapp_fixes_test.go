@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/config"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/connect"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/control"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/queue"
@@ -33,8 +34,15 @@ func webTestEngine(t *testing.T) (http.Handler, *webEngine) {
 	resetEngineQueue()
 	setCurrentTrack(deezer.Track{})
 	clearPreloadedTrack()
+	// Connect is on by default in the app; here a signed-in fake user must not
+	// open sockets. The Connect tests turn it back on themselves.
+	connectOffByDefault.Store(true)
+	prevAcct := connectAccountFor
+	connectAccountFor = func(uid string) connect.Account { return connectAccount{uid: uid} } // no Deezer
 	h, eng := newWebHandler(nil)
 	t.Cleanup(func() {
+		connectOffByDefault.Store(false)
+		connectAccountFor = prevAcct
 		if old := webHandler.Swap(nil); old != nil {
 			old.Close()
 		}

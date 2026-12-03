@@ -45,6 +45,8 @@ export interface ConnectJoin {
   peerId?: string;
   peerName?: string;
   peerKind?: ConnectKind;
+  /** An automatic pairing: the two devices check each other through the Deezer account, no code. */
+  auto?: boolean;
 }
 
 export interface ConnectRequest {
@@ -58,6 +60,8 @@ export interface ConnectStatus {
   enabled: boolean;
   running: boolean;
   error?: 'signed_out' | 'network';
+  /** Automatic pairing is paused for a while (too many attempts); the code still works. */
+  autoPaused?: boolean;
   device: { id: string; name: string; kind: ConnectKind } | null;
   devices: ConnectDevice[];
   join: ConnectJoin;

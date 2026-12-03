@@ -34,8 +34,9 @@ import (
 // connection is closed. Only addresses that cannot be on the open internet
 // (private, link-local, loopback, 100.64/10) are listened to or dialled.
 //
-// Nothing here is open unless the owner switched Connect on: the UDP port and
-// the TCP listener exist exactly as long as the transport is started.
+// Nothing here is open while the owner has Connect switched off (it is on by
+// default for a signed-in user): the UDP port and the TCP listener exist
+// exactly as long as the transport is started.
 
 const (
 	// DefaultUDPPort is the rendezvous port: one above the legacy discovery

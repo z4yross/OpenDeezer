@@ -57,7 +57,7 @@ export function ConnectDevices({ onDone }: { onDone?: () => void }) {
     );
   }
   if (!self || others.length === 0) {
-    return <p className="panel-note">No other device of yours is around. Open OpenDeezer on it, on the same Wi-Fi, or pair it in Settings.</p>;
+    return <p className="panel-note">No other device of yours is around. Open OpenDeezer on it, signed in to the same Deezer account and on the same Wi-Fi: it shows up here by itself.</p>;
   }
   const moving = busy === 'transfer';
   const take = async (from: ConnectDevice) => {
@@ -227,12 +227,22 @@ export function ConnectBanner() {
 function PairBox({ status }: { status: ConnectStatus }) {
   const join = status.join;
   const busy = useConnect((v) => v.busy) === 'pair';
+  if (join.auto && (join.state === 'searching' || join.state === 'code')) {
+    return (
+      <div className="setting" role="status">
+        <div>
+          <b>Pairing with {join.peerName || 'your other device'}…</b>
+          <small>Both devices check through your Deezer account that they are yours. No code needed.</small>
+        </div>
+      </div>
+    );
+  }
   if (join.state === 'searching') {
     return (
       <div className="setting" role="status">
         <div>
           <b>Looking for your other devices…</b>
-          <small>Open OpenDeezer on a device that is already set up, on the same Wi-Fi, with "Connect to my other devices" on.</small>
+          <small>Open OpenDeezer on a device that is already set up, on the same Wi-Fi.</small>
         </div>
         <button type="button" className="chip" disabled={busy} onClick={() => void connect.cancelPair()}>
           Cancel
@@ -257,18 +267,20 @@ function PairBox({ status }: { status: ConnectStatus }) {
   }
   const note =
     join.state === 'joined'
-      ? `Paired with ${join.peerName || 'your other device'}.`
+      ? join.auto
+        ? `Paired with ${join.peerName || 'your other device'} through your Deezer account.`
+        : `Paired with ${join.peerName || 'your other device'}.`
       : join.state === 'failed'
         ? join.reason === 'denied'
           ? 'The pairing was refused on the other device.'
           : join.reason === 'timeout'
             ? 'No device answered in time. Is the other one open, on the same Wi-Fi?'
             : 'The pairing could not be saved.'
-        : 'Devices signed in with the same Deezer account pair once, with a 6-digit code.';
+        : 'Your devices signed in to this Deezer account pair by themselves. If one does not show up, pair it with a 6-digit code.';
   return (
     <div className="setting">
       <div>
-        <b>Pair this device</b>
+        <b>Pair with a code</b>
         <small>{note}</small>
       </div>
       <button type="button" className="chip" disabled={busy} onClick={() => void connect.pair()}>
@@ -331,8 +343,8 @@ export function ConnectSetting() {
         <div>
           <b>Connect to my other devices</b>
           <small>
-            Your OpenDeezer devices on the same Wi-Fi find each other: control one from another, or move the music between them with its queue and
-            position. Off, this device opens nothing on the network.
+            On by default: your OpenDeezer devices on the same Wi-Fi find each other, so you can control one from another, or move the music between
+            them with its queue and position. Off, this device opens nothing on the network.
           </small>
         </div>
         <Toggle label="Connect to my other devices" on={status.enabled} onChange={(on) => void connect.setEnabled(on)} />
@@ -359,6 +371,11 @@ export function ConnectSetting() {
           {status.requests.map((r) => (
             <RequestRow key={r.id} id={r.id} name={r.name} />
           ))}
+          {status.running && status.autoPaused && (
+            <p className="panel-note" role="status">
+              Automatic pairing paused for a while; pair with a code meanwhile.
+            </p>
+          )}
           {status.running && <PairBox status={status} />}
           {others.length > 0 && (
             <div className="setting">
@@ -371,8 +388,11 @@ export function ConnectSetting() {
           {status.running && (
             <div className="setting">
               <div>
-                <b>Unpair this device</b>
-                <small>It stops seeing your other devices, and they it, until it is paired again.</small>
+                <b>Reset pairing</b>
+                <small>
+                  This device starts a new group. It is not removed from your account: your devices on this Deezer account pair with it again by
+                  themselves. To keep a device from connecting, turn Connect off on that device.
+                </small>
               </div>
               <button
                 type="button"
@@ -383,7 +403,7 @@ export function ConnectSetting() {
                   void connect.reset().finally(() => setLeaving(false));
                 }}
               >
-                Unpair
+                Reset
               </button>
             </div>
           )}

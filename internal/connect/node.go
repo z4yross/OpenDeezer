@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -70,6 +71,9 @@ type Config struct {
 	// their states or the enrolment changed.
 	OnChange func()
 	Logf     func(format string, args ...any)
+	// Account is this device's Deezer session, for automatic pairing with
+	// the account's other devices (autopair.go). Nil: pairing takes a code.
+	Account Account
 
 	// Timing; the zero values are what the app uses.
 	StateEvery      time.Duration // state while playing, default 5s
@@ -168,6 +172,7 @@ func NewNode(cfg Config) (*Node, error) {
 	n.en.name = func() (string, string) { return n.Name(), n.cfg.Kind }
 	n.en.logf = cfg.Logf
 	n.en.changed = cfg.OnChange
+	n.en.acct = cfg.Account
 	n.en.joined = func() {
 		// Called from a transport goroutine, which a rekey waits for.
 		go func() {
@@ -214,6 +219,7 @@ func (n *Node) Start() error {
 	if running {
 		return nil
 	}
+	n.en.begin()
 	return n.startLocked()
 }
 
@@ -238,6 +244,7 @@ func (n *Node) startLocked() error {
 	} else {
 		n.en.setOut(nil)
 	}
+	n.en.setRoom(keys.Room)
 	n.mu.Lock()
 	n.keys, n.tr = keys, tr
 	n.peers, n.windows, n.waiters = map[DeviceID]*peer{}, map[DeviceID]*Window{}, map[string]waiter{}
@@ -264,6 +271,7 @@ func (n *Node) Stop() {
 	defer n.opMu.Unlock()
 	n.stopLocked()
 	n.en.CancelJoin()
+	n.en.shutdown() // deletes the pairing playlists still there
 }
 
 func (n *Node) stopLocked() {
@@ -321,7 +329,23 @@ func (n *Node) rekey(fresh bool) error {
 // longer see it, and it them, until they are paired again.
 func (n *Node) Reset() error {
 	n.en.CancelJoin()
+	n.en.openHereWindow() // a new group: the account's devices find it again
 	return n.rekey(true)
+}
+
+// netFingerprint names the addresses of this device's interfaces, so a
+// network change can be noticed. A variable for tests.
+var netFingerprint = func() string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	out := make([]string, 0, len(addrs))
+	for _, a := range addrs {
+		out = append(out, a.String())
+	}
+	sort.Strings(out)
+	return strings.Join(out, ",")
 }
 
 // SetName renames this device and tells the others.
@@ -346,6 +370,9 @@ func (n *Node) StartJoin() error {
 
 // CancelJoin stops a join.
 func (n *Node) CancelJoin() { n.en.CancelJoin() }
+
+// AutoPairPaused reports whether automatic pairing is paused for a while.
+func (n *Node) AutoPairPaused() bool { return n.en.AutoPaused() }
 
 // JoinStatus is the state of a join started here.
 func (n *Node) JoinStatus() JoinStatus { return n.en.JoinStatus() }
@@ -798,6 +825,7 @@ func (n *Node) loop(done chan struct{}) {
 		last, lastSent = time.Now(), b
 	}
 	var due <-chan time.Time
+	netSeen, netTicks := netFingerprint(), 0
 	for {
 		select {
 		case <-done:
@@ -814,6 +842,14 @@ func (n *Node) loop(done chan struct{}) {
 			due = nil
 			publish(true) // something changed, the position maybe
 		case <-tick.C:
+			if netTicks++; netTicks >= 30 {
+				// A new network: say "here" again for a while.
+				netTicks = 0
+				if fp := netFingerprint(); fp != netSeen {
+					netSeen = fp
+					n.en.openHereWindow()
+				}
+			}
 			n.en.tick()
 			publish(false)
 			n.expire()

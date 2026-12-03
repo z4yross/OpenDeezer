@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/config"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/connect"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/queue"
@@ -161,6 +162,41 @@ func TestConnectRoutesWhileOff(t *testing.T) {
 	}
 }
 
+// Connect is on until the owner turns it off, and an off is kept.
+func TestConnectOnByDefault(t *testing.T) {
+	h, _ := webTestEngine(t)
+	connectOffByDefault.Store(false)
+	t.Cleanup(func() {
+		connectMu.Lock()
+		connectStore = nil
+		connectMu.Unlock()
+	})
+	// Signed out: on, but nothing runs.
+	connectSync()
+	code, body := webDo(t, h, "GET", "/api/connect", "")
+	if code != http.StatusOK || body["enabled"] != true || body["running"] != false || body["error"] != "signed_out" {
+		t.Fatalf("default: %d %v", code, body)
+	}
+	if code, body := webDo(t, h, "PATCH", "/api/connect", `{"enabled":false}`); code != 200 || body["enabled"] != false {
+		t.Fatalf("switch off: %d %v", code, body)
+	}
+	// The choice is on disk: a fresh store of the same directory keeps it.
+	dir, _ := config.Dir()
+	s, err := connect.OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := s.EnabledChoice(); c == nil || *c {
+		t.Fatalf("stored choice %v", c)
+	}
+	connectMu.Lock()
+	connectStore = nil
+	connectMu.Unlock()
+	if _, body := webDo(t, h, "GET", "/api/connect", ""); body["enabled"] != false || body["error"] != nil {
+		t.Fatalf("after a reload: %v", body)
+	}
+}
+
 // peerPlayer is the other device of TestConnectEngineOverLAN: a player that
 // only records.
 type peerPlayer struct {
@@ -186,7 +222,7 @@ func (p *peerPlayer) Adopt(_ connect.PeerInfo, t *connect.Transfer) error {
 func (p *peerPlayer) Release(connect.PeerInfo) { p.release <- struct{}{} }
 
 // The engine's node and another device over the LAN transport on loopback:
-// switched on through the API, paired with a code, then a command, a
+// on by default, paired with a code, then a command, a
 // hand-over to the engine and one away from it.
 func TestConnectEngineOverLAN(t *testing.T) {
 	if testing.Short() {
@@ -221,9 +257,12 @@ func TestConnectEngineOverLAN(t *testing.T) {
 		connectMu.Unlock()
 	})
 
-	code, body := webDo(t, h, "PATCH", "/api/connect", `{"enabled":true,"name":"Desk"}`)
-	if code != 200 || body["running"] != true {
-		t.Fatalf("switch on: %d %v", code, body)
+	// Nobody turns it on: the default does, for the signed-in user.
+	connectOffByDefault.Store(false)
+	connectSync()
+	code, body := webDo(t, h, "PATCH", "/api/connect", `{"name":"Desk"}`)
+	if code != 200 || body["running"] != true || body["enabled"] != true {
+		t.Fatalf("on by default: %d %v", code, body)
 	}
 	self := body["device"].(map[string]any)["id"].(string)
 

@@ -1325,6 +1325,48 @@ the local network, show what each one plays, control each other and move
 playback between them with the queue, the track and the position. The
 protocol is `internal/connect`; the engine side is `corelib/webapp_connect.go`.
 
+The switch is on by default: a signed-in user's devices start looking for
+each other with no setup (on Windows the first run shows the firewall
+prompt). `PATCH {"enabled":false}` turns it off, and that choice is stored and
+kept; so is an explicit `true`. A `connect.json` written before this default
+keeps an off only when it can tell it was chosen: it has a device group,
+which only a running node creates. One with `"enabled":false` and no group
+never ran Connect, and is now on.
+
+Devices signed in to the same Deezer user pair by themselves, with no code
+(`internal/connect/autopair.go`). The user id on the LAN is only a hint; the
+proof goes through Deezer: both devices run the usual enrolment exchange
+(fresh X25519 keys and nonces), each derives a one-time 32-byte tag bound to
+both device ids, both keys and the nonces, writes it into a temporary
+**private** playlist of its account, "OpenDeezer pairing (temporary)", and
+sends only the playlist id. The other device reads that playlist with its own
+session and accepts only when Deezer reports its own user id as the owner
+(`PARENT_USER_ID`), the playlist is private and not collaborative, and the
+description holds the expected device id and tag (constant-time compare).
+The joiner writes first; the member reads that proof before it writes
+anything, then sends the group secret and writes its own; the joiner uses
+the secret only after the member's proof checked out. The account is written
+at most once every 15 s and 6 times an hour, read at most 30 times an hour,
+one call at a time; past that, automatic pairing pauses until the hour rolls
+over (status `autoPaused: true`).
+A device says "here" (its user tag and room id, on the LAN) only for 2
+minutes after a start, a reset or a network change; afterwards it only
+answers a newcomer that should join it. The "proof" and "done" datagrams
+carry an HMAC under a key of the attempt. The playlists are deleted
+when the attempt ends (paired, failed, after 60 s, cancelled, app closed),
+and at start the engine deletes leftovers: its own, and any older than 10
+minutes, recognised by the `odc2-pair` marker in the description. The ARL,
+the session id and the tokens never go into a playlist, a datagram or a log.
+When the proof cannot be made (Deezer unreachable, a device that is not
+signed in to this account) nothing is paired and the attempt backs off for 10
+minutes; pairing with the 6-digit code still works.
+
+The Deezer calls it makes (gw-light, with the device's own session):
+`playlist.create` `{"title","description","songs":[],"status":1}`,
+`deezer.pagePlaylist` `{"playlist_id","lang":"en","header":true,"tab":0,"nb":0,"start":0}`,
+`playlist.delete` `{"playlist_id"}`, and at start `deezer.pageProfile`
+`{"user_id","tab":"playlists","nb","index"}` to find leftovers.
+
 Every route below is the desktop UI's (role `host`): a phone that joined
 through the link gets `403 forbidden_for_devices`, an integration token
 `403 forbidden_scope`. An engine without Connect answers `501`. While the
@@ -1363,10 +1405,13 @@ Device ids are 16 lower-case hex characters. The status:
 ```
 
 `error` is `signed_out` or `network` when the switch is on but nothing runs.
+`autoPaused` is set while automatic pairing is paused for a while (too many
+attempts in the last hour); pairing with a code still works.
 A playing device's `positionMs` is moved on by the time since its state
 arrived. `join.state` is `idle | searching | code | joined | failed`
 (`reason`: `denied | timeout | error`); in `code` it carries the 6 digits to
-type on `peerName`. `requests` are devices that wait for their code to be
+type on `peerName`. `join.auto` is set for an automatic pairing, which never
+carries a code (and ends in `idle`, not `failed`, when it does not succeed). `requests` are devices that wait for their code to be
 typed here.
 
 Commands: `play` (a `PlayRequest`), `pause`, `resume`, `toggle`, `stop`,

@@ -2,6 +2,7 @@ package connect
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
@@ -165,5 +166,65 @@ func TestStorePersistsAndIsPrivate(t *testing.T) {
 		if err != nil || fi.Mode().Perm() != 0o600 {
 			t.Fatalf("mode %v %v", fi.Mode(), err)
 		}
+	}
+}
+
+func TestStoreEnabledByDefault(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Enabled() || s.EnabledChoice() != nil {
+		t.Fatalf("fresh store: enabled %v choice %v", s.Enabled(), s.EnabledChoice())
+	}
+	if err := s.SetEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := s2.EnabledChoice(); s2.Enabled() || c == nil || *c {
+		t.Fatalf("explicit off not kept: enabled %v choice %v", s2.Enabled(), c)
+	}
+	if err := s2.SetEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	if c := s2.EnabledChoice(); !s2.Enabled() || c == nil || !*c {
+		t.Fatalf("explicit on: %v %v", s2.Enabled(), c)
+	}
+}
+
+// A store written before Connect was on by default always carries "enabled".
+func TestStoreMigratesTheOldSwitch(t *testing.T) {
+	id, _ := NewDeviceID()
+	k := base64.StdEncoding.EncodeToString(make([]byte, SecretSize))
+	cases := []struct {
+		name, doc  string
+		on, chosen bool
+	}{
+		{"never turned on", `{"version":1,"deviceId":"` + id.String() + `","name":"","enabled":false,"groups":{}}`, true, false},
+		{"never turned on, no groups key", `{"version":1,"deviceId":"` + id.String() + `","enabled":false}`, true, false},
+		{"turned on", `{"version":1,"deviceId":"` + id.String() + `","enabled":true,"groups":{"5":"` + k + `"}}`, true, true},
+		{"turned on then off", `{"version":1,"deviceId":"` + id.String() + `","enabled":false,"groups":{"5":"` + k + `"}}`, false, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, storeFile), []byte(c.doc), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s, err := OpenStore(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.DeviceID() != id {
+				t.Fatal("device id lost")
+			}
+			if s.Enabled() != c.on || (s.EnabledChoice() != nil) != c.chosen {
+				t.Fatalf("enabled %v choice %v", s.Enabled(), s.EnabledChoice())
+			}
+		})
 	}
 }

@@ -6,7 +6,8 @@ package main
 //
 // The protocol, its keys and the network live in internal/connect; this file
 // is the player behind it (connectPlayer, a connect.Handler) and the Node's
-// life cycle. One Node runs while the owner's switch is on and a Deezer user
+// life cycle. The switch is on by default; the owner can turn it off, and that
+// choice is kept (connect.Store). One Node runs while the switch is on and a Deezer user
 // is signed in; it belongs to that user id (the ACTIVE one: a Family profile
 // is a user of its own, so it is a group of its own). A sign-out, an account
 // change or a profile switch stops it, and the next user's starts.
@@ -54,7 +55,20 @@ var (
 	connectTransport func(room [connect.RoomSize]byte, self connect.DeviceID) connect.Transport
 	// connectAdoptWait bounds how long a hand-over waits for the stream.
 	connectAdoptWait = 20 * time.Second
+	// connectOffByDefault flips the default of the switch. The app leaves it
+	// false: until the owner chooses, Connect is on, so a signed-in user's
+	// devices find each other with no setup. Tests set it so that signing in a
+	// fake user opens no socket.
+	connectOffByDefault atomic.Bool
 )
+
+// connectEnabled is the switch: the owner's choice, else the default.
+func connectEnabled(s *connect.Store) bool {
+	if c := s.EnabledChoice(); c != nil {
+		return *c
+	}
+	return !connectOffByDefault.Load()
+}
 
 // startConnect starts the goroutine that keeps the Node in line with the
 // switch and the session. Called with every web server.
@@ -120,8 +134,9 @@ func connectSync() {
 		odlog.Warn("connect: %v", err)
 		return
 	}
+	enabled := connectEnabled(store)
 	uid := ""
-	if store.Enabled() {
+	if enabled {
 		uid = connectUserID()
 	}
 	want := uid != ""
@@ -131,7 +146,7 @@ func connectSync() {
 		n.Stop()
 	}
 	connectErr = ""
-	if store.Enabled() && uid == "" {
+	if enabled && uid == "" {
 		connectErr = "signed_out"
 	}
 	if !want {
@@ -143,6 +158,7 @@ func connectSync() {
 			Kind: connectKind(), Version: coreVersion, DefaultName: connectDefaultName(),
 			Handler:      connectPlayer{},
 			NewTransport: connectTransport,
+			Account:      connectAccountFor(uid),
 			Logf:         odlog.Info,
 		})
 		if err != nil {
@@ -235,7 +251,7 @@ func (e *webEngine) ConnectStatus() webapi.ConnectStatus {
 	connectMu.Unlock()
 	st := webapi.ConnectStatus{Available: true, Error: cerr, Devices: []connect.PeerInfo{}, Requests: []connect.JoinRequest{}, Join: connect.JoinStatus{State: connect.JoinIdle}}
 	if store != nil {
-		st.Enabled = store.Enabled()
+		st.Enabled = connectEnabled(store)
 		name := store.Name()
 		if name == "" {
 			name = connectDefaultName()
@@ -246,6 +262,7 @@ func (e *webEngine) ConnectStatus() webapi.ConnectStatus {
 		st.Running = true
 		st.Devices = n.Peers()
 		st.Join = n.JoinStatus()
+		st.AutoPaused = n.AutoPairPaused()
 		if r := n.JoinRequests(); r != nil {
 			st.Requests = r
 		}
@@ -271,9 +288,13 @@ func (e *webEngine) ConnectUpdate(p webapi.ConnectPatch) error {
 			return err
 		}
 	}
-	if p.Enabled != nil && *p.Enabled != store.Enabled() {
-		if err := store.SetEnabled(*p.Enabled); err != nil {
-			return err
+	if p.Enabled != nil {
+		// Stored even when it matches the default: from then on it is the
+		// owner's choice.
+		if c := store.EnabledChoice(); c == nil || *c != *p.Enabled {
+			if err := store.SetEnabled(*p.Enabled); err != nil {
+				return err
+			}
 		}
 		connectSync() // at once, so the answer says what is
 	}

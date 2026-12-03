@@ -25,7 +25,12 @@ type storeDoc struct {
 	Version  int    `json:"version"`
 	DeviceID string `json:"deviceId"`
 	Name     string `json:"name"`
-	Enabled  bool   `json:"enabled"`
+	// Enabled is the switch the owner chose; it only counts when Chosen is
+	// set. Until then Connect is on by default (for a signed-in user). The
+	// marker is a field of its own so an older build reading the file still
+	// sees a plain "enabled".
+	Enabled bool `json:"enabled"`
+	Chosen  bool `json:"enabledChosen,omitempty"`
 	// Groups maps a Deezer user id to that user's group secret (base64). The
 	// profiles of a Family plan are different user ids, so each has a group of
 	// its own.
@@ -58,6 +63,7 @@ func OpenStore(dir string) (*Store, error) {
 	if s.doc.Groups == nil {
 		s.doc.Groups = map[string]string{}
 	}
+	migrateChoice(&s.doc)
 	if _, ok := ParseDeviceID(s.doc.DeviceID); !ok {
 		id, err := NewDeviceID()
 		if err != nil {
@@ -94,18 +100,47 @@ func (s *Store) SetName(name string) error {
 	return s.saveLocked()
 }
 
-// Enabled is the "Connect to my other devices" switch.
+// migrateChoice reads a store written before Connect was on by default, when
+// "enabled" was always stored and false meant both "never touched" and "turned
+// off". A node only runs while the switch is on, and a running node creates
+// the group secret of its user, so a store with "enabled" false and no group
+// never had Connect running: it is taken as never chosen. One with a group was
+// turned on and then off again, and stays off. "enabled" true was a choice.
+func migrateChoice(d *storeDoc) {
+	if d.Chosen {
+		return
+	}
+	if d.Enabled || len(d.Groups) > 0 {
+		d.Chosen = true
+	}
+}
+
+// Enabled is the "Connect to my other devices" switch: the owner's choice, or
+// on when they never chose.
 func (s *Store) Enabled() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.doc.Enabled
+	return !s.doc.Chosen || s.doc.Enabled
 }
 
-// SetEnabled stores the switch.
+// EnabledChoice is the owner's explicit choice, nil when they never made one
+// (and Connect is on by default).
+func (s *Store) EnabledChoice() *bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.doc.Chosen {
+		return nil
+	}
+	on := s.doc.Enabled
+	return &on
+}
+
+// SetEnabled stores the switch as the owner's explicit choice.
 func (s *Store) SetEnabled(on bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.doc.Enabled = on
+	s.doc.Chosen = true
 	return s.saveLocked()
 }
 

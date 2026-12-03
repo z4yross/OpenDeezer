@@ -18,6 +18,20 @@ type hub struct {
 	members map[*hubTransport]bool
 	// datagrams: everyone on the hub hears announcements, whatever the room
 	tamper func(frame []byte) []byte
+	// dgTamper sees (and may change or drop, returning nil) every enrolment
+	// datagram, without its prefix.
+	dgTamper func(b []byte, from *net.UDPAddr) []byte
+}
+
+func (h *hub) datagram(b []byte, from *net.UDPAddr) []byte {
+	h.mu.Lock()
+	f := h.dgTamper
+	h.mu.Unlock()
+	b = append([]byte(nil), b[len(enrolMagic):]...)
+	if f != nil {
+		return f(b, from)
+	}
+	return b
 }
 
 func newHub() *hub { return &hub{members: map[*hubTransport]bool{}} }
@@ -115,7 +129,9 @@ func (t *hubTransport) Announce(b []byte) {
 	t.h.mu.Unlock()
 	for _, m := range targets {
 		if m.dg != nil {
-			go m.dg(b[len(enrolMagic):], t.addr)
+			if d := t.h.datagram(b, t.addr); d != nil {
+				go m.dg(d, t.addr)
+			}
 		}
 	}
 }
@@ -130,7 +146,9 @@ func (t *hubTransport) SendTo(addr *net.UDPAddr, b []byte) {
 	}
 	t.h.mu.Unlock()
 	if target != nil && target.dg != nil {
-		go target.dg(b[len(enrolMagic):], t.addr)
+		if d := t.h.datagram(b, t.addr); d != nil {
+			go target.dg(d, t.addr)
+		}
 	}
 }
 
