@@ -12,9 +12,6 @@ as a remote or play the music itself.
 
 ![Flow screen of the web UI on a desktop window](docs/images/flow.webp)
 
-Screenshots on this page use the UI's built-in sample data (`?mock=1`), not a
-real account.
-
 ## What this fork adds
 
 **Engine and local API**
