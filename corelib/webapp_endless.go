@@ -87,6 +87,8 @@ var endlessFetch = func(c *deezer.Client, src queue.Source, seed string) ([]deez
 			seed = src.ID
 		}
 		return c.TrackMix(seed)
+	case queue.SourceFlowLanes:
+		return lanesNext(c, src.ID) // webapp_flowlanes.go
 	}
 	return nil, nil
 }

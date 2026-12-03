@@ -252,7 +252,7 @@ func resumeApply(st resumeState) bool {
 	switch st.SourceKind {
 	case queue.SourceFlow:
 		src = queue.Source{Kind: st.SourceKind}
-	case queue.SourceMixTrack, queue.SourceMixArtist:
+	case queue.SourceMixTrack, queue.SourceMixArtist, queue.SourceFlowLanes:
 		if st.SourceID != "" {
 			src = queue.Source{Kind: st.SourceKind, ID: st.SourceID}
 		}

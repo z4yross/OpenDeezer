@@ -758,6 +758,11 @@ func trackFromWire(w bridge.Track) deezer.Track {
 		ID: w.ID, Name: w.Name, DurationMS: w.DurationMS,
 		AlbumName: w.AlbumName, ArtworkURL: w.ArtworkURL, Explicit: w.Explicit,
 	}
+	// The lane label is display only; a client may send it back with a queue
+	// it saved. Bounded so a client cannot park a large string on every row.
+	if r := []rune(w.Lane); len(r) <= 60 {
+		t.Lane = w.Lane
+	}
 	for _, a := range w.Artists {
 		t.Artists = append(t.Artists, deezer.Artist{ID: a.ID, Name: a.Name})
 	}
@@ -1574,11 +1579,18 @@ func listenEntry(prev deezer.Track, kind string, playedMS int64) (history.Entry,
 	}, true
 }
 
+// listenPrivate reports whether plays must stay off the record right now.
+// The web build sets it (webapp_private.go); elsewhere nothing is private.
+var listenPrivate = func() bool { return false }
+
 // recordListen appends the outgoing track to the local listening history,
 // tagged with its media kind so replay can route (song -> DZPlay, episode ->
 // DZPlayEpisode). The file write (append + fsync) runs on its own goroutine so
 // callers on the player's manage/callback path never block on disk I/O.
 func recordListen(prev deezer.Track, kind string, playedMS int64) {
+	if listenPrivate() {
+		return // private mode, or a mix that does not learn (webapp_private.go)
+	}
 	e, ok := listenEntry(prev, kind, playedMS)
 	if !ok {
 		return
