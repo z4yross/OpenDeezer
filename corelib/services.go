@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/audio"
@@ -372,6 +373,7 @@ func engineEQ() *control.EQ {
 func startServices(c *deezer.Client) {
 	servicesOnce.Do(func() {
 		appID := config.LoadDiscordAppID()
+		discordOn.Store(config.LoadDiscordSettings().Enabled)
 		dp = discord.New(appID)
 		if appID == "" {
 			odlog.Info("discord: rich presence disabled (no app id; set discord-app-id.txt)")
@@ -523,11 +525,17 @@ func refreshControlServer(c *deezer.Client) {
 	}
 }
 
-// serviceTicker pushes Discord presence once a second.
+// serviceTicker pushes Discord presence once a second, and at once when
+// discordKick fires (the switch changed). It is the only goroutine that
+// publishes, so dp needs no lock.
 func serviceTicker() {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
-	for range t.C {
+	for {
+		select {
+		case <-t.C:
+		case <-discordKick:
+		}
 		if p := curPlayer(); p != nil {
 			publishDiscord(p)
 		}
@@ -538,36 +546,62 @@ func publishDiscord(p *audio.Player) {
 	if dp == nil {
 		return
 	}
+	dp.Update(discordState(p))
+}
+
+// discordState is the presence to publish now: the remote snapshot when routed
+// to another device, else the local player, and always "stopped" (which clears
+// the presence) while Rich Presence is switched off.
+func discordState(p *audio.Player) discord.State {
+	if !discordOn.Load() {
+		return discord.State{Status: "stopped"}
+	}
 	// When routed to a remote device local playback is stopped, so the local
 	// player would report "stopped" and Update() would clear the presence. Derive
 	// it from the remote snapshot instead (matches the now-playing / lyrics sync
 	// remotePoller already keeps) so RP reflects the remote track.
 	if routedRemote() != nil {
-		st := remoteSnapshot()
-		ds := discord.State{PositionMS: st.PositionMS, DurationMS: st.DurationMS}
-		if st.Track != nil {
-			ds.Title, ds.Artist, ds.Album = st.Track.Title, st.Track.Artist, st.Track.Album
-			if st.Track.DurationMS > 0 {
-				ds.DurationMS = st.Track.DurationMS
-			}
-		}
-		switch st.State {
-		case "playing":
-			ds.Status = "playing"
-		case "paused":
-			ds.Status = "paused"
-		default:
-			ds.Status = "stopped"
-		}
-		dp.Update(ds)
-		return
+		return remoteDiscordState(remoteSnapshot())
 	}
-	cur := currentTrack()
+	cur, kind := currentTrackSnapshot()
+	return localDiscordState(cur, kind, p.State(), p.PositionMS())
+}
+
+// remoteDiscordState maps a remote device's control snapshot to a presence.
+func remoteDiscordState(st control.State) discord.State {
+	ds := discord.State{PositionMS: st.PositionMS, DurationMS: st.DurationMS}
+	if st.Track != nil {
+		ds.Title, ds.Artist, ds.Album = st.Track.Title, st.Track.Artist, st.Track.Album
+		if st.Track.DurationMS > 0 {
+			ds.DurationMS = st.Track.DurationMS
+		}
+		ds.CoverURL = deezer.LargeArtworkURL(st.Track.ArtworkURL)
+		// The control snapshot carries no media kind; the presence only
+		// links ids that look like Deezer track ids (see discord.buttons).
+		ds.TrackID = st.Track.ID
+	}
+	switch st.State {
+	case "playing":
+		ds.Status = "playing"
+	case "paused":
+		ds.Status = "paused"
+	default:
+		ds.Status = "stopped"
+	}
+	return ds
+}
+
+// localDiscordState maps the engine's now-playing track to a presence.
+func localDiscordState(cur deezer.Track, kind string, state audio.State, posMS int64) discord.State {
 	ds := discord.State{
 		Title: cur.Name, Artist: cur.ArtistLine(), Album: cur.AlbumName,
-		DurationMS: cur.DurationMS, PositionMS: p.PositionMS(),
+		DurationMS: cur.DurationMS, PositionMS: posMS,
+		CoverURL: deezer.LargeArtworkURL(cur.ArtworkURL),
 	}
-	switch p.State() {
+	if kind != history.KindEpisode {
+		ds.TrackID = cur.ID // an episode id is not a track page
+	}
+	switch state {
 	case audio.Playing:
 		ds.Status = "playing"
 	case audio.Paused:
@@ -575,7 +609,29 @@ func publishDiscord(p *audio.Player) {
 	default:
 		ds.Status = "stopped"
 	}
-	dp.Update(ds)
+	return ds
+}
+
+// discordOn is the Rich Presence switch (discord.json), loaded by
+// startServices and changed by setDiscordEnabled.
+var discordOn atomic.Bool
+
+// discordKick wakes serviceTicker right away after the switch changed.
+var discordKick = make(chan struct{}, 1)
+
+// setDiscordEnabled persists the switch and applies it at once: off clears the
+// presence, on publishes the current track again. The 1 s ticker would do the
+// same within a second; the kick only saves the wait.
+func setDiscordEnabled(on bool) error {
+	if err := config.SaveDiscordSettings(config.DiscordSettings{Enabled: on}); err != nil {
+		return err
+	}
+	discordOn.Store(on)
+	select {
+	case discordKick <- struct{}{}:
+	default:
+	}
+	return nil
 }
 
 func engineState() control.State {

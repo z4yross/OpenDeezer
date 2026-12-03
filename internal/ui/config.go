@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/config"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 )
 
@@ -238,22 +239,14 @@ func isLoopbackAddr(addr string) bool {
 	return false
 }
 
-// LoadDiscordAppID returns the Discord application id for Rich Presence, from
-// $OPENDEEZER_DISCORD_APP_ID or ~/.config/opendeezer/discord-app-id.txt. Empty
-// disables the feature.
+// LoadDiscordAppID returns the Discord application id for Rich Presence (see
+// config.LoadDiscordAppID: env, discord-app-id.txt, then the build default).
+// Empty, or Rich Presence switched off in discord.json, disables the feature.
 func LoadDiscordAppID() string {
-	if v := strings.TrimSpace(os.Getenv("OPENDEEZER_DISCORD_APP_ID")); v != "" {
-		return v
-	}
-	dir, err := configDir()
-	if err != nil {
+	if !config.LoadDiscordSettings().Enabled {
 		return ""
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "discord-app-id.txt"))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
+	return config.LoadDiscordAppID()
 }
 
 // LoadAudioDevice / SaveAudioDevice persist the selected output device id.

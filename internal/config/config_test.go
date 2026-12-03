@@ -125,3 +125,77 @@ func TestLoadDiscordAppIDEnv(t *testing.T) {
 		t.Fatal("env app id not read")
 	}
 }
+
+// isolateConfigDir points the config dir (and its ~/.config fallback) at a
+// fresh temp dir on every platform.
+func isolateConfigDir(t *testing.T) string {
+	t.Helper()
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	t.Setenv("USERPROFILE", tmp)
+	t.Setenv("AppData", filepath.Join(tmp, "AppData"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, ".config"))
+	SetBaseDir(filepath.Join(tmp, "cfg"))
+	t.Cleanup(func() { SetBaseDir("") })
+	return filepath.Join(tmp, "cfg")
+}
+
+// TestLoadDiscordAppIDOrder: env beats the file, the file beats the built-in
+// default, and the default is used when both are empty.
+func TestLoadDiscordAppIDOrder(t *testing.T) {
+	dir := isolateConfigDir(t)
+	t.Setenv("OPENDEEZER_DISCORD_APP_ID", "")
+	orig := defaultDiscordAppID
+	t.Cleanup(func() { defaultDiscordAppID = orig })
+
+	defaultDiscordAppID = "111"
+	if got := LoadDiscordAppID(); got != "111" {
+		t.Fatalf("default: got %q", got)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "discord-app-id.txt"), []byte(" 222\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadDiscordAppID(); got != "222" {
+		t.Fatalf("file: got %q", got)
+	}
+	t.Setenv("OPENDEEZER_DISCORD_APP_ID", "333")
+	if got := LoadDiscordAppID(); got != "333" {
+		t.Fatalf("env: got %q", got)
+	}
+	t.Setenv("OPENDEEZER_DISCORD_APP_ID", "")
+	_ = os.Remove(filepath.Join(dir, "discord-app-id.txt"))
+	defaultDiscordAppID = ""
+	if got := LoadDiscordAppID(); got != "" {
+		t.Fatalf("nothing configured: got %q", got)
+	}
+}
+
+// TestDiscordSettingsRoundTrip: on by default, the switch persists, and a
+// broken file falls back to on.
+func TestDiscordSettingsRoundTrip(t *testing.T) {
+	dir := isolateConfigDir(t)
+	if !LoadDiscordSettings().Enabled {
+		t.Fatal("default must be enabled")
+	}
+	if err := SaveDiscordSettings(DiscordSettings{Enabled: false}); err != nil {
+		t.Fatal(err)
+	}
+	if LoadDiscordSettings().Enabled {
+		t.Fatal("saved off, loaded on")
+	}
+	if err := SaveDiscordSettings(DiscordSettings{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !LoadDiscordSettings().Enabled {
+		t.Fatal("saved on, loaded off")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "discord.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !LoadDiscordSettings().Enabled {
+		t.Fatal("broken file must mean enabled")
+	}
+}
