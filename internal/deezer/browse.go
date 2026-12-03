@@ -3,6 +3,7 @@ package deezer
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 )
 
 // ---- shared REST DTOs ----
@@ -169,4 +170,34 @@ func (c *Client) Lyrics(trackID string) (*Lyrics, error) {
 		lyr.Synced = append(lyr.Synced, LyricLine{TimeMS: ms, Text: s.Line})
 	}
 	return lyr, nil
+}
+
+// AlbumGenres returns the genres of an album from the public REST API
+// (GET /album/{id}, no auth). Deezer files genres per album, not per track, so
+// this is the genre of every track on it. An album without genres yields an
+// empty list and no error.
+func (c *Client) AlbumGenres(albumID string) ([]Genre, error) {
+	b, err := c.restGet("/album/" + url.PathEscape(albumID))
+	if err != nil {
+		return nil, err
+	}
+	var r struct {
+		GenreID json.Number `json:"genre_id"`
+		Genres  struct {
+			Data []struct {
+				ID   json.Number `json:"id"`
+				Name string      `json:"name"`
+			} `json:"data"`
+		} `json:"genres"`
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, err
+	}
+	out := make([]Genre, 0, len(r.Genres.Data))
+	for _, g := range r.Genres.Data {
+		if id := g.ID.String(); id != "" && id != "0" && id != "-1" {
+			out = append(out, Genre{ID: id, Name: g.Name})
+		}
+	}
+	return out, nil
 }

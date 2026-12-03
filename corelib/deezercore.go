@@ -40,7 +40,8 @@ import (
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/update"
 )
 
-func main() {} // required for buildmode=c-archive
+// main lives in main_lib.go (the empty main the c-archive / c-shared build
+// requires) or, under the `webapp` build tag, in webapp_main.go.
 
 var errNotReady = errors.New("not logged in")
 
@@ -184,13 +185,36 @@ func DZInit(arl *C.char) C.int {
 	// Login is a network round-trip (up to 30s): do it WITHOUT holding mu, so it
 	// can't block every other engine call meanwhile.
 	c := deezer.New(C.GoString(arl))
-	if err := c.Login(); err != nil {
+	// Re-enter the Deezer Family profile chosen last time (profile.txt). A
+	// selection that cannot be entered any more (it was made under another
+	// account, or the member left the plan) is forgotten and the login goes on
+	// as the ARL's own user, so a stale file can never lock the user out.
+	if err := c.SetProfile(config.LoadProfile()); err != nil {
+		odlog.Warn("ignoring the saved family profile: %v", err)
+	}
+	err := c.Login()
+	if errors.Is(err, deezer.ErrProfileUnavailable) {
+		odlog.Warn("login: %v; continuing without a profile", err)
+		_ = config.SaveProfile("", "")
+		_ = c.SetProfile("", "")
+		err = c.Login()
+	}
+	if err != nil {
 		atomic.StoreInt32(&lastLoginKind, loginKind(err))
 		odlog.Warn("login failed: %v", err)
 		return 0
 	}
 	atomic.StoreInt32(&lastLoginKind, 0)
+	adoptClient(c)
+	return 1
+}
+
+// adoptClient makes a freshly logged-in client the engine's session: DZInit's
+// last step, and the whole of a Family profile switch (which logs a second
+// client in for the same ARL and swaps it in here).
+func adoptClient(c *deezer.Client) {
 	c.SetAdsDisabled(config.LoadAdsDisabled()) // free-tier ads opt-out (persisted)
+	c.SetQuality(startQuality(c.Account()))
 	mu.Lock()
 	client = c
 	mu.Unlock()
@@ -203,7 +227,6 @@ func DZInit(arl *C.char) C.int {
 	// library (startServices runs under a sync.Once and won't re-run). No-op on
 	// the first login and on a same-account re-login.
 	refreshControlServer(c)
-	return 1
 }
 
 // DZLoginErrorKind returns why the most recent DZInit failed, so the UI can show
@@ -449,6 +472,9 @@ func DZResume() {
 		}
 		return
 	}
+	if engineResumePending() { // a queue restored after a restart: start it
+		return
+	}
 	withPlayerNotify(func(p *audio.Player) { p.Resume() })
 }
 
@@ -458,6 +484,9 @@ func DZTogglePause() {
 		if st, err := rc.PlayPause(); err == nil {
 			setRemoteState(rc, st)
 		}
+		return
+	}
+	if engineResumePending() { // a queue restored after a restart: start it
 		return
 	}
 	withPlayerNotify(func(p *audio.Player) { p.TogglePause() })
@@ -482,6 +511,9 @@ func DZSeek(ms C.longlong) {
 		if st, err := rc.Seek(int64(ms)); err == nil {
 			setRemoteState(rc, st)
 		}
+		return
+	}
+	if engineSeekPending(int64(ms)) { // restored, not started yet: move its position
 		return
 	}
 	withPlayerNotify(func(p *audio.Player) { p.SeekMS(int64(ms)) })
@@ -1616,4 +1648,20 @@ func fetchCiphertextToCache(mc *mediacache.Cache, key, url string) error {
 		return err
 	}
 	return w.Close()
+}
+
+// startQuality is the stream quality a fresh login starts with: the saved
+// preference, or with none saved the best tier the account is entitled to.
+// Without this every start fell back to MP3 128, even on a HiFi account.
+func startQuality(a deezer.Account) int {
+	if q, ok := config.LoadQuality(); ok {
+		return q
+	}
+	switch {
+	case a.CanHiFi:
+		return deezer.QualityLossless
+	case a.CanHQ:
+		return deezer.QualityHigh
+	}
+	return deezer.QualityNormal
 }

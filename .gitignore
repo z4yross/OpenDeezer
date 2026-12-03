@@ -3,3 +3,7 @@
 /opendeezer.exe
 *.test
 hs_err_pid*.log
+
+# web UI / desktop build output
+/corelib.exe
+corelib/*.syso
