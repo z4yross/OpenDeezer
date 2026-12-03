@@ -694,6 +694,9 @@ func (h *Handler) routes() {
 		return e.TrackVersions(id, with)
 	})
 
+	// ---- album facts (release date, label, genres, a Wikipedia line) ----
+	h.handle("GET /api/tracks/{id}/album-facts", h.albumFacts)
+
 	// ---- audio + settings ----
 	h.handle("GET /api/audio/devices", func(*http.Request) (any, error) { return e.AudioDevices() })
 	h.handle("GET /api/settings", func(*http.Request) (any, error) { return e.Settings(), nil })

@@ -351,6 +351,7 @@ WebLoginStatus {
 | GET | `/api/track/{id}` | `{"id","title","artist","album","coverUrl","durationMs"}` (the `track` of `NowPlaying`); `404 {"error":"no_such_track"}` |
 | GET | `/api/album/{id}/header` | `Header`; `404 {"error":"no_such_album"}` |
 | GET | `/api/playlist/{id}/header` | `Header`; `404 {"error":"no_such_playlist"}` |
+| GET | `/api/tracks/{id}/album-facts` | `AlbumFacts` of the track's album (below); never an error for an unknown track, only empty facts |
 
 ```jsonc
 Header {
@@ -376,6 +377,36 @@ minute; a lookup that is not held costs one unit of the caller's lookup budget
 (see "Rate limits": `429` when it is spent). `401 "not logged in"` without a
 Deezer session, `502 {"error":"metadata_unavailable"}` when Deezer cannot be
 asked.
+
+```jsonc
+AlbumFacts {
+  "albumId": "6575789", "title": "AM", "artist": "Arctic Monkeys",
+  "recordType": "album",                // Deezer's record_type: album, ep, single, compile
+  "releaseDate": "2013-09-09",          // YYYY-MM-DD
+  "label": "Domino Recording Co",
+  "tracks": 12, "durationSec": 2493, "fans": 1234567,
+  "genres": ["Alternative", "Rock"],    // always present, maybe []
+  "funFact": "It debuted at number one on the UK Albums Chart.",
+  "funFactUrl": "https://en.wikipedia.org/wiki/AM_(Arctic_Monkeys_album)"
+}
+```
+
+`GET /api/tracks/{id}/album-facts` is what the Flow poster shows about the
+playing track's album. Every field but `genres` is left out when unknown. The
+engine reads Deezer's public API (`/track/{id}` for the album id, then
+`/album/{id}`), with no session, cookie or ARL, and then, for anything that is
+not a single, the English Wikipedia page summary, trying
+`"{album} ({artist} album)"`, `"{album} (album)"` and `"{album}"` (edition
+notes such as "(Deluxe Edition)" dropped) and accepting a page only when it is
+not a disambiguation and its description or opening names an album and the
+artist. `funFact` is one sentence of that opening: the first after the opening
+sentence that tells of records, charts, sales, firsts, awards or controversy,
+else the second, else the first (at most 260 characters); `funFactUrl` is the
+article, for attribution. Each source has about four seconds; one that fails
+or is slow only leaves its fields out (the answer is still `200`). Answers are
+kept in memory, a few hours per album (a minute after a failure), for at most
+64 albums and 256 tracks. An id that is not a number answers empty facts
+without asking anyone. Hosts, joined devices and `control` tokens may call it.
 
 ### Library
 
@@ -1019,7 +1050,7 @@ walks every registered route and checks both columns.
 | Allowed: state | `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/version`, `/api/settings` (without `downloadDir` and `audioDevice`) |
 | Allowed: transport | every `POST /api/player/*` (play, pause, resume, toggle, stop, next, prev, seek, volume, shuffle, repeat, sleep), `DELETE /api/player/sleep` |
 | Allowed: queue | `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more` |
-| Allowed: search and browse | `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/podcasts/popular`, `latest`, `progress`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header` |
+| Allowed: search and browse | `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/podcasts/popular`, `latest`, `progress`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`, `/api/tracks/{id}/album-facts` |
 | Allowed: library | `GET /api/library/tracks`, `track-ids`, `playlists`, `podcasts`; like and unlike (`PUT`/`DELETE /api/library/tracks/{id}`); follow and unfollow a show (`PUT`/`DELETE /api/library/podcasts/{id}`); add a track to a playlist (`PUT /api/playlists/{id}/tracks/{trackId}`) |
 | Allowed: play on this phone | `GET`/`HEAD /api/stream/{trackId}`, `POST /api/stream-url` |
 | Denied: account | `POST /api/auth/login`, `logout`, the sign-in window (`/api/auth/web-login`), Family profiles (`/api/auth/profiles`, `/api/auth/profile`) |
@@ -1134,7 +1165,7 @@ Token {"id":"9f2c41d07ab35e18","label":"Home Assistant","scopes":["control","str
 
 | Scope | Reaches |
 | --- | --- |
-| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress` |
+| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`, `/api/tracks/{id}/album-facts`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress` |
 | `stream` | `GET /api/session`, `GET /api/now-playing`, `GET`/`HEAD /api/stream/{trackId}`, `POST /api/stream-url`, `GET /api/track/{id}` |
 | neither, ever | `POST /api/auth/login`, `logout`, the sign-in window, `GET /api/auth/profiles`, `POST /api/auth/profile`; `PATCH /api/settings`, `/api/eq`, `/api/audio/devices`; library writes (likes, playlists); the "not for me" list (`/api/blocklist`, every route and method); history; downloads; `/api/update`; everything under `/api/remote`; `DELETE /api/session`; `POST /api/sync/join` (public, a token is not needed there) |
 

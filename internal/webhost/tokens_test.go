@@ -516,6 +516,7 @@ var apiRoutes = []struct {
 	{"GET", "/api/track/1", true, true},
 	{"GET", "/api/album/1/header", true, false},
 	{"GET", "/api/playlist/1/header", true, false},
+	{"GET", "/api/tracks/1/album-facts", true, false},
 	// engine: library (read only for a token)
 	{"GET", "/api/library/tracks", true, false},
 	{"GET", "/api/library/track-ids", true, false},

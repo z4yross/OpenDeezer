@@ -677,6 +677,7 @@ var (
 		"GET /api/track/{id}",
 		"GET /api/album/{id}/header",
 		"GET /api/playlist/{id}/header",
+		"GET /api/tracks/{id}/album-facts",
 		// library, read only
 		"GET /api/library/tracks",
 		"GET /api/library/track-ids",
