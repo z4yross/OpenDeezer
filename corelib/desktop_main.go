@@ -78,11 +78,11 @@ var (
 var desktopBG = [3]uint8{0x0b, 0x0a, 0x16}
 
 // desktopSplash is the UI's start-up splash (gui/web/index.html): the logo,
-// 120px, centred on desktopBG. The bootstrap page draws the same, so the
+// 144px, centred on desktopBG. The bootstrap page draws the same, so the
 // window shows one unchanging logo from its first frame until the UI has its
 // first data, across the hand-over to the loopback server.
 const desktopSplash = `<div id="splash" role="status" aria-label="Starting OpenDeezer">` +
-	`<svg viewBox="0 0 240 240" width="120" height="120" aria-hidden="true"><defs>` +
+	`<svg viewBox="0 0 240 240" width="144" height="144" aria-hidden="true"><defs>` +
 	`<clipPath id="t"><rect width="240" height="240" rx="54"/></clipPath>` +
 	`<clipPath id="c"><path clip-rule="evenodd" d="M-20-14h124a134 134 0 0 1 0 268H-20zM112 54a42 42 0 0 0-42 42v48a42 42 0 0 0 84 0V96a42 42 0 0 0-42-42z"/></clipPath>` +
 	`<filter id="b" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="26"/></filter>` +

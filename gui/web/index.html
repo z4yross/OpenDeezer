@@ -39,9 +39,10 @@
       }
       #splash svg {
         display: block;
-        /* 120 window pixels, also when a big screen zooms the UI (src/scale.ts). */
-        width: calc(120px / var(--ui-zoom, 1));
-        height: calc(120px / var(--ui-zoom, 1));
+        /* 144 window pixels, also when a big screen zooms the UI (src/scale.ts): the size of the
+           mark in Android's system splash (the 54dp mark of the adaptive icon, drawn at 288dp). */
+        width: calc(144px / var(--ui-zoom, 1));
+        height: calc(144px / var(--ui-zoom, 1));
         /* A start that takes a while breathes; a quick one never moves. */
         animation: splash-breathe 2.4s ease-in-out 700ms infinite;
       }
