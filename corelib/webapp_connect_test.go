@@ -207,6 +207,8 @@ type peerPlayer struct {
 	commands  chan string
 	snapshots atomic.Int32
 	status    atomic.Value // string; "paused" when unset
+	// notReady: commands are refused as by a device that is not signed in.
+	notReady atomic.Bool
 }
 
 func (p *peerPlayer) State() connect.State {
@@ -222,6 +224,9 @@ func (p *peerPlayer) Command(_ connect.PeerInfo, c connect.Command) error {
 		case p.commands <- c.Name:
 		default:
 		}
+	}
+	if p.notReady.Load() {
+		return &connect.RemoteError{Reason: reasonNotReady}
 	}
 	switch c.Name {
 	case connect.CmdResume:

@@ -800,7 +800,18 @@ func (e *webEngine) QueueSet(tracks json.RawMessage, index int) error {
 	return nil
 }
 
+// QueueAdd is an addition from this device's API (its UI, a phone that joined
+// it): it goes to the device holding the group's session when that is
+// another one (connectQueueAdd), else to this queue.
 func (e *webEngine) QueueAdd(req webapi.QueueAddRequest) error {
+	if forwarded, err := connectQueueAdd(req); forwarded {
+		return err
+	}
+	return e.queueAddHere(req)
+}
+
+// queueAddHere adds to this device's queue.
+func (e *webEngine) queueAddHere(req webapi.QueueAddRequest) error {
 	if req.TrackID != "" {
 		err := engineQueueAdd(req.TrackID, req.Next)
 		if errors.Is(err, errNotReady) {

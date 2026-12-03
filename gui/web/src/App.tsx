@@ -6,6 +6,7 @@ import { isMock } from './api/config';
 import { LyricsSheet, SidePanel, SoundMini } from './components/panels';
 import type { PanelTab } from './components/panels';
 import { Dock, MiniPlayer, MobileBar, MobileHeader, SEARCH_INPUT_ID, ShellContext, TopBar, parentOf } from './components/shell';
+import { InviteDialog } from './components/Invite';
 import { Notice } from './components/states';
 import { WindowChrome } from './components/WindowChrome';
 import { IDLE_INKS } from './cover/inks';
@@ -307,6 +308,7 @@ export function App() {
         {bp === 'mobile' ? <MobileBar route={route} /> : <Dock route={route} />}
       </div>
       <WindowChrome controls={bp === 'mobile'} />
+      <InviteDialog />
       <Notice />
     </ShellContext.Provider>
   );

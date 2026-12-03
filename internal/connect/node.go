@@ -35,6 +35,13 @@ type Handler interface {
 	Release(to PeerInfo)
 }
 
+// ResultHandler is a Handler whose commands may answer something
+// (Message.Result). The Node calls CommandResult instead of Command when its
+// Handler has it.
+type ResultHandler interface {
+	CommandResult(from PeerInfo, c Command) (json.RawMessage, error)
+}
+
 // Error reasons carried by TypeError and RemoteError.
 const (
 	ReasonBadRequest  = "bad_request"
@@ -529,6 +536,44 @@ func mustArg(c Command) DeviceID {
 	_ = json.Unmarshal(c.Args, &a)
 	id, _ := ParseDeviceID(a.From)
 	return id
+}
+
+// CommandResult is Command for a command that answers something (an Invite
+// for CmdInviteGet): it returns the recipient's Message.Result. A device
+// that answered without one (it predates results) is reported as
+// RemoteError ReasonUnsupported.
+func (n *Node) CommandResult(ctx context.Context, to DeviceID, c Command) (json.RawMessage, error) {
+	if c.Name == CmdTakeOver {
+		return nil, &RemoteError{Reason: ReasonBadRequest}
+	}
+	var (
+		res json.RawMessage
+		err error
+	)
+	if to == n.self {
+		res, err = n.runCommand(n.peerInfo(n.self), c)
+	} else {
+		var m *Message
+		m, err = n.request(ctx, to, Message{Type: TypeCommand, Command: &c}, n.cfg.RequestTimeout)
+		if m != nil {
+			res = m.Result
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(res) == 0 {
+		return nil, &RemoteError{Reason: ReasonUnsupported}
+	}
+	return res, nil
+}
+
+// runCommand carries a command out on this device's player.
+func (n *Node) runCommand(from PeerInfo, c Command) (json.RawMessage, error) {
+	if rh, ok := n.cfg.Handler.(ResultHandler); ok {
+		return rh.CommandResult(from, c)
+	}
+	return nil, n.cfg.Handler.Command(from, c)
 }
 
 // QueueOf fetches a peer's queue.
@@ -1101,7 +1146,10 @@ func (n *Node) serve(from DeviceID, m *Message) Message {
 		if m.Command == nil || m.Command.Name == "" {
 			return fail(ReasonBadRequest)
 		}
-		var err error
+		var (
+			err    error
+			result json.RawMessage
+		)
 		if m.Command.Name == CmdTakeOver {
 			src := mustArg(*m.Command)
 			if src.IsZero() {
@@ -1111,13 +1159,13 @@ func (n *Node) serve(from DeviceID, m *Message) Message {
 			err = n.takeOver(ctx, src)
 			cancel()
 		} else {
-			err = n.cfg.Handler.Command(n.peerInfo(from), *m.Command)
+			result, err = n.runCommand(n.peerInfo(from), *m.Command)
 		}
 		if err != nil {
 			return fail(reason(err))
 		}
 		st := n.localState()
-		return Message{Type: TypeAck, Re: m.ID, State: &st}
+		return Message{Type: TypeAck, Re: m.ID, State: &st, Result: result}
 	case TypeQueueGet:
 		q, err := n.cfg.Handler.Queue()
 		if err != nil || q == nil {

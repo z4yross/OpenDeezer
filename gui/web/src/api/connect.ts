@@ -90,6 +90,17 @@ export interface ConnectStatus {
   active?: string;
 }
 
+/** A device's join link, for friends to scan (POST /api/connect/devices/{id}/invite). */
+export interface ConnectInvite {
+  /** Joining is on on that device now. */
+  enabled: boolean;
+  /** The join link and its QR code (a PNG data URL); empty while off. */
+  url: string;
+  qr: string;
+  /** The invite switched joining on there (stopping it switches it off). */
+  opened: boolean;
+}
+
 /** Commands a device takes; the arguments are the bodies of the API routes of the same meaning. */
 export type ConnectCommand =
   | 'play' | 'pause' | 'resume' | 'toggle' | 'stop' | 'next' | 'prev' | 'seek' | 'volume' | 'shuffle' | 'repeat'
@@ -110,6 +121,9 @@ export const connectApi = {
     request<{ ok: boolean }>(`/connect/devices/${id(device)}/command`, { method: 'POST', body: { name, args } }),
   queue: (device: string) => request<ApiQueue>(`/connect/devices/${id(device)}/queue`),
   transfer: (from: string, to: string) => request<ConnectStatus>('/connect/transfer', { method: 'POST', body: { from, to } }),
+  inviteStatus: (device: string) => request<ConnectInvite>(`/connect/devices/${id(device)}/invite`),
+  invite: (device: string) => request<ConnectInvite>(`/connect/devices/${id(device)}/invite`, { method: 'POST' }),
+  closeInvite: (device: string) => request<ConnectInvite>(`/connect/devices/${id(device)}/invite`, { method: 'DELETE' }),
 };
 
 /** Plain words for what went wrong with a Connect call. */
@@ -123,6 +137,8 @@ export function connectError(error: unknown): string {
   if (message.includes('device_nothing_playing')) return 'Nothing is loaded on that device.';
   if (message.includes('device_busy')) return 'That device is busy with another hand-over.';
   if (message.includes('device_not_ready')) return 'That device is not signed in yet.';
+  if (message.includes('device_offline')) return 'The device playing the music cannot be reached right now.';
+  if (message.includes('device_unsupported')) return 'That device needs a newer OpenDeezer for this.';
   if (message.includes('device_')) return 'The other device could not do that.';
   return message || 'That did not work.';
 }

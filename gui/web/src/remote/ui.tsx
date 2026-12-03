@@ -1,5 +1,7 @@
 /** Pieces shared by the Remote screen, its "other apps" section and the screens a joining device sees. */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { Icon } from '../components/Icon';
 import { ApiError } from '../api/http';
 import { isMock } from '../api/config';
 import { demoCodeMatrix } from '../data/mock';
@@ -90,5 +92,56 @@ export function QrCode({ qr, size, label }: { qr: string; size: number; label: s
       </svg>
       <small>Demo pattern, cannot be scanned</small>
     </span>
+  );
+}
+
+/**
+ * A QR code, large, for a phone held up from across the room: the Remote screen's link, or an invite shown on the
+ * owner's phone. A modal dialog: focus goes in, stays among its buttons and returns to where it was when the dialog
+ * goes away. Escape and the Close button call onClose; `children` are more buttons under the code.
+ */
+export function BigCode({
+  qr, title, text, label, onClose, children,
+}: { qr: string; title: string; text: string; label: string; onClose: () => void; children?: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    close.current?.focus();
+    const buttons = () => [...(root.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      } else if (event.key === 'Tab') {
+        event.preventDefault();
+        const list = buttons();
+        if (list.length === 0) return;
+        const at = list.indexOf(document.activeElement as HTMLButtonElement);
+        list[(at + (event.shiftKey ? list.length - 1 : 1)) % list.length].focus();
+      }
+    };
+    const onFocus = (event: FocusEvent) => {
+      if (!root.current?.contains(event.target as Node)) close.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('focusin', onFocus);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('focusin', onFocus);
+      if (before?.isConnected) before.focus();
+    };
+  }, [onClose]);
+  return (
+    <div ref={root} className="pp-big" role="dialog" aria-modal="true" aria-label={label}>
+      <button ref={close} type="button" className="pp-btn pp-big-close" onClick={onClose}>
+        <Icon name="close" size={18} />
+        Close
+      </button>
+      <h2>{title}</h2>
+      <p>{text}</p>
+      <QrCode qr={qr} size={360} label={`QR code: ${label}`} />
+      {children}
+    </div>
   );
 }

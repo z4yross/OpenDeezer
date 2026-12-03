@@ -16,10 +16,13 @@ import type { LanInfo, RemoteInfo, RemoteSession } from '../api/types';
 import { Toggle } from '../components/bits';
 import { Icon } from '../components/Icon';
 import { Empty, ErrorState, Loading } from '../components/states';
+import { InviteCard } from '../components/Invite';
 import { CopyField, OtherApps } from '../remote/apps';
 import { remoteHost } from '../remote/backend';
 import { deviceText, lanTarget, restoreText } from '../remote/tokens';
-import { QrCode, attempt, explain, when } from '../remote/ui';
+import { BigCode, QrCode, attempt, explain, when } from '../remote/ui';
+import { useConnect } from '../state/connect';
+import { hereWord } from '../state/inviteTarget';
 import { notify } from '../state/notice';
 
 /** While the link is on, how often to look for devices that joined or left. */
@@ -31,7 +34,7 @@ const RESTORE_MS = 5000;
  * Network access was set to stay on, and after a restart it is not back.
  * Said calmly: nothing is broken, the computer is somewhere else.
  */
-function RestoreNotice({ lan, onSwitch }: { lan: LanInfo; onSwitch: () => Promise<void> }) {
+function RestoreNotice({ lan, device, onSwitch }: { lan: LanInfo; device: string; onSwitch: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const text = restoreText(lan.restore, lan.keepAddr);
   if (!text || lan.enabled) return null;
@@ -41,7 +44,7 @@ function RestoreNotice({ lan, onSwitch }: { lan: LanInfo; onSwitch: () => Promis
       <div>
         <b>{text.title}</b>
         <p>{text.body}</p>
-        <p>Other apps cannot reach this computer until it is back on.</p>
+        <p>Other apps cannot reach {device} until it is back on.</p>
       </div>
       {here ? (
         <button
@@ -57,57 +60,19 @@ function RestoreNotice({ lan, onSwitch }: { lan: LanInfo; onSwitch: () => Promis
           Switch network access on here
         </button>
       ) : (
-        <p className="pp-fine">This computer has no network address right now. Connect it to Wi-Fi or a cable first.</p>
+        <p className="pp-fine">{cap(device)} has no network address right now. Connect it to Wi-Fi or a cable first.</p>
       )}
       {here && (
         <p className="pp-fine pp-restore-fine">
-          That turns it on at {here}, the address this computer has now, and keeps it on there. Other apps need the new address.
+          That turns it on at {here}, the address {device} has now, and keeps it on there. Other apps need the new address.
         </p>
       )}
     </div>
   );
 }
 
-/** The code, large, for a phone held up from across the room. */
-function BigCode({ remote, onClose }: { remote: RemoteInfo; onClose: () => void }) {
-  const close = useRef<HTMLButtonElement>(null);
-  // A modal dialog: focus goes in, stays in (the close button is its only control) and
-  // returns to where it was when the dialog goes away.
-  useEffect(() => {
-    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    close.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      } else if (event.key === 'Tab') {
-        event.preventDefault();
-        close.current?.focus();
-      }
-    };
-    const onFocus = (event: FocusEvent) => {
-      if (event.target !== close.current) close.current?.focus();
-    };
-    window.addEventListener('keydown', onKey);
-    document.addEventListener('focusin', onFocus);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      document.removeEventListener('focusin', onFocus);
-      if (before?.isConnected) before.focus();
-    };
-  }, [onClose]);
-  return (
-    <div className="pp-big" role="dialog" aria-modal="true" aria-label="Code to join">
-      <button ref={close} type="button" className="pp-btn pp-big-close" onClick={onClose}>
-        <Icon name="close" size={18} />
-        Close
-      </button>
-      <h2>Scan to join</h2>
-      <p>Point your phone’s camera at the code. You need to be on the same Wi-Fi.</p>
-      <QrCode qr={remote.sync.qr} size={360} label="QR code to join" />
-    </div>
-  );
-}
+/** "This phone" from "this phone". */
+const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The link while it is on: the code to scan, the link to copy, and the way to replace it. */
 function LinkCard({ remote, onNewLink }: { remote: RemoteInfo; onNewLink: () => Promise<void> }) {
@@ -156,7 +121,15 @@ function LinkCard({ remote, onNewLink }: { remote: RemoteInfo; onNewLink: () => 
           </div>
         )}
       </div>
-      {big && <BigCode remote={remote} onClose={closeBig} />}
+      {big && (
+        <BigCode
+          qr={remote.sync.qr}
+          title="Scan to join"
+          text="Point your phone’s camera at the code. You need to be on the same Wi-Fi."
+          label="Code to join"
+          onClose={closeBig}
+        />
+      )}
     </div>
   );
 }
@@ -209,6 +182,8 @@ export function Remote() {
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState('');
   const reload = useCallback(() => setNonce((n) => n + 1), []);
+  /** The device this runs on, in words: the Remote screen is the phone app's too. */
+  const here = useConnect((v) => hereWord(v.status));
   /** The devices of the last look, to say so when one joins. Null before the first look. */
   const known = useRef<Set<string> | null>(null);
 
@@ -275,19 +250,20 @@ export function Remote() {
         <div>
           <h1>Remote</h1>
           <p>
-            Scan a code with your phone and it becomes a remote for the music playing on this computer. One phone or several, yours or a
+            Scan a code with your phone and it becomes a remote for the music playing on {here}. One phone or several, yours or a
             friend’s. Nothing to install, no code to type.
           </p>
         </div>
       </div>
-      <RestoreNotice lan={lan} onSwitch={onRestore} />
+      <InviteCard />
+      <RestoreNotice lan={lan} device={here} onSwitch={onRestore} />
       <div className="pp-card">
         <div className="pp-line">
           <div>
             <b>Let phones join</b>
             <small>
               {sync.enabled
-                ? `On. Phones reach this computer at ${lan.url}. Switching it off disconnects every device.`
+                ? `On. Phones reach ${here} at ${lan.url}. Switching it off disconnects every device.`
                 : 'Off. Nobody can join, and no device is connected.'}
             </small>
           </div>
@@ -298,7 +274,7 @@ export function Remote() {
             <div>
               <b>Address</b>
               <small>
-                This computer is on more than one network. Pick the one your phones are on.
+                {cap(here)} is on more than one network. Pick the one your phones are on.
                 {sync.enabled && ' Changing it disconnects every device.'}
               </small>
             </div>
@@ -319,7 +295,7 @@ export function Remote() {
           </div>
         )}
         {candidates.length === 0 && !lan.enabled && (
-          <p className="pp-error">This computer has no network address. Connect it to Wi-Fi or a cable first.</p>
+          <p className="pp-error">{cap(here)} has no network address. Connect it to Wi-Fi or a cable first.</p>
         )}
         {lan.error && !lan.restore && (
           <p className="pp-error" role="alert">
