@@ -76,8 +76,7 @@ var (
 
 // desktopBG is the colour the window and the bootstrap page show until the UI
 // has painted: the tile of the logo, which the UI's start-up splash
-// (gui/web/index.html) is drawn on. It is also the webview's own ground, which
-// the UI clears while its transparent mode is on (see main).
+// (gui/web/index.html) is drawn on.
 var desktopBG = [3]uint8{0x0b, 0x0a, 0x16}
 
 // splashStart and splashEnd mark the UI's start-up splash in its index.html
@@ -141,10 +140,6 @@ type desktopApp struct {
 	// why it is not on the asked port, for the log once startup runs.
 	ln     net.Listener
 	lnNote string
-
-	// seeThrough: the window was made able to show through, so the UI may
-	// offer its transparent mode (see main).
-	seeThrough bool
 
 	ctx      atomic.Value  // context.Context of the running window
 	target   atomic.Value  // string: URL of the loopback server
@@ -218,9 +213,6 @@ func main() {
 		}
 	}
 
-	seeThrough := seeThroughSupported()
-	app.seeThrough = seeThrough
-
 	err := wails.Run(&options.App{
 		Title:              desktopTitle,
 		Width:              1280, // the desktop layout starts at 1100
@@ -244,22 +236,6 @@ func main() {
 		OnShutdown: func(context.Context) { app.stop() },
 		Windows: &windows.Options{
 			Theme: windows.Dark,
-			// The UI's transparent mode (gui/web/src/desktop/seeThrough.ts).
-			// A webview's clear pixels only reach the desktop when the window
-			// has no redirection surface (WS_EX_NOREDIRECTIONBITMAP, which is
-			// what WindowIsTranslucent sets), and Windows takes that only when
-			// the window is created. So where the mode is offered the window
-			// is always made that way, and made to look opaque while the mode
-			// is off: the webview's own ground is desktopBG (BackgroundColour),
-			// which covers the first frames, and Mica sits behind everything,
-			// which covers what the webview has not reached yet (the strips a
-			// resize uncovers). The UI says when the mode turns on and off
-			// (seeThroughEvent); the app then clears or restores both. Before
-			// Windows 11 22H2 the window would carry a blur behind it at all
-			// times and has no backdrop to switch, so there it is not made
-			// translucent and the UI does not offer the mode.
-			WindowIsTranslucent: seeThrough,
-			BackdropType:        windows.Mica,
 			// Empty would be %APPDATA%\<exe name>; keep it with the rest.
 			WebviewUserDataPath: userData,
 		},
@@ -296,35 +272,10 @@ func (a *desktopApp) startup(ctx context.Context) {
 		// origin") as an error, through wailsLog.
 		odlog.Info("desktop: window messages accepted from %s", uiOrigin(a.ln))
 	}
-	if a.seeThrough {
-		runtime.EventsOn(ctx, seeThroughEvent, func(data ...interface{}) {
-			if len(data) == 1 {
-				if on, ok := data[0].(bool); ok {
-					a.setSeeThrough(ctx, on)
-				}
-			}
-		})
-	}
 	if err := a.serve(); err != nil {
 		odlog.Error("desktop: %v", err)
 		a.startErr.Store(err.Error())
 	}
-}
-
-// seeThroughEvent is the window event the UI sends with true when its
-// transparent mode turns on and false when it turns off (and once at start).
-const seeThroughEvent = "opendeezer:seeThrough"
-
-// setSeeThrough clears the window's own grounds for the transparent mode, or
-// puts them back: the webview's ground (desktopBG, opaque or clear) and the
-// system backdrop behind the window (Mica, or none).
-func (a *desktopApp) setSeeThrough(ctx context.Context, on bool) {
-	alpha := uint8(255)
-	if on {
-		alpha = 0
-	}
-	runtime.WindowSetBackgroundColour(ctx, desktopBG[0], desktopBG[1], desktopBG[2], alpha)
-	setSystemBackdrop(on)
 }
 
 // signInWindow adapts the Deezer sign-in window to the web server.
@@ -375,18 +326,8 @@ func (a *desktopApp) serve() error {
 	}()
 	url := uiOrigin(ln) + "/"
 	odlog.Info("desktop: web UI on %s", url)
-	a.target.Store(windowURL(url, a.seeThrough))
+	a.target.Store(url)
 	return nil
-}
-
-// windowURL is the address the window opens the UI at. The UI cannot ask the
-// window what it can do (nothing is bound), so it is told on the address
-// whether the window can show through (gui/web/src/desktop/shell.ts).
-func windowURL(url string, seeThrough bool) string {
-	if seeThrough {
-		return url + "?seeThrough=1"
-	}
-	return url
 }
 
 // uiOrigin is the origin of the UI on ln: what the webview reports as the
@@ -496,7 +437,7 @@ func (a *desktopApp) bootstrapPage() string {
 		body = `<h1>OpenDeezer could not start</h1><pre>` + html.EscapeString(msg) + `</pre>` +
 			`<button type="button" onclick="window.runtime.Quit()">Close</button>`
 	} else if url, _ := a.target.Load().(string); url != "" {
-		// %q of a URL made of digits, dots and a fixed query is a valid JS string literal.
+		// %q of a URL made of digits and dots is a valid JS string literal.
 		head = ""
 		body = desktopSplash() + fmt.Sprintf(`<script>location.replace(%q)</script>`, url)
 	}
