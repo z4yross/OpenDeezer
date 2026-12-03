@@ -24,3 +24,16 @@ export const isPhoneHere = (status: ConnectStatus | null | undefined): boolean =
 
 /** "this phone" or "this computer", for the screens that speak of the device they run on. */
 export const hereWord = (status: ConnectStatus | null | undefined): string => (isPhoneHere(status) ? 'this phone' : 'this computer');
+
+/** What to say when a Stop leaves joining on: the owner switched it on at the device itself. */
+export const stillOnText = (name: string): string =>
+  `Joining is still on at ${name}: it was switched on there. Turn off "Let phones join" in Remote on ${name} to stop it.`;
+
+/**
+ * After a Stop: whether the invite stays on screen (the Stop did not get through, friends can still join, the
+ * owner tries again) and what to tell the owner ('' for nothing).
+ */
+export function afterStop(name: string, result: { enabled: boolean } | { error: string }): { keep: boolean; message: string } {
+  if ('error' in result) return { keep: true, message: `Could not stop the invite on ${name}: ${result.error} Try Stop again.` };
+  return { keep: false, message: result.enabled ? stillOnText(name) : '' };
+}

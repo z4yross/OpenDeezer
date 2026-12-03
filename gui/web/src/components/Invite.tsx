@@ -6,14 +6,16 @@
  *
  * - InviteCard: the Remote screen's card, on the phone app.
  * - InviteButton: a line under "Play on" (the Connect device list), on the phone app.
- * - InviteDialog: the code, full screen, mounted once by the app.
+ * - InviteDialog: the code, full screen, mounted once by the app. It also asks the other devices, once, whether
+ *   joining is on there, so an invite left open before the app restarted shows again with its Stop.
  */
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import type { ConnectDevice } from '../api/connect';
 import { BigCode } from '../remote/ui';
-import { useConnect } from '../state/connect';
-import { hideInvite, openInvite, stopInvite, useInvite } from '../state/invite';
-import { inviteTarget, isPhoneHere } from '../state/inviteTarget';
+import { otherDevices, useConnect } from '../state/connect';
+import { dismissInvite, hideInvite, openInvite, restoreInvite, stopInvite, useInvite } from '../state/invite';
+import type { InviteView } from '../state/invite';
+import { inviteTarget, isPhoneHere, stillOnText } from '../state/inviteTarget';
 import { useSession } from '../state/session';
 
 /**
@@ -27,6 +29,30 @@ function useInviteTarget(): { offered: boolean; target: ConnectDevice | null } {
   return { offered, target: offered ? inviteTarget(status) : null };
 }
 
+/** The line that says how the invite on screen is. */
+function onText(invite: InviteView): string {
+  if (invite.stopFailed) return `Still on: the last Stop did not reach ${invite.name}. Friends can join until it does. Try again.`;
+  if (!invite.opened) return `Joining is on at ${invite.name}, switched on there: show its code to friends on the same Wi-Fi. It stays on until you turn off "Let phones join" in Remote on ${invite.name}.`;
+  return `On. Friends on the same Wi-Fi as ${invite.name} scan the code and put music on it. Stop when you are done: they are disconnected.`;
+}
+
+/** Stop for an invite that switched joining on; for the owner's own link, only forgetting it here. */
+function StopButton({ invite, primary = false }: { invite: InviteView; primary?: boolean }) {
+  const cls = `pill pp-tap${primary ? ' is-primary' : ''}`;
+  if (!invite.opened) {
+    return (
+      <button type="button" className={cls} disabled={invite.busy} onClick={dismissInvite} title={stillOnText(invite.name)}>
+        Done
+      </button>
+    );
+  }
+  return (
+    <button type="button" className={cls} disabled={invite.busy} onClick={() => void stopInvite()}>
+      {invite.busy ? 'Stopping…' : invite.stopFailed ? 'Retry Stop' : 'Stop inviting'}
+    </button>
+  );
+}
+
 export function InviteCard() {
   const { offered, target } = useInviteTarget();
   const invite = useInvite((v) => v);
@@ -37,9 +63,9 @@ export function InviteCard() {
       <div className="pp-line">
         <div>
           <b>Invite friends to play</b>
-          <small>
+          <small role={invite.stopFailed ? 'alert' : undefined}>
             {on
-              ? `On. Friends on the same Wi-Fi as ${invite.name} scan the code and put music on it. Stop when you are done: they are disconnected.`
+              ? onText(invite)
               : target
                 ? `Show a code your friends scan with their phone’s camera, no app needed. They join ${target.name}, where the music plays, and can search, queue and skip. Not your account or your settings.`
                 : 'Open OpenDeezer on your computer, signed in to the same Deezer account and on the same Wi-Fi, to invite friends to play on it.'}
@@ -51,9 +77,7 @@ export function InviteCard() {
           <button type="button" className="pill is-primary pp-tap" disabled={invite.busy} onClick={() => void openInvite(invite.device, invite.name)}>
             Show the code
           </button>
-          <button type="button" className="pill pp-tap" disabled={invite.busy} onClick={() => void stopInvite()}>
-            Stop
-          </button>
+          <StopButton invite={invite} />
         </div>
       ) : (
         target && (
@@ -86,13 +110,21 @@ export function InviteButton({ onDone }: { onDone?: () => void }) {
         void openInvite(to.id, to.name);
       }}
     >
-      {on ? 'Show the invite code' : `Invite friends to play on ${to.name}`}
+      {on ? `Show the invite code for ${to.name}` : `Invite friends to play on ${to.name}`}
     </button>
   );
 }
 
 export function InviteDialog() {
   const invite = useInvite((v) => v);
+  const { offered } = useInviteTarget();
+  const status = useConnect((v) => v.status);
+  const others = otherDevices(status).filter((d) => d.online !== false);
+  const ids = others.map((d) => d.id).join(',');
+  useEffect(() => {
+    if (offered && ids) void restoreInvite(others);
+    // Asked again only when the devices around change; restoreInvite asks each device once.
+  }, [offered, ids]);
   const close = useCallback(() => hideInvite(), []);
   if (!invite.shown || !invite.url) return null;
   return (
@@ -103,9 +135,10 @@ export function InviteDialog() {
       label={`Invite to play on ${invite.name}`}
       onClose={close}
     >
-      <button type="button" className="pill pp-tap" disabled={invite.busy} onClick={() => void stopInvite()}>
-        Stop inviting
-      </button>
+      {invite.stopFailed && (
+        <p role="alert">The last Stop did not reach {invite.name}. Friends can still join until it does.</p>
+      )}
+      <StopButton invite={invite} />
     </BigCode>
   );
 }

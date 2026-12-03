@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConnectDevice, ConnectKind, ConnectStatus } from '../api/connect.ts';
-import { hereWord, inviteTarget, isPhoneHere } from './inviteTarget.ts';
+import { afterStop, hereWord, inviteTarget, isPhoneHere, stillOnText } from './inviteTarget.ts';
 
 const dev = (id: string, kind: ConnectKind, self: boolean, online = true): ConnectDevice => ({
   id, name: id, kind, version: 't', self, online, state: null,
@@ -41,4 +41,13 @@ test('the words follow the device the app runs on', () => {
   assert.equal(hereWord(group(undefined, [PHONE])), 'this phone');
   assert.equal(hereWord(group(undefined, [PHONE], true, 'desktop')), 'this computer');
   assert.equal(hereWord(null), 'this computer');
+});
+
+test('a Stop that fails keeps the invite for a retry; one that leaves joining on says why', () => {
+  const failed = afterStop('Desk', { error: 'The other device did not answer.' });
+  assert.equal(failed.keep, true);
+  assert.match(failed.message, /Desk.*did not answer.*Try Stop again/);
+  assert.deepEqual(afterStop('Desk', { enabled: true }), { keep: false, message: stillOnText('Desk') });
+  assert.match(stillOnText('Desk'), /Remote on Desk/);
+  assert.deepEqual(afterStop('Desk', { enabled: false }), { keep: false, message: '' });
 });

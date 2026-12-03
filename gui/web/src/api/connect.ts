@@ -121,6 +121,7 @@ export const connectApi = {
     request<{ ok: boolean }>(`/connect/devices/${id(device)}/command`, { method: 'POST', body: { name, args } }),
   queue: (device: string) => request<ApiQueue>(`/connect/devices/${id(device)}/queue`),
   transfer: (from: string, to: string) => request<ConnectStatus>('/connect/transfer', { method: 'POST', body: { from, to } }),
+  inviteStatus: (device: string) => request<ConnectInvite>(`/connect/devices/${id(device)}/invite`),
   invite: (device: string) => request<ConnectInvite>(`/connect/devices/${id(device)}/invite`, { method: 'POST' }),
   closeInvite: (device: string) => request<ConnectInvite>(`/connect/devices/${id(device)}/invite`, { method: 'DELETE' }),
 };
