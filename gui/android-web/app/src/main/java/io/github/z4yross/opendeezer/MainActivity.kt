@@ -45,13 +45,34 @@ class MainActivity : Activity() {
      * the page has drawn its first frame: the window's first draw is held
      * until then. That frame is the page's own splash (gui/web/index.html),
      * the full poster with the logo at the same size and place, which stays
-     * until the UI has its first data. So nothing blank or half-drawn shows.
+     * until the UI has its first data.
+     *
+     * Should the page not have drawn after [SPLASH_MAX_MS], the window draws
+     * anyway, with [cover] over the unpainted web view: the same logo on the
+     * same colour as the system splash (R.drawable.splash_window), until the
+     * page has drawn. So that case does not show a blank web view either.
      */
     private var pageDrawn = false
     private val main = Handler(Looper.getMainLooper())
 
     /** Lets the window draw even if the page never says it has (it always should: it is served from this process). */
-    private val pageLate = Runnable { showPage() }
+    private val pageLate = Runnable {
+        if (!pagePainted) {
+            val view = View(this).apply {
+                background = getDrawable(R.drawable.splash_window)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            cover = view
+            addContentView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        showPage()
+    }
+
+    /** The page has drawn its first frame. */
+    private var pagePainted = false
+
+    /** Over the web view only when the window had to draw before the page did (see [pageLate]). */
+    private var cover: View? = null
 
     /**
      * Sets the --shell-inset-* custom properties of the page to the current
@@ -181,6 +202,9 @@ class MainActivity : Activity() {
             override fun onPageCommitVisible(view: WebView, url: String?) {
                 if (insetScript.isNotEmpty()) view.evaluateJavascript(insetScript, null)
                 // The page's first frame is its own splash: the window can draw it.
+                pagePainted = true
+                cover?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                cover = null
                 showPage()
             }
 
