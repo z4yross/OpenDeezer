@@ -42,12 +42,25 @@ export function fitsBox(box: TitleBox, lines: number): boolean {
   return box.textHeight <= lines * box.lineHeight + box.lineHeight / 2 && box.textWidth <= box.boxWidth + 1;
 }
 
-/** `text` cut to about `n` characters, back to a word's end when one is near, with an ellipsis. */
+const segmenter: { segment(s: string): Iterable<{ segment: string }> } | null =
+  typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+
+/**
+ * The characters of `text` as a reader sees them: one entry per grapheme (an accented letter, a flag, an emoji with
+ * its skin tone), or per code point where Intl.Segmenter is missing. Never half a surrogate pair.
+ */
+export function graphemes(text: string): string[] {
+  return segmenter ? Array.from(segmenter.segment(text), (s) => s.segment) : Array.from(text);
+}
+
+/** `text` cut to about `n` characters (graphemes), back to a word's end when one is near, with an ellipsis. */
 export function shorten(text: string, n: number): string {
-  let s = text.slice(0, Math.max(1, n));
+  const chars = graphemes(text);
+  const keep = Math.max(1, n);
+  let s = chars.slice(0, keep).join('');
   const space = s.lastIndexOf(' ');
   // Ending inside a word: back to the space before it, unless that loses too much.
-  if (n < text.length && text[s.length] !== ' ' && space > s.length * 0.6) s = s.slice(0, space);
+  if (keep < chars.length && chars[keep] !== ' ' && space > s.length * 0.6) s = s.slice(0, space);
   return `${s.replace(/[\s,;:·–—-]+$/u, '')}…`;
 }
 

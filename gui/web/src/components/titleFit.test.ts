@@ -1,7 +1,23 @@
 /** Tests for fitting a large title to its box. Run with `pnpm test`. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FIT_STEPS, clampLines, fitsBox, lineHeightPx, longestFitting, pickFit, shorten } from './titleFit.ts';
+import { FIT_STEPS, clampLines, fitsBox, graphemes, lineHeightPx, longestFitting, pickFit, shorten } from './titleFit.ts';
+
+const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
+
+test('a cut never splits a character', () => {
+  // Astral letters (two UTF-16 units each), an emoji with a skin tone, a flag, a combining accent.
+  const title = '𝔐𝔞𝔯𝔟𝔩𝔢 👋🏽 🇨🇴 Café 𠜎𠜱𠝹';
+  assert.deepEqual(graphemes('a👋🏽🇨🇴é'), ['a', '👋🏽', '🇨🇴', 'é']);
+  for (let n = 0; n <= graphemes(title).length; n++) {
+    const cut = shorten(title, n);
+    assert.ok(!lone.test(cut), `half a surrogate pair at ${n}: ${JSON.stringify(cut)}`);
+    assert.ok(title.startsWith(cut.slice(0, -1)), `not a prefix at ${n}`);
+  }
+  assert.equal(shorten('𝔐𝔞𝔯𝔟𝔩𝔢', 3), '𝔐𝔞𝔯…');
+  assert.equal(shorten('👋🏽👋🏽👋🏽', 1), '👋🏽…');
+  assert.equal(shorten('Cafés', 4), 'Café…');
+});
 
 test('a cut title ends at a word with an ellipsis', () => {
   assert.equal(shorten('Extremely Long Words From the Ballroom', 20), 'Extremely Long Words…');
