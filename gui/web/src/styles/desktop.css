@@ -123,8 +123,6 @@ html[data-shell='desktop'] .topbar * {
 
 .win-btn.chip.is-icon {
   padding: 6px;
-  background-image: var(--glass-grain);
-  background-size: var(--glass-grain-size);
   transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 

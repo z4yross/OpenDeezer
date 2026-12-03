@@ -36,6 +36,16 @@
   mix-blend-mode: color;
 }
 
+/* Film grain on the ground between the letters, as in the logo; the letters stay clean. */
+.backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: var(--backdrop-grain);
+  background-size: var(--backdrop-grain-size);
+}
+
 .backdrop-row {
   position: absolute;
   left: 0;
@@ -98,9 +108,6 @@
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)) brightness(var(--glass-brightness));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)) brightness(var(--glass-brightness));
   box-shadow: var(--glass-shadow);
-  /* A faint film grain, as in the logo. */
-  background-image: var(--glass-grain);
-  background-size: var(--glass-grain-size);
   min-width: 0;
   min-height: 0;
 }
@@ -207,10 +214,8 @@
   flex: none;
   font-size: 18px;
   font-weight: 700;
-  /* The same frosted chip as the rest of the top bar. */
+  /* The same chip as the rest of the top bar. */
   background: var(--glass-chip);
-  background-image: var(--glass-grain);
-  background-size: var(--glass-grain-size);
   padding: 6px 14px 6px 6px;
   border-radius: var(--radius-chip);
   margin-right: 10px;
@@ -226,8 +231,6 @@
   flex: 0 1 420px;
   min-width: 150px;
   background: var(--glass-chip);
-  background-image: var(--glass-grain);
-  background-size: var(--glass-grain-size);
   border: 1px solid transparent;
   border-radius: var(--radius-chip);
   padding: 8px 14px;
@@ -318,12 +321,6 @@
   .chip.is-icon:has(.chip-text) {
     padding: 8px 13px;
   }
-}
-
-/* The top bar's chips carry the same faint grain as the glass. */
-.topbar .chip:not(.is-on) {
-  background-image: var(--glass-grain);
-  background-size: var(--glass-grain-size);
 }
 
 /* ---------- dock ---------- */
