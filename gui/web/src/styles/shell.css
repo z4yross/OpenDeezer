@@ -17,39 +17,6 @@
   white-space: nowrap;
 }
 
-/*
- * The logo's two materials over the letters: a soft gradient of the cover's
- * three inks (placed as in the mark: warm at the right, amber at the top,
- * blue at the bottom) and film grain over everything in the backdrop. Both sit
- * under the glass sheets, so text never runs on them directly.
- */
-.backdrop::before {
-  content: '';
-  position: absolute;
-  inset: -12%;
-  /* Each ink is placed away from the rows that usually carry it, so it has other colours to melt into. */
-  background:
-    radial-gradient(50% 56% at 96% 62%, color-mix(in oklab, var(--ink-3) var(--backdrop-wash), transparent), transparent 72%),
-    radial-gradient(44% 46% at 6% 8%, color-mix(in oklab, var(--ink-2) var(--backdrop-wash), transparent), transparent 72%),
-    radial-gradient(48% 50% at 22% 100%, color-mix(in oklab, var(--ink-1) var(--backdrop-wash), transparent), transparent 72%);
-  filter: blur(40px);
-  /* Over the letters, colour only: the inks bleed across the rows and the stripes melt into one gradient, the dark gaps stay dark. */
-  mix-blend-mode: color;
-  z-index: 1;
-}
-
-.backdrop::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.75' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  2.4 0 0 0 -.9'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23g)'/%3E%3C/svg%3E");
-  background-size: 240px 240px;
-  mix-blend-mode: overlay;
-  opacity: var(--backdrop-grain);
-  z-index: 2;
-}
-
-/* Rows span the window; each word is centred on its row and sized in Backdrop.tsx. */
 .backdrop-row {
   position: absolute;
   left: 0;
