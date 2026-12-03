@@ -12,6 +12,7 @@ import './styles/shell.css';
 import './styles/screens.css';
 import './styles/poster.css';
 import './styles/states.css';
+import './styles/skeleton.css';
 import './styles/remote.css';
 import './styles/output.css';
 import './styles/desktop.css';
