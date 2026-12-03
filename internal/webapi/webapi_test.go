@@ -1088,6 +1088,9 @@ func (f *fakeEngine) blocklist(name string, args ...any) (Blocklist, error) {
 }
 func (f *fakeEngine) Blocklist() (Blocklist, error) { return f.blocklist("Blocklist") }
 func (f *fakeEngine) BlocklistAdd(r BlockAddRequest) (Blocklist, error) {
+	if r.Subtitle != "" || r.Image != "" {
+		return f.blocklist("BlocklistAdd", r.Kind, r.ID, r.Name, "|", r.Subtitle, "|", r.Image)
+	}
 	return f.blocklist("BlocklistAdd", r.Kind, r.ID, r.Name)
 }
 func (f *fakeEngine) BlocklistRemove(kind, id string) (Blocklist, error) {
@@ -1108,12 +1111,20 @@ func (f *fakeEngine) BlocklistOptions(id string) (BlockOptions, error) {
 func (f *fakeEngine) BlocklistCheck(ids []string) ([]string, error) {
 	return nil, f.act("BlocklistCheck", strings.Join(ids, ","))
 }
+func (f *fakeEngine) BlocklistGenres() ([]BlockGenre, error) {
+	if err := f.act("BlocklistGenres"); err != nil {
+		return nil, err
+	}
+	return []BlockGenre{{ID: "116", Name: "Rap/Hip Hop", Image: "https://cdn-images.dzcdn.net/images/misc/x/250x250.jpg"}}, nil
+}
 
 func TestBlocklistRoutes(t *testing.T) {
 	for _, tc := range []struct{ method, path, body, call string }{
 		{"GET", "/api/blocklist", "", "Blocklist"},
 		{"POST", "/api/blocklist", `{"kind":"artist","id":"27","name":" Daft Punk "}`, "BlocklistAdd artist 27 Daft Punk"},
 		{"POST", "/api/blocklist", `{"kind":"track","id":"-12"}`, "BlocklistAdd track -12"},
+		{"POST", "/api/blocklist", `{"kind":"track","id":"9","name":"One","subtitle":" Metallica ","image":" https://cdn-images.dzcdn.net/a.jpg "}`,
+			"BlocklistAdd track 9 One | Metallica | https://cdn-images.dzcdn.net/a.jpg"},
 		{"DELETE", "/api/blocklist/genre/116", "", "BlocklistRemove genre 116"},
 		{"PATCH", "/api/blocklist/genre/116", `{"enabled":false}`, "BlocklistSetEnabled genre 116 false"},
 		{"PATCH", "/api/blocklist", `{"kind":"genre","enabled":true}`, "BlocklistSetAllEnabled genre true"},
@@ -1140,6 +1151,12 @@ func TestBlocklistRoutes(t *testing.T) {
 		f.lastCall() != "BlocklistOptions 3135556" {
 		t.Errorf("options: status %d body %s call %q", code, raw, f.lastCall())
 	}
+	code, body, raw = do(t, f, "GET", "/api/blocklist/genres", "")
+	if gs, _ := body["genres"].([]any); code != 200 || len(gs) != 1 || f.lastCall() != "BlocklistGenres" {
+		t.Errorf("genres: status %d body %s call %q", code, raw, f.lastCall())
+	} else if g, _ := gs[0].(map[string]any); g["id"] != "116" || g["name"] != "Rap/Hip Hop" || g["image"] == "" {
+		t.Errorf("genres: row %v", g)
+	}
 	code, body, raw = do(t, f, "POST", "/api/blocklist/check", `{"trackIds":["1","2"]}`)
 	if blocked, ok := body["blocked"].([]any); code != 200 || !ok || len(blocked) != 0 || f.lastCall() != "BlocklistCheck 1,2" {
 		t.Errorf("check: status %d body %s call %q (blocked must be an array, never null)", code, raw, f.lastCall())
@@ -1153,6 +1170,8 @@ func TestBlocklistRoutes(t *testing.T) {
 		{"POST", "/api/blocklist", `{"kind":"genre"}`},
 		{"POST", "/api/blocklist", `{"kind":"genre","id":"1 2"}`},
 		{"POST", "/api/blocklist", `{"kind":"genre","id":"1","name":"` + longName + `"}`},
+		{"POST", "/api/blocklist", `{"kind":"genre","id":"1","subtitle":"` + longName + `"}`},
+		{"POST", "/api/blocklist", `{"kind":"genre","id":"1","image":"https://cdn-images.dzcdn.net/` + strings.Repeat("x", MaxBlockImageLen) + `"}`},
 		{"DELETE", "/api/blocklist/album/1", ""},
 		{"DELETE", "/api/blocklist/genre/a%20b", ""},
 		{"PATCH", "/api/blocklist/genre/1", `{}`},

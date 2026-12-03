@@ -12,8 +12,8 @@ import { api } from '../api/client';
 import { isMock } from '../api/config';
 import { getTrack } from '../data/catalog';
 import { addedNotice, blocks, isBlocked, withAllEnabled, withEnabled, withEntry, withoutEntry } from '../data/blocklist';
-import type { BlockChange, BlockEntry, BlockKind, BlockOptions } from '../data/blocklist';
-import { mockBlockEntries, mockGenresOf } from '../data/mock';
+import type { BlockArt, BlockChange, BlockEntry, BlockGenre, BlockKind, BlockOptions } from '../data/blocklist';
+import { mockBlockEntries, mockBlockGenres, mockGenresOf } from '../data/mock';
 import { setBlocklistVersionListener } from './blocklistVersion';
 import { notify } from './notice';
 import { getOutputMode } from './output';
@@ -44,20 +44,22 @@ function subscribe(listener: () => void): () => void {
 
 interface Backend {
   list(): Promise<BlockChange>;
-  add(kind: BlockKind, id: string, name: string, skip: boolean): Promise<BlockChange>;
+  add(kind: BlockKind, id: string, name: string, skip: boolean, art: BlockArt): Promise<BlockChange>;
   remove(kind: BlockKind, id: string): Promise<BlockChange>;
   setEnabled(kind: BlockKind, id: string, enabled: boolean): Promise<BlockChange>;
   setAllEnabled(kind: BlockKind | '', enabled: boolean): Promise<BlockChange>;
   options(trackId: string, signal?: AbortSignal): Promise<BlockOptions>;
+  genres(): Promise<BlockGenre[]>;
 }
 
 const live: Backend = {
   list: () => api.blocklist(),
-  add: (kind, id, name, skip) => api.blockAdd(kind, id, name, skip),
+  add: (kind, id, name, skip, art) => api.blockAdd(kind, id, name, skip, art),
   remove: (kind, id) => api.blockRemove(kind, id),
   setEnabled: (kind, id, enabled) => api.blockSetEnabled(kind, id, enabled),
   setAllEnabled: (kind, enabled) => api.blockSetAllEnabled(kind, enabled),
   options: (trackId, signal) => api.blockOptions(trackId, signal),
+  genres: () => api.blockGenres(),
 };
 
 /* The demo: a list in memory, sample genres per artist, and the demo queue cleaned by hand. */
@@ -95,8 +97,8 @@ function demoChange(entries: BlockEntry[], effect: Pick<BlockChange, 'skipped' |
 
 const demo: Backend = {
   list: () => Promise.resolve({ version: demoVersion, entries: demoEntries, skipped: false, removed: 0 }),
-  add(kind, id, name, skip) {
-    demoEntries = withEntry(demoEntries, kind, id, name, new Date().toISOString());
+  add(kind, id, name, skip, art) {
+    demoEntries = withEntry(demoEntries, kind, id, name, new Date().toISOString(), art);
     return demoChange(demoEntries, demoApply(skip));
   },
   remove: (kind, id) => demoChange(withoutEntry(demoEntries, kind, id)),
@@ -123,6 +125,7 @@ const demo: Backend = {
         });
       }, 450);
     }),
+  genres: () => new Promise((done) => window.setTimeout(() => done(mockBlockGenres), 250)),
 };
 
 const backend = (): Backend => (isMock ? demo : live);
@@ -210,10 +213,10 @@ export const blocklist = {
    * Block something, say so, and offer to take it back. Whatever was skipped
    * or taken out of the queue stays that way: undo only lifts the block.
    */
-  async add(kind: BlockKind, id: string, name: string): Promise<void> {
+  async add(kind: BlockKind, id: string, name: string, art: BlockArt = {}): Promise<void> {
     const here = playsHere();
     const known = state.entries.find((e) => e.kind === kind && e.id === id);
-    const done = await run(backend().add(kind, id, name, !here));
+    const done = await run(backend().add(kind, id, name, !here, art));
     if (!done) return;
     const effect = here ? await cleanLocalQueue(true) : done;
     const recommended = here ? effect.skipped || effect.removed > 0 || playerStore.get().endless : playerStore.get().endless;
@@ -240,6 +243,16 @@ export const blocklist = {
     if (done && enabled && playsHere()) await cleanLocalQueue(false);
   },
 
+  /**
+   * The one switch the screens show: on keeps the thing out (adding it when
+   * it is not listed yet), off sets it aside without losing it.
+   */
+  async toggle(kind: BlockKind, id: string, name: string, on: boolean, art: BlockArt = {}): Promise<void> {
+    const known = state.entries.find((e) => e.kind === kind && e.id === id);
+    if (on && !known) await blocklist.add(kind, id, name, art);
+    else if (known) await blocklist.setEnabled(kind, id, on);
+  },
+
   /** What could be blocked for a track. Rejects when the engine cannot be asked. */
   options: (trackId: string, signal?: AbortSignal): Promise<BlockOptions> => backend().options(trackId, signal),
 };
@@ -248,4 +261,45 @@ export const blocklist = {
 export function useBlocklist(): BlocklistState {
   useEffect(() => blocklist.ensure(), []);
   return useSyncExternalStore(subscribe, () => state);
+}
+
+/* ---------- Deezer's genres, to pick from ---------- */
+
+export interface BlockGenresState {
+  genres: BlockGenre[];
+  status: 'idle' | 'loading' | 'ready' | 'error';
+}
+
+let genresState: BlockGenresState = { genres: [], status: 'idle' };
+const genreListeners = new Set<() => void>();
+
+function setGenres(next: BlockGenresState): void {
+  genresState = next;
+  genreListeners.forEach((listener) => listener());
+}
+
+function subscribeGenres(listener: () => void): () => void {
+  genreListeners.add(listener);
+  return () => genreListeners.delete(listener);
+}
+
+/** Fetch the genre list once (the engine caches it too); again after a failure. */
+export function ensureBlockGenres(): void {
+  if (isDevice() || genresState.status === 'loading' || genresState.status === 'ready') return;
+  setGenres({ ...genresState, status: 'loading' });
+  backend()
+    .genres()
+    .then(
+      (genres) => setGenres({ genres, status: 'ready' }),
+      () => setGenres({ ...genresState, status: 'error' }),
+    );
+}
+
+/** The genre picture for an id, when the list is here. */
+export const genreImage = (id: string): string => genresState.genres.find((g) => g.id === id)?.image ?? '';
+
+/** Deezer's genres. They load the first time a screen that shows them is on screen. */
+export function useBlockGenres(): BlockGenresState {
+  useEffect(() => ensureBlockGenres(), []);
+  return useSyncExternalStore(subscribeGenres, () => genresState);
 }

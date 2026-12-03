@@ -1,7 +1,8 @@
 /*
- * "Not for me": the control on the playing track, the "Tuned out" strip on
- * Flow and the list screen. Tokens only. Surfaces are told apart by fill and
- * glass, not by strokes (PRODUCT.md); the menu itself is `.chip-menu`.
+ * "Not for me": the chip on Flow and its dropdown (a bottom sheet on a
+ * phone), the short menu on the playing track and the list screen. Tokens
+ * only. Surfaces are frosted glass (`.sheet`) told apart by fill, never by
+ * strokes (PRODUCT.md).
  */
 
 /* ---------- the control and its menu ---------- */
@@ -16,40 +17,246 @@
   color: var(--text);
 }
 
+/* On Flow (desktop) the chip closes the row of moods, on its right. */
+.flow > .flow-top {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.flow-top > .moods {
+  flex: 1;
+}
+
+.nfm-chip > .chip {
+  cursor: pointer;
+}
+
+.nfm-chip > .chip:hover,
+.nfm-chip > .is-open {
+  background: var(--fill-2);
+}
+
+/* A phone's header has room for the icon and the count only. */
+.nfm-compact {
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+/* The count on the Flow chip: how many entries are in force. */
+
+.nfm-count {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: var(--primary);
+  color: var(--on-light);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
 /*
- * The menu is drawn on the page, not in the sheet its button is in (a sheet
- * clips what leaves it), and placed by the component: under the button when
- * there is room, else above, always inside the window.
+ * The dropdown is drawn on the page, not in the sheet its button is in (a
+ * sheet clips what leaves it), and placed by the component: under the button
+ * when there is room, else above, always inside the window.
  */
-.nfm-menu {
+.nfm-panel {
   position: fixed;
-  top: auto;
-  right: auto;
   z-index: 60;
-  max-width: none;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 10px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-card);
   font-size: var(--fs-body);
   font-weight: 400;
   text-align: left;
   color: var(--text);
 }
 
-.nfm-menu b {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* On a phone: a sheet from the bottom edge, over a dimmed page. */
+.nfm-panel.is-sheet {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 82vh;
+  max-height: 82dvh;
+  padding: 14px 14px calc(16px + env(safe-area-inset-bottom));
+  border-radius: var(--radius-sheet-mobile) var(--radius-sheet-mobile) 0 0;
+  animation: nfm-rise 0.2s ease-out;
 }
 
-.nfm-menu small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.nfm-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+@keyframes nfm-rise {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+
+.nfm-panel-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 4px 6px 6px;
+}
+
+.nfm-panel-head > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.nfm-panel-head b {
+  display: block;
+  font-size: var(--fs-lead);
+}
+
+.nfm-panel-head small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-dim);
+  font-size: var(--fs-small);
+}
+
+.nfm-panel-head .icon-btn {
+  flex: none;
+  margin: 0 -2px 0 0;
+}
+
+.nfm-section {
+  display: grid;
+  gap: 2px;
+  padding-top: 8px;
+}
+
+.nfm-section h3 {
+  padding: 0 6px 4px;
+  color: var(--text-dim);
+  font-size: var(--fs-small);
+  font-weight: 700;
+}
+
+.nfm-note {
+  padding: 4px 6px;
+  color: var(--text-dim);
+  font-size: var(--fs-small);
 }
 
 .nfm-head {
-  padding-top: 8px;
   font-weight: 700;
-  opacity: 0.85;
+}
+
+/* A row that is one switch: artwork, two lines, the switch. */
+.nfm-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px;
+  border-radius: var(--radius-row);
+  text-align: left;
+}
+
+.nfm-row:hover {
+  background: var(--fill-hover);
+}
+
+.nfm-row-text {
+  display: grid;
+  min-width: 0;
+}
+
+.nfm-row-text b,
+.nfm-row-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nfm-row-text small {
+  color: var(--text-dim);
+  font-size: var(--fs-small);
+}
+
+.nfm-row:not(.is-on) .nfm-art {
+  opacity: 0.7;
+}
+
+/* Artwork not known yet: the first letter on a fill. */
+.nfm-art-letter {
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--fill-2);
+  color: var(--text-dim);
+  font-weight: 700;
+}
+
+/* Genres: chips with their picture. Lit = kept out. */
+.nfm-genres {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 4px 2px;
+}
+
+.nfm-genre {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 11px 3px 3px;
+  border-radius: var(--radius-chip);
+  background: var(--fill-1);
+  font-size: var(--fs-note);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.nfm-genre:hover {
+  background: var(--fill-2);
+}
+
+.nfm-genre.is-on {
+  background: var(--primary);
+  color: var(--on-light);
+  font-weight: 700;
+}
+
+.nfm-genre .nfm-genre-art {
+  flex: none;
+}
+
+/* "See all": the way to the whole list, in the head of the dropdown. */
+.nfm-all {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding: 6px 8px 6px 12px;
+  border-radius: var(--radius-chip);
+  background: var(--fill-1);
+  font-size: var(--fs-small);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.nfm-all:hover {
+  background: var(--fill-2);
 }
 
 .nfm-wait {
@@ -79,92 +286,15 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nfm-wait i {
+  .nfm-wait i,
+  .nfm-panel.is-sheet {
     animation: none;
     opacity: 0.6;
   }
-}
 
-/* ---------- the strip on Flow ---------- */
-
-.tuned {
-  display: flex;
-  align-items: baseline;
-  gap: 6px 14px;
-  flex-wrap: wrap;
-  margin-top: 22px;
-}
-
-.tuned h2 {
-  flex: none;
-  font-size: var(--fs-note);
-  font-weight: 700;
-  color: var(--text-dim);
-}
-
-.tuned-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-/* Set aside: the genre plays again, so the chip steps back. Tuned out: it is lit. */
-.tuned-chip {
-  padding: 6px 11px 6px 9px;
-  font-size: var(--fs-note);
-  gap: 5px;
-  background: var(--fill-hover);
-  color: var(--text-dim);
-}
-
-.tuned-chip:hover {
-  background: var(--fill-1);
-}
-
-.tuned-chip.is-out {
-  background: var(--fill-2);
-  color: var(--text);
-  font-weight: 700;
-}
-
-.tuned-chip.is-out:hover {
-  background: rgba(255, 255, 255, 0.22);
-}
-
-.tuned-more {
-  font-size: var(--fs-note);
-  color: var(--text-dim);
-  gap: 3px;
-  padding-top: 6px;
-  padding-bottom: 6px;
-}
-
-/* On a phone: one line under the player's last row, scrolled sideways when it is long. */
-.flow-mobile .tuned {
-  flex-wrap: nowrap;
-  align-items: center;
-  margin-top: 14px;
-  text-align: left;
-}
-
-.flow-mobile .tuned-chips {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-  /* Room for the focus ring, which the scroll box would clip. */
-  padding: 3px;
-  margin: -3px;
-}
-
-.flow-mobile .tuned-chips::-webkit-scrollbar {
-  display: none;
-}
-
-.flow-mobile .tuned-chip,
-.flow-mobile .tuned-more {
-  flex: none;
+  .nfm-panel.is-sheet {
+    opacity: 1;
+  }
 }
 
 /* ---------- the list screen ---------- */
@@ -192,33 +322,12 @@
 }
 
 .tuned-group {
-  margin-top: 26px;
+  margin-top: 24px;
 }
 
-.tuned-group-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-}
-
-.tuned-group-head h2 {
+.tuned-group h2 {
+  margin-bottom: 8px;
   font-size: var(--fs-h2);
-}
-
-.tuned-group-head span {
-  color: var(--text-dim);
-  font-size: var(--fs-note);
-}
-
-.tuned-group-head .text-btn {
-  margin-left: auto;
-}
-
-.tuned-note {
-  margin: 2px 0 8px;
-  color: var(--text-dim);
-  font-size: var(--fs-note);
 }
 
 .tuned-list {
@@ -232,12 +341,16 @@
 /* Rows are cards of fill; no rules between them. */
 .tuned-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: 44px minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 16px;
-  padding: 10px 14px;
+  gap: 14px;
+  padding: 8px 14px 8px 8px;
   border-radius: var(--radius-row);
   background: var(--fill-1);
+}
+
+.tuned-row-text {
+  min-width: 0;
 }
 
 .tuned-row b,
@@ -259,6 +372,10 @@
 .tuned-row.is-off b {
   color: var(--text-dim);
   font-weight: 500;
+}
+
+.tuned-row.is-off .nfm-art {
+  opacity: 0.55;
 }
 
 .tuned-remove {

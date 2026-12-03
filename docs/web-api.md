@@ -650,8 +650,12 @@ being lost. Removing an entry deletes it.
 BlockEntry {
   "kind": "track|artist|genre", "id": "116", "name": "Rap/Hip Hop",
   "enabled": true,                       // the block is in force
-  "addedAt": "2026-12-02T10:00:00Z"
+  "addedAt": "2026-12-02T10:00:00Z",
+  "subtitle": "Daft Punk",               // a track's artist; left out when unknown
+  "image": "https://cdn-images.dzcdn.net/images/misc/…/250x250-000000-80-0-0.jpg"
+                                         // album cover, artist or genre picture; left out when unknown
 }
+BlockGenre { "id": "116", "name": "Rap/Hip Hop", "image": "https://cdn-images.dzcdn.net/…" }
 Blocklist {
   "version": 1764669600000,              // equals PlayerState.blocklistVersion
   "entries": [BlockEntry],               // oldest first, at most 2000
@@ -669,10 +673,11 @@ BlockOptions {
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | GET | `/api/blocklist` | | `Blocklist` |
-| POST | `/api/blocklist` | `{"kind","id","name","skip":true}` | `Blocklist`. Adds the entry; one that exists is switched back on (its `name` is replaced when a new one is sent). `name` is optional (the id is shown then), 200 characters at most. `400` unknown kind, bad id, or a full list |
+| POST | `/api/blocklist` | `{"kind","id","name","subtitle","image","skip":true}` | `Blocklist`. Adds the entry; one that exists is switched back on (its `name`, `subtitle` and `image` are replaced when new ones are sent). `name` is optional (the id is shown then), 200 characters at most; so is `subtitle`. `image` is optional, 512 characters at most, and kept only when it is an `https` URL on Deezer's image hosts (`*.dzcdn.net`, `*.deezer.com`). `400` unknown kind, bad id, too long a field, or a full list |
 | PATCH | `/api/blocklist/{kind}/{id}` | `{"enabled":bool}` | `Blocklist`; `404` unknown entry |
 | DELETE | `/api/blocklist/{kind}/{id}` | | `Blocklist`; `404` unknown entry |
 | PATCH | `/api/blocklist` | `{"enabled":bool,"kind":"genre"}` | `Blocklist`. Switches every entry of that kind; without `kind`, every entry |
+| GET | `/api/blocklist/genres` | | `{"genres":[BlockGenre]}`: Deezer's genres to pick from, with their pictures. `502` when the list cannot be loaded and none is cached |
 | GET | `/api/blocklist/options/{trackId}` | | `BlockOptions`: what could be blocked for that track |
 | POST | `/api/blocklist/check` | `{"trackIds":["…"]}` (500 at most) | `{"blocked":["…"]}`: the ids among them that are blocked now |
 
@@ -701,11 +706,25 @@ BlockOptions {
   memory (4000 albums). They are made only while at least one genre entry is
   enabled. A batch waits at most 6 s for them; a track whose genres are not
   known by then, or whose lookup failed, is not filtered by genre.
-- **Who may call it.** The host, every route. A `control` token may read
-  the list, read `options`, `check` and add entries (`POST`); it may not
-  switch, bulk-switch or remove entries (`403 forbidden_scope`): a button
-  can say "not this", it cannot undo what the listener decided. Joined
-  devices reach none of it.
+- **Artwork.** `subtitle` and `image` are stored with the entry when it is
+  added: what the body carries, else what the engine holds (the cover and
+  artist of a track it played or queued, the picture of a genre from the
+  genre list). What is still missing, and every entry of a list written
+  before artwork was stored, is looked up in the background after the list
+  is read (`GET https://api.deezer.com/track/{id}`, `/artist/{id}`,
+  `/genre/{id}`; a genre on the genre list needs no call of its own), 10
+  entries per pass, 3 at a time, 2 s between passes, and saved to the file;
+  `blocklistVersion` changes then. A lookup that answers without a picture is
+  not repeated; one that fails is tried again after 10 minutes at the
+  earliest. Old files load as they are.
+- **Genre list.** `GET /api/blocklist/genres` reads
+  `GET https://api.deezer.com/genre` (public) once and keeps it 12 hours; the
+  "All" pseudo-genre is left out. When Deezer cannot be reached the last list
+  is served. Names come in the language Deezer picks for this computer.
+- **Who may call it.** The host only, every route (the owner's decision): a
+  `control` token gets `403 forbidden_scope` and a joined device
+  `403 forbidden_for_devices`. The web app hides the list on a joined
+  device.
 - Every route needs a Deezer session (`401` otherwise).
 
 ### Audio and settings
@@ -1009,9 +1028,9 @@ Token {"id":"9f2c41d07ab35e18","label":"Home Assistant","scopes":["control","str
 
 | Scope | Reaches |
 | --- | --- |
-| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more`; `GET` and `POST /api/blocklist`, `GET /api/blocklist/options/{trackId}`, `POST /api/blocklist/check`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress` |
+| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress` |
 | `stream` | `GET /api/session`, `GET /api/now-playing`, `GET`/`HEAD /api/stream/{trackId}`, `POST /api/stream-url`, `GET /api/track/{id}` |
-| neither, ever | `POST /api/auth/login`, `logout`, the sign-in window, `GET /api/auth/profiles`, `POST /api/auth/profile`; `PATCH /api/settings`, `/api/eq`, `/api/audio/devices`; library writes (likes, playlists); `PATCH` and `DELETE` on `/api/blocklist`; history; downloads; `/api/update`; everything under `/api/remote`; `DELETE /api/session`; `POST /api/sync/join` (public, a token is not needed there) |
+| neither, ever | `POST /api/auth/login`, `logout`, the sign-in window, `GET /api/auth/profiles`, `POST /api/auth/profile`; `PATCH /api/settings`, `/api/eq`, `/api/audio/devices`; library writes (likes, playlists); the "not for me" list (`/api/blocklist`, every route and method); history; downloads; `/api/update`; everything under `/api/remote`; `DELETE /api/session`; `POST /api/sync/join` (public, a token is not needed there) |
 
 The lists are an allowlist: a route that is not named is closed to tokens,
 including any route added later.

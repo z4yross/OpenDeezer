@@ -198,6 +198,12 @@ type BlockEntry struct {
 	// so it can be switched back on.
 	Enabled bool   `json:"enabled"`
 	AddedAt string `json:"addedAt"` // RFC 3339, UTC
+	// Subtitle is the line under the name (a track's artist) and Image the
+	// artwork URL (album cover, artist or genre picture). Both are left out
+	// while unknown: an entry from before they were stored gets them filled
+	// in shortly after the list is read, and the version changes then.
+	Subtitle string `json:"subtitle,omitempty"`
+	Image    string `json:"image,omitempty"`
 }
 
 // Blocklist is the body of GET /api/blocklist and of every route that
@@ -216,6 +222,11 @@ type BlockAddRequest struct {
 	Kind string `json:"kind"`
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Subtitle and Image: the entry's artwork, when the client has it at
+	// hand. Optional; an image that is not an https URL on Deezer's image
+	// hosts is ignored, and what is missing is looked up by the engine.
+	Subtitle string `json:"subtitle"`
+	Image    string `json:"image"`
 	// Skip, when false, leaves the playing track alone even if the entry
 	// blocks it. Absent means true. A client that plays the music itself
 	// sends false: what the engine has loaded is not what is being heard.
@@ -240,9 +251,18 @@ type BlockOptions struct {
 	GenresKnown bool          `json:"genresKnown"`
 }
 
+// BlockGenre is one row of GET /api/blocklist/genres: a Deezer genre that can
+// be put on the list, with its picture.
+type BlockGenre struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Image string `json:"image"`
+}
+
 // Limits of the blocklist routes.
 const (
 	MaxBlockNameLen  = 200
+	MaxBlockImageLen = 512
 	MaxBlockCheckIDs = 500
 )
 
@@ -422,6 +442,8 @@ type Engine interface {
 	// BlocklistCheck returns the ids among trackIDs that are blocked now. It
 	// is for a client that keeps a queue of its own (browser playback).
 	BlocklistCheck(trackIDs []string) ([]string, error)
+	// BlocklistGenres lists Deezer's genres, to pick from (cached).
+	BlocklistGenres() ([]BlockGenre, error)
 
 	// Audio and settings. UpdateSettings receives a patch that already passed
 	// SettingsPatch.Validate; it must apply all of it or none of it.

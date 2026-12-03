@@ -25,6 +25,13 @@ package main
 // are not known in time is not filtered by genre.
 //
 // The list is per Deezer user: <config dir>/blocklist-<user id>.json.
+//
+// Every entry carries its artwork (album cover, artist or genre picture) and,
+// for a track, its artist. It is stored when the entry is added, from what the
+// client sends or what the engine holds; what is still missing (and every
+// entry of a list written before artwork was stored) is looked up in the
+// background through the public API, a few at a time, and saved. Reading the
+// list starts that; the list's version changes once something was filled in.
 
 import (
 	"errors"
@@ -65,6 +72,18 @@ var (
 		return c.AlbumGenres(albumID)
 	}
 	blockTrackLookup = func(c *deezer.Client, id string) (deezer.Track, error) { return c.Track(id) }
+
+	// The artwork lookups (public API), variables for the same reason.
+	blockGenreCards = func(c *deezer.Client) ([]deezer.Card, error) { return c.GenreCards() }
+	blockCardLookup = func(c *deezer.Client, kind blocklist.Kind, id string) (deezer.Card, error) {
+		switch kind {
+		case blocklist.KindTrack:
+			return c.TrackCard(id)
+		case blocklist.KindArtist:
+			return c.ArtistCard(id)
+		}
+		return c.GenreCard(id)
+	}
 )
 
 // trackFacts remembers, for tracks that passed through the engine, what the
@@ -89,7 +108,7 @@ func (f *trackFacts) remember(ts ...deezer.Track) {
 		if _, ok := f.m[t.ID]; !ok {
 			f.order = append(f.order, t.ID)
 		}
-		f.m[t.ID] = deezer.Track{ID: t.ID, Name: t.Name, Artists: t.Artists, AlbumID: t.AlbumID, Credits: t.Credits}
+		f.m[t.ID] = deezer.Track{ID: t.ID, Name: t.Name, Artists: t.Artists, AlbumID: t.AlbumID, Credits: t.Credits, ArtworkURL: t.ArtworkURL}
 	}
 	if over := len(f.order) - blockFactsMax; over > 0 {
 		for _, id := range f.order[:over] {
@@ -124,6 +143,9 @@ func (f *trackFacts) complete(t deezer.Track) deezer.Track {
 		}
 		if t.Name == "" {
 			t.Name = known.Name
+		}
+		if t.ArtworkURL == "" {
+			t.ArtworkURL = known.ArtworkURL
 		}
 	}
 	return t
@@ -301,7 +323,8 @@ func blockApply(c *deezer.Client, rules blocklist.Rules, skipCurrent bool) (remo
 func blockEntryWire(e blocklist.Entry) webapi.BlockEntry {
 	return webapi.BlockEntry{
 		Kind: string(e.Kind), ID: e.ID, Name: e.Name, Enabled: e.Enabled,
-		AddedAt: e.AddedAt.UTC().Format(time.RFC3339),
+		AddedAt:  e.AddedAt.UTC().Format(time.RFC3339),
+		Subtitle: e.Subtitle, Image: e.Image,
 	}
 }
 
@@ -333,7 +356,9 @@ func (e *webEngine) Blocklist() (webapi.Blocklist, error) {
 	if err != nil {
 		return webapi.Blocklist{}, err
 	}
-	return blockBody(blockStore(c)), nil
+	st := blockStore(c)
+	blockBackfill(c, st)
+	return blockBody(st), nil
 }
 
 // blockChanged finishes a change: it applies the newly blocked entries to an
@@ -353,11 +378,18 @@ func (e *webEngine) BlocklistAdd(req webapi.BlockAddRequest) (webapi.Blocklist, 
 		return webapi.Blocklist{}, err
 	}
 	st := blockStore(c)
-	entry, err := st.Add(blocklist.Kind(req.Kind), req.ID, req.Name)
+	kind := blocklist.Kind(req.Kind)
+	art := blocklist.Art{Subtitle: req.Subtitle, Image: req.Image}
+	if blocklist.CleanImage(art.Image) == "" {
+		art = blockKnownArt(kind, req.ID, art)
+	}
+	entry, err := st.AddWithArt(kind, req.ID, req.Name, art)
 	if err != nil {
 		return webapi.Blocklist{}, blockErr(err)
 	}
-	return blockChanged(c, st, []blocklist.Entry{entry}, req.Skip == nil || *req.Skip), nil
+	out := blockChanged(c, st, []blocklist.Entry{entry}, req.Skip == nil || *req.Skip)
+	blockBackfill(c, st)
+	return out, nil
 }
 
 func (e *webEngine) BlocklistRemove(kind, id string) (webapi.Blocklist, error) {
@@ -512,4 +544,208 @@ func recommended(src queue.Source) (any, error) {
 		keep = src.ID
 	}
 	return map[string]any{"tracks": bridge.FromTracks(blockFilter(c, ts, keep))}, nil
+}
+
+// ---- artwork ----
+
+const (
+	// blockGenreListTTL: how long the list of Deezer genres is reused.
+	blockGenreListTTL = 12 * time.Hour
+	// Backfill pace: this many entries per pass, this many lookups at once,
+	// and a pause between passes, to stay well inside the public API's quota.
+	blockArtBatch       = 10
+	blockArtConcurrency = 3
+	blockArtPause       = 2 * time.Second
+	// blockArtRetry: an entry whose lookup failed is not asked for again
+	// before this.
+	blockArtRetry = 10 * time.Minute
+)
+
+var (
+	blockGenreList struct {
+		mu   sync.Mutex
+		at   time.Time
+		list []webapi.BlockGenre
+	}
+
+	blockArtMu     sync.Mutex
+	blockArtBusy   = map[*blocklist.Store]bool{}
+	blockArtFailed = map[string]time.Time{} // "kind:id" -> when its lookup failed
+	// blockArtJobs counts the backfills running, so tests can wait for them.
+	blockArtJobs sync.WaitGroup
+	// blockArtWait is the pause between passes; a variable for tests.
+	blockArtWait = func() { time.Sleep(blockArtPause) }
+)
+
+// blockGenreChoices returns Deezer's genres with their pictures: from the
+// cache while it is fresh, else fetched once. A failed fetch serves the stale
+// list when there is one.
+func blockGenreChoices(c *deezer.Client) ([]webapi.BlockGenre, error) {
+	blockGenreList.mu.Lock()
+	defer blockGenreList.mu.Unlock()
+	if blockGenreList.list != nil && time.Since(blockGenreList.at) < blockGenreListTTL {
+		return blockGenreList.list, nil
+	}
+	cards, err := blockGenreCards(c)
+	if err != nil || len(cards) == 0 {
+		if blockGenreList.list != nil {
+			return blockGenreList.list, nil
+		}
+		if err != nil {
+			odlog.Warn("blocklist: the genre list could not be loaded: %v", err)
+		}
+		return nil, &webapi.StatusError{Code: 502, Err: errors.New("the genre list could not be loaded from Deezer")}
+	}
+	list := make([]webapi.BlockGenre, 0, len(cards))
+	for _, g := range cards {
+		if g.ID == "" {
+			continue
+		}
+		list = append(list, webapi.BlockGenre{ID: g.ID, Name: g.Name, Image: blocklist.CleanImage(g.ImageURL)})
+	}
+	blockGenreList.list, blockGenreList.at = list, time.Now()
+	return list, nil
+}
+
+// blockCachedGenre is a genre of the cached genre list; nothing is fetched.
+func blockCachedGenre(id string) (webapi.BlockGenre, bool) {
+	blockGenreList.mu.Lock()
+	defer blockGenreList.mu.Unlock()
+	for _, g := range blockGenreList.list {
+		if g.ID == id {
+			return g, true
+		}
+	}
+	return webapi.BlockGenre{}, false
+}
+
+func (e *webEngine) BlocklistGenres() ([]webapi.BlockGenre, error) {
+	c, err := session()
+	if err != nil {
+		return nil, err
+	}
+	return blockGenreChoices(c)
+}
+
+// blockKnownArt completes art with what the engine holds without a lookup:
+// the cover and artist of a track it played or queued, the picture of a
+// genre of the cached genre list.
+func blockKnownArt(kind blocklist.Kind, id string, art blocklist.Art) blocklist.Art {
+	switch kind {
+	case blocklist.KindTrack:
+		if t := blockKnownTrack(id); t.ArtworkURL != "" {
+			art.Image = t.ArtworkURL
+			if art.Subtitle == "" {
+				art.Subtitle = t.ArtistLine()
+			}
+		}
+	case blocklist.KindGenre:
+		if g, ok := blockCachedGenre(id); ok {
+			art.Image = g.Image
+		}
+	}
+	return art
+}
+
+// blockArtLookup finds the artwork of one entry. A genre is taken from the
+// genre list when it is there (one call serves them all).
+func blockArtLookup(c *deezer.Client, e blocklist.Entry) (blocklist.Art, error) {
+	if e.Kind == blocklist.KindGenre {
+		if _, err := blockGenreChoices(c); err == nil {
+			if g, ok := blockCachedGenre(e.ID); ok {
+				return blocklist.Art{Image: g.Image}, nil
+			}
+		}
+	}
+	card, err := blockCardLookup(c, e.Kind, e.ID)
+	if err != nil {
+		return blocklist.Art{}, err
+	}
+	return blocklist.Art{Subtitle: card.Subtitle, Image: card.ImageURL}, nil
+}
+
+// blockArtDue returns up to blockArtBatch entries of st that still need
+// artwork and whose lookup did not fail recently. Called with blockArtMu held.
+func blockArtDue(st *blocklist.Store) []blocklist.Entry {
+	var due []blocklist.Entry
+	now := time.Now()
+	for _, e := range st.MissingArt(0) {
+		if at, failed := blockArtFailed[string(e.Kind)+":"+e.ID]; failed && now.Sub(at) < blockArtRetry {
+			continue
+		}
+		if due = append(due, e); len(due) == blockArtBatch {
+			break
+		}
+	}
+	return due
+}
+
+// blockBackfill looks up, in the background, the artwork of the entries of st
+// that have none, a pass of blockArtBatch at a time, and saves each pass. One
+// backfill per list runs at a time; it stops when nothing is left to ask for.
+func blockBackfill(c *deezer.Client, st *blocklist.Store) {
+	blockArtMu.Lock()
+	if blockArtBusy[st] || len(blockArtDue(st)) == 0 {
+		blockArtMu.Unlock()
+		return
+	}
+	blockArtBusy[st] = true
+	blockArtJobs.Add(1)
+	blockArtMu.Unlock()
+
+	go func() {
+		defer blockArtJobs.Done()
+		for pass := 0; ; pass++ {
+			blockArtMu.Lock()
+			due := blockArtDue(st)
+			if len(due) == 0 {
+				delete(blockArtBusy, st)
+				blockArtMu.Unlock()
+				return
+			}
+			blockArtMu.Unlock()
+			if pass > 0 {
+				blockArtWait()
+			}
+
+			fills := make([]blocklist.ArtFill, len(due))
+			ok := make([]bool, len(due))
+			sem := make(chan struct{}, blockArtConcurrency)
+			var wg sync.WaitGroup
+			for i, e := range due {
+				wg.Add(1)
+				sem <- struct{}{}
+				go func() {
+					defer wg.Done()
+					defer func() { <-sem }()
+					art, err := blockArtLookup(c, e)
+					fills[i], ok[i] = blocklist.ArtFill{Kind: e.Kind, ID: e.ID, Art: art}, err == nil
+				}()
+			}
+			wg.Wait()
+
+			answered := fills[:0]
+			blockArtMu.Lock()
+			for i, f := range fills {
+				if ok[i] {
+					answered = append(answered, f)
+				} else {
+					blockArtFailed[string(f.Kind)+":"+f.ID] = time.Now()
+				}
+			}
+			blockArtMu.Unlock()
+			n, err := st.SetArt(answered)
+			if err != nil {
+				// Nothing was saved; the entries are asked for again next time.
+				odlog.Warn("blocklist: could not save artwork: %v", err)
+				blockArtMu.Lock()
+				delete(blockArtBusy, st)
+				blockArtMu.Unlock()
+				return
+			}
+			if n > 0 {
+				notifyControlState()
+			}
+		}
+	}()
 }

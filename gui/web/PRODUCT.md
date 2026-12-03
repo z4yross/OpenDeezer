@@ -38,6 +38,8 @@ Engine features available to the UI: home, charts, search, liked songs, playlist
 
 Undecided: narrow-window and mobile layouts, light theme, localization.
 
+"Not for me" (owner, tickets o19 and o50): songs, artists and genres he is not in the mood for are kept out of Flow and the mixes, and come back with one switch. The first design (a strip of genre chips under the player, a menu with many rows) was found but felt too complex. Now Flow has one control, always there: a "Not for me" chip with the number of things kept out, opening a dropdown (a bottom sheet on a phone) with the playing song, its artist and its genres, Deezer's genres as chips with their pictures, and the artists and songs set aside, each with its artwork and a switch. The full list is a plain list with artwork, a switch and a remove button per entry, and one "Bring everything back". The list is the computer owner's: joined devices and integration tokens get none of it.
+
 ## Brand Commitments
 
 - Name: OpenDeezer.

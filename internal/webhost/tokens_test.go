@@ -565,13 +565,13 @@ var apiRoutes = []struct {
 	{"POST", "/api/queue/move", true, false},
 	{"POST", "/api/queue/jump", true, false},
 	{"POST", "/api/queue/more", true, false},
-	// engine: the "not for me" list. A control token may read it and add to
-	// it (a button that says "not this artist"); it may not take entries off
-	// or switch them, which would undo what the listener decided.
-	{"GET", "/api/blocklist", true, false},
-	{"POST", "/api/blocklist", true, false},
-	{"GET", "/api/blocklist/options/1", true, false},
-	{"POST", "/api/blocklist/check", true, false},
+	// engine: the "not for me" list is the host's alone (owner's decision):
+	// no token reads it, adds to it or changes it.
+	{"GET", "/api/blocklist", false, false},
+	{"POST", "/api/blocklist", false, false},
+	{"GET", "/api/blocklist/genres", false, false},
+	{"GET", "/api/blocklist/options/1", false, false},
+	{"POST", "/api/blocklist/check", false, false},
 	{"PATCH", "/api/blocklist", false, false},
 	{"PATCH", "/api/blocklist/genre/1", false, false},
 	{"DELETE", "/api/blocklist/genre/1", false, false},

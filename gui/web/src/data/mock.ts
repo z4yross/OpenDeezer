@@ -542,11 +542,45 @@ export const mockGenresOf = (artistId: string): { id: string; name: string }[] =
  * stands, except "Electronic", which is switched off: a genre set aside for
  * another day.
  */
-export const mockBlockEntries: { kind: 'track' | 'artist' | 'genre'; id: string; name: string; enabled: boolean; addedAt: string }[] = [
-  { kind: 'genre', id: 'g-reggaeton', name: 'Reggaeton', enabled: true, addedAt: '2026-11-03T18:20:00Z' },
-  { kind: 'genre', id: 'g-electronic', name: 'Electronic', enabled: false, addedAt: '2026-11-20T08:05:00Z' },
-  { kind: 'genre', id: 'g-metal', name: 'Metal', enabled: true, addedAt: '2026-10-11T21:40:00Z' },
-  { kind: 'artist', id: 'brass-arcade', name: 'Brass Arcade', enabled: true, addedAt: '2026-11-18T19:12:00Z' },
-  { kind: 'artist', id: 'the-velvet-toll', name: 'The Velvet Toll', enabled: false, addedAt: '2026-09-02T10:00:00Z' },
-  { kind: 'track', id: 'summer-static-99', name: 'Summer Static (Radio Edit)', enabled: true, addedAt: '2026-11-25T07:45:00Z' },
+export const mockBlockEntries: {
+  kind: 'track' | 'artist' | 'genre';
+  id: string;
+  name: string;
+  enabled: boolean;
+  addedAt: string;
+  subtitle?: string;
+  image?: string;
+}[] = [
+  { kind: 'genre', id: 'g-reggaeton', name: 'Reggaeton', enabled: true, addedAt: '2026-11-03T18:20:00Z', image: 'c3' },
+  { kind: 'genre', id: 'g-electronic', name: 'Electronic', enabled: false, addedAt: '2026-11-20T08:05:00Z', image: 'c7' },
+  { kind: 'genre', id: 'g-metal', name: 'Metal', enabled: true, addedAt: '2026-10-11T21:40:00Z', image: 'c6' },
+  { kind: 'artist', id: 'brass-arcade', name: 'Brass Arcade', enabled: true, addedAt: '2026-11-18T19:12:00Z', image: 'c5' },
+  { kind: 'artist', id: 'the-velvet-toll', name: 'The Velvet Toll', enabled: false, addedAt: '2026-09-02T10:00:00Z', image: 'c9' },
+  {
+    kind: 'track',
+    id: 'summer-static-99',
+    name: 'Summer Static (Radio Edit)',
+    enabled: true,
+    addedAt: '2026-11-25T07:45:00Z',
+    subtitle: 'Brass Arcade',
+    image: 'c2',
+  },
+];
+
+/** The genre list of the demo, standing in for Deezer's (GET /api/blocklist/genres). Pictures are demo covers. */
+export const mockBlockGenres: { id: string; name: string; image: string }[] = [
+  { id: 'g-pop', name: 'Pop', image: 'c4' },
+  { id: 'g-rap', name: 'Rap/Hip Hop', image: 'c1' },
+  { id: 'g-reggaeton', name: 'Reggaeton', image: 'c3' },
+  { id: 'g-rock', name: 'Rock', image: 'c5' },
+  { id: 'g-indie', name: 'Indie Rock', image: 'c8' },
+  { id: 'g-electronic', name: 'Electronic', image: 'c7' },
+  { id: 'g-jazz', name: 'Jazz', image: 'c1' },
+  { id: 'g-folk', name: 'Folk', image: 'c2' },
+  { id: 'g-songwriter', name: 'Singer & Songwriter', image: 'c4' },
+  { id: 'g-latin', name: 'Latin', image: 'c3' },
+  { id: 'g-metal', name: 'Metal', image: 'c6' },
+  { id: 'g-classical', name: 'Classical', image: 'c9' },
+  { id: 'g-soul', name: 'Soul & Funk', image: 'c8' },
+  { id: 'g-country', name: 'Country', image: 'c2' },
 ];

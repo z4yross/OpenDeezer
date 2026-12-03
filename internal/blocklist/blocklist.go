@@ -15,6 +15,7 @@ package blocklist
 import (
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,9 +40,10 @@ func (k Kind) Valid() bool { return k == KindTrack || k == KindArtist || k == Ki
 // Limits. A list is small by nature; the caps keep the file and every
 // response bounded whatever a client sends.
 const (
-	MaxEntries = 2000
-	MaxNameLen = 200
-	maxIDLen   = 64
+	MaxEntries  = 2000
+	MaxNameLen  = 200
+	MaxImageLen = 512
+	maxIDLen    = 64
 )
 
 var (
@@ -62,7 +64,26 @@ type Entry struct {
 	// Enabled: the block is in force. A disabled entry is kept and ignored.
 	Enabled bool      `json:"enabled"`
 	AddedAt time.Time `json:"addedAt"`
+	// Subtitle is the line under the name: a track's artist. Image is the
+	// artwork URL: the album cover of a track, the picture of an artist or of
+	// a genre. Both may be empty (a list written before they existed, or a
+	// lookup that found nothing); see Art.
+	Subtitle string `json:"subtitle,omitempty"`
+	Image    string `json:"image,omitempty"`
+	// ArtDone: the artwork was stored or looked up once, so nothing is to be
+	// filled in later even if Image is empty.
+	ArtDone bool `json:"artDone,omitempty"`
 }
+
+// Art is the artwork of an entry. Image is kept only when it is an https URL
+// on Deezer's image hosts (see CleanImage).
+type Art struct {
+	Subtitle string
+	Image    string
+}
+
+// NeedsArt reports that the entry has no artwork yet and none was looked up.
+func (e Entry) NeedsArt() bool { return e.Image == "" && !e.ArtDone }
 
 // Store is the list of one Deezer user. All methods are safe for concurrent
 // use. A change that cannot be saved is undone and reported.
@@ -114,6 +135,8 @@ func Open(path string) (*Store, error) {
 	seen := map[string]bool{}
 	for _, e := range st.Entries {
 		e.Name = cleanName(e.Name, e.ID)
+		e.Subtitle = cleanName(e.Subtitle, "")
+		e.Image = CleanImage(e.Image)
 		if !e.Kind.Valid() || !validID(e.ID) || seen[key(e.Kind, e.ID)] || len(s.entries) >= MaxEntries {
 			continue
 		}
@@ -158,6 +181,41 @@ func cleanName(name, id string) string {
 		return id
 	}
 	return name
+}
+
+// CleanImage returns u when it is an https URL on Deezer's image hosts
+// (*.dzcdn.net, *.deezer.com) of a reasonable length, and "" otherwise. An
+// image URL ends up in an <img src>; nothing else is let through.
+func CleanImage(u string) string {
+	u = strings.TrimSpace(u)
+	if u == "" || len(u) > MaxImageLen {
+		return ""
+	}
+	p, err := url.Parse(u)
+	if err != nil || p.Scheme != "https" || p.User != nil || p.Port() != "" {
+		return ""
+	}
+	host := strings.ToLower(p.Hostname())
+	for _, base := range []string{"dzcdn.net", "deezer.com"} {
+		if host == base || strings.HasSuffix(host, "."+base) {
+			return p.String()
+		}
+	}
+	return ""
+}
+
+// withArt sets the artwork of an entry from a: a non-empty subtitle replaces
+// the one held, and an image (once cleaned) replaces the one held and marks
+// the artwork done.
+func withArt(e Entry, a Art) Entry {
+	if sub := cleanName(a.Subtitle, ""); sub != "" {
+		e.Subtitle = sub
+	}
+	if img := CleanImage(a.Image); img != "" {
+		e.Image = img
+		e.ArtDone = true
+	}
+	return e
 }
 
 // saveLocked writes the list atomically: a temp file in the same directory
@@ -233,6 +291,13 @@ func (s *Store) Version() uint64 {
 // Add blocks something. Adding what is already listed switches it back on
 // and, when name is not empty, refreshes its name; its added time is kept.
 func (s *Store) Add(k Kind, id, name string) (Entry, error) {
+	return s.AddWithArt(k, id, name, Art{})
+}
+
+// AddWithArt is Add with the entry's artwork, as far as the caller knows it.
+// What art leaves empty is kept as it was (and may be filled in later, see
+// SetArt).
+func (s *Store) AddWithArt(k Kind, id, name string, art Art) (Entry, error) {
 	if !k.Valid() || !validID(id) {
 		return Entry{}, ErrInvalid
 	}
@@ -252,6 +317,7 @@ func (s *Store) Add(k Kind, id, name string) (Entry, error) {
 			next[i].Name = cleanName(name, id)
 		}
 	}
+	next[i] = withArt(next[i], art)
 	if err := s.commit(next); err != nil {
 		return Entry{}, err
 	}
@@ -312,6 +378,58 @@ func (s *Store) SetAllEnabled(k Kind, on bool) ([]Entry, error) {
 		return nil, err
 	}
 	return changed, nil
+}
+
+// ArtFill is the answer of an artwork lookup for one entry. An empty Art is
+// an answer too (nothing to show): the entry is not looked up again either
+// way. A lookup that failed is not an answer and gets no ArtFill.
+type ArtFill struct {
+	Kind Kind
+	ID   string
+	Art  Art
+}
+
+// SetArt stores artwork that was looked up after the entries were added, in
+// one write. An entry that was removed meanwhile, or that has an image by
+// now, is left alone. It returns how many entries changed.
+func (s *Store) SetArt(fills []ArtFill) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := append([]Entry{}, s.entries...)
+	changed := 0
+	for _, f := range fills {
+		i := s.find(f.Kind, f.ID)
+		if i < 0 || !next[i].NeedsArt() {
+			continue
+		}
+		next[i] = withArt(next[i], f.Art)
+		next[i].ArtDone = true
+		changed++
+	}
+	if changed == 0 {
+		return 0, nil
+	}
+	if err := s.commit(next); err != nil {
+		return 0, err
+	}
+	return changed, nil
+}
+
+// MissingArt returns the entries that have no artwork yet and were never
+// looked up, at most n of them (n < 1: all), oldest first.
+func (s *Store) MissingArt(n int) []Entry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Entry
+	for _, e := range s.entries {
+		if e.NeedsArt() {
+			out = append(out, e)
+			if n > 0 && len(out) == n {
+				break
+			}
+		}
+	}
+	return out
 }
 
 // Rules returns what is blocked right now: the enabled entries.

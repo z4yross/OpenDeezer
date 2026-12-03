@@ -8,7 +8,10 @@ import {
   countLine,
   countOf,
   entriesOf,
+  findEntry,
+  genreChoices,
   isBlocked,
+  newestFirst,
   withAllEnabled,
   withEnabled,
   withEntry,
@@ -95,4 +98,46 @@ test('the notice says what happened, and does not promise a skip that did not ha
   // An album the listener picked keeps playing: the notice says so instead of implying a skip.
   assert.match(addedNotice('artist', 'Daft Punk', { skipped: false, removed: 0 }, false), /What you picked keeps playing/);
   assert.match(addedNotice('track', 'One', { skipped: false, removed: 0 }, false), /keeps playing here/);
+});
+
+test('artwork is kept with an entry: given art replaces, missing art is kept', () => {
+  const art = { subtitle: ' Metallica ', image: 'https://cdn-images.dzcdn.net/a.jpg' };
+  const added = withEntry([], 'track', '9', 'One', AT, art);
+  assert.deepEqual(added[0], { kind: 'track', id: '9', name: 'One', enabled: true, addedAt: AT, subtitle: 'Metallica', image: art.image });
+  const again = withEntry(withEnabled(added, 'track', '9', false), 'track', '9', '', 'later');
+  assert.equal(again[0].image, art.image);
+  assert.equal(again[0].subtitle, 'Metallica');
+  assert.equal(again[0].enabled, true);
+  assert.equal(withEntry(added, 'track', '9', '', AT, { image: 'c2' })[0].image, 'c2');
+  assert.equal(findEntry(added, 'track', '9')?.name, 'One');
+  assert.equal(findEntry(added, 'artist', '9'), undefined);
+});
+
+test('the newest entries come first', () => {
+  const entries = [...list(), { kind: 'artist' as const, id: '5', name: 'Late', enabled: false, addedAt: '2026-12-03T10:00:00Z' }];
+  assert.deepEqual(
+    newestFirst(entries, ['artist', 'track']).map((e) => e.id),
+    ['5', '27', '9'],
+  );
+});
+
+test('genre choices: Deezer genres plus the listed ones it does not name, lit when in force', () => {
+  const genres = [
+    { id: '116', name: 'Rap/Hip Hop', image: 'r' },
+    { id: '152', name: 'Rock', image: 'k' },
+    { id: '132', name: 'Pop', image: 'p' },
+  ];
+  const entries = [...list(), { kind: 'genre' as const, id: '464', name: 'Trap', enabled: true, addedAt: AT, image: 't' }];
+  const choices = genreChoices(genres, entries);
+  assert.deepEqual(
+    choices.map((g) => [g.id, g.on]),
+    [
+      ['464', true],
+      ['116', true],
+      ['152', false],
+      ['132', false],
+    ],
+  );
+  assert.equal(choices[0].image, 't');
+  assert.deepEqual(genreChoices([], []), []);
 });

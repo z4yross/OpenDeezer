@@ -1,5 +1,5 @@
 /** Typed client for the local engine API (docs/web-api.md). */
-import type { BlockChange, BlockKind, BlockOptions } from '../data/blocklist';
+import type { BlockArt, BlockChange, BlockGenre, BlockKind, BlockOptions } from '../data/blocklist';
 import { apiBase } from './config';
 import { ApiError, createHttp } from './http';
 import { getToken } from './token';
@@ -188,8 +188,10 @@ export const api = {
   /* the "Not for me" list (docs/web-api.md); every change answers with the list */
   blocklist: (signal?: AbortSignal) => get<BlockChange>('/blocklist', signal),
   /** `skip: false` leaves the engine's playing track alone (this browser plays the music itself). */
-  blockAdd: (kind: BlockKind, entryId: string, name: string, skip: boolean) =>
-    post<BlockChange>('/blocklist', { kind, id: entryId, name, skip }),
+  blockAdd: (kind: BlockKind, entryId: string, name: string, skip: boolean, art: BlockArt = {}) =>
+    post<BlockChange>('/blocklist', { kind, id: entryId, name, skip, subtitle: art.subtitle ?? '', image: art.image ?? '' }),
+  /** Deezer's genres to pick from, with their pictures. */
+  blockGenres: async (signal?: AbortSignal) => list((await get<{ genres: BlockGenre[] | null }>('/blocklist/genres', signal)).genres),
   blockRemove: (kind: BlockKind, entryId: string) => request<BlockChange>(`/blocklist/${kind}/${id(entryId)}`, { method: 'DELETE' }),
   blockSetEnabled: (kind: BlockKind, entryId: string, enabled: boolean) =>
     request<BlockChange>(`/blocklist/${kind}/${id(entryId)}`, { method: 'PATCH', body: { enabled } }),

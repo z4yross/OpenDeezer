@@ -32,6 +32,12 @@ type blockFixture struct {
 	trackCalls  []string
 	tracks      map[string]deezer.Track
 	skips       int
+	// Artwork lookups: cards by "kind:id" (missing = the lookup fails), the
+	// genre list (nil = the lookup fails), and what was asked.
+	cards      map[string]deezer.Card
+	genreList  []deezer.Card
+	cardCalls  []string
+	genreLists int
 }
 
 // The refiller goroutine may run next to a test (see endlessTest), so these
@@ -41,8 +47,38 @@ type blockFixture struct {
 func blockTest(t *testing.T) *blockFixture {
 	t.Helper()
 	h, src, advance := endlessTest(t)
-	f := &blockFixture{h: h, src: src, advance: advance, albumGenres: map[string][]string{}, tracks: map[string]deezer.Track{}}
+	f := &blockFixture{h: h, src: src, advance: advance, albumGenres: map[string][]string{}, tracks: map[string]deezer.Track{}, cards: map[string]deezer.Card{}}
 	prevGenres, prevTrack, prevSkip, prevUser := blockAlbumGenres, blockTrackLookup, blockSkipNow, blockUserID
+	prevCards, prevCard, prevWait := blockGenreCards, blockCardLookup, blockArtWait
+	resetArt := func() {
+		blockGenreList.mu.Lock()
+		blockGenreList.list, blockGenreList.at = nil, time.Time{}
+		blockGenreList.mu.Unlock()
+		blockArtMu.Lock()
+		blockArtBusy, blockArtFailed = map[*blocklist.Store]bool{}, map[string]time.Time{}
+		blockArtMu.Unlock()
+	}
+	resetArt()
+	blockArtWait = func() {}
+	blockGenreCards = func(*deezer.Client) ([]deezer.Card, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.genreLists++
+		if f.genreList == nil {
+			return nil, errors.New("offline")
+		}
+		return f.genreList, nil
+	}
+	blockCardLookup = func(_ *deezer.Client, kind blocklist.Kind, id string) (deezer.Card, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.cardCalls = append(f.cardCalls, string(kind)+":"+id)
+		card, ok := f.cards[string(kind)+":"+id]
+		if !ok {
+			return deezer.Card{}, errors.New("not found")
+		}
+		return card, nil
+	}
 	prevCache, prevFacts := blockGenres, blockFacts
 	blockGenres = blocklist.NewGenreCache(100, 4)
 	blockFacts = &trackFacts{}
@@ -84,6 +120,9 @@ func blockTest(t *testing.T) *blockFixture {
 		return true
 	}
 	t.Cleanup(func() {
+		blockArtJobs.Wait() // before the config directory goes away
+		blockGenreCards, blockCardLookup, blockArtWait = prevCards, prevCard, prevWait
+		resetArt()
 		blockAlbumGenres, blockTrackLookup, blockSkipNow, blockUserID = prevGenres, prevTrack, prevSkip, prevUser
 		blockGenres, blockFacts = prevCache, prevFacts
 		setCurrentTrack(deezer.Track{})
@@ -529,5 +568,174 @@ func TestBlocklistAddWithoutSkip(t *testing.T) {
 	}
 	if ids, index, _, _ := queueState(); ids != "cur,u2" || index != 0 || f.skips != 0 {
 		t.Errorf("queue = %s at %d, %d skips; want cur,u2 at 0 and no skip", ids, index, f.skips)
+	}
+}
+
+const (
+	testCover  = "https://cdn-images.dzcdn.net/images/cover/c1/250x250-000000-80-0-0.jpg"
+	testArtist = "https://cdn-images.dzcdn.net/images/artist/a1/250x250-000000-80-0-0.jpg"
+	testGenre  = "https://cdn-images.dzcdn.net/images/misc/g1/250x250-000000-80-0-0.jpg"
+)
+
+func entryByID(body map[string]any, kind, id string) map[string]any {
+	es, _ := body["entries"].([]any)
+	for _, e := range es {
+		if m, _ := e.(map[string]any); m["kind"] == kind && m["id"] == id {
+			return m
+		}
+	}
+	return nil
+}
+
+// Artwork is stored when an entry is added: what the client sends, else what
+// the engine holds (the playing track, the cached genre list). An image that
+// is not Deezer's is not stored.
+func TestBlocklistStoresArtworkOnAdd(t *testing.T) {
+	f := blockTest(t)
+	f.genreList = []deezer.Card{{ID: "116", Name: "Rap/Hip Hop", ImageURL: testGenre}, {ID: "152", Name: "Rock", ImageURL: "https://evil.example/r.jpg"}}
+
+	code, body := webDo(t, f.h, "POST", "/api/blocklist",
+		`{"kind":"track","id":"9","name":"One","subtitle":"Metallica","image":"`+testCover+`","skip":false}`)
+	if e := entryByID(body, "track", "9"); code != 200 || e["image"] != testCover || e["subtitle"] != "Metallica" {
+		t.Fatalf("track sent with art: %d %v", code, body)
+	}
+
+	playing := rich("10", "alb", "a1")
+	playing.ArtworkURL = testCover
+	setCurrentTrack(playing)
+	_, body = webDo(t, f.h, "POST", "/api/blocklist", `{"kind":"track","id":"10","name":"Track 10","image":"https://evil.example/x.jpg","skip":false}`)
+	if e := entryByID(body, "track", "10"); e["image"] != testCover || e["subtitle"] != "Artist a1" {
+		t.Errorf("playing track without usable art: %v", e)
+	}
+
+	code, gs := webDo(t, f.h, "GET", "/api/blocklist/genres", "")
+	list, _ := gs["genres"].([]any)
+	if code != 200 || len(list) != 2 {
+		t.Fatalf("genres: %d %v", code, gs)
+	}
+	if g := list[1].(map[string]any); g["id"] != "152" || g["image"] != "" {
+		t.Errorf("a genre picture that is not Deezer's is dropped: %v", g)
+	}
+	_, body = webDo(t, f.h, "POST", "/api/blocklist", `{"kind":"genre","id":"116","name":"Rap/Hip Hop"}`)
+	if e := entryByID(body, "genre", "116"); e["image"] != testGenre {
+		t.Errorf("genre from the cached list: %v", e)
+	}
+	blockArtJobs.Wait()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.cardCalls) != 0 {
+		t.Errorf("lookups for entries that had their art: %v", f.cardCalls)
+	}
+}
+
+// Entries without artwork (an old file) get it in the background: the list
+// is answered at once, the art is saved, the version changes, and a failed
+// lookup is not repeated at once.
+func TestBlocklistBackfillsArtwork(t *testing.T) {
+	f := blockTest(t)
+	dir, _ := config.Dir()
+	old := `{"version":1,"entries":[
+		{"kind":"artist","id":"27","name":"Daft Punk","enabled":true,"addedAt":"2026-11-01T10:00:00Z"},
+		{"kind":"track","id":"9","name":"One","enabled":false,"addedAt":"2026-11-01T10:00:00Z"},
+		{"kind":"genre","id":"116","name":"Rap/Hip Hop","enabled":true,"addedAt":"2026-11-01T10:00:00Z"},
+		{"kind":"genre","id":"464","name":"Sub-genre","enabled":true,"addedAt":"2026-11-01T10:00:00Z"},
+		{"kind":"artist","id":"404","name":"Gone","enabled":true,"addedAt":"2026-11-01T10:00:00Z"}]}`
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "blocklist-4242.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.genreList = []deezer.Card{{ID: "116", Name: "Rap/Hip Hop", ImageURL: testGenre}}
+	f.cards["artist:27"] = deezer.Card{ID: "27", Name: "Daft Punk", ImageURL: testArtist}
+	f.cards["track:9"] = deezer.Card{ID: "9", Name: "One", Subtitle: "Metallica", ImageURL: testCover}
+	f.cards["genre:464"] = deezer.Card{ID: "464", Name: "Sub-genre"} // answered, no picture
+
+	code, body := webDo(t, f.h, "GET", "/api/blocklist", "")
+	if es, _ := body["entries"].([]any); code != 200 || len(es) != 5 {
+		t.Fatalf("old file: %d %v", code, body)
+	}
+	v0 := body["version"]
+	blockArtJobs.Wait()
+
+	_, body = webDo(t, f.h, "GET", "/api/blocklist", "")
+	if body["version"] == v0 {
+		t.Error("the version did not change once artwork was filled in")
+	}
+	if e := entryByID(body, "artist", "27"); e["image"] != testArtist {
+		t.Errorf("artist: %v", e)
+	}
+	if e := entryByID(body, "track", "9"); e["image"] != testCover || e["subtitle"] != "Metallica" || e["enabled"] != false {
+		t.Errorf("track: %v", e)
+	}
+	if e := entryByID(body, "genre", "116"); e["image"] != testGenre {
+		t.Errorf("genre: %v", e)
+	}
+	if e := entryByID(body, "genre", "464"); e["image"] != nil {
+		t.Errorf("genre without a picture: %v", e)
+	}
+	blockArtJobs.Wait()
+	f.mu.Lock()
+	calls := strings.Join(f.cardCalls, ",")
+	f.mu.Unlock()
+	// The genre on the genre list needs no lookup of its own; the failed
+	// artist is not asked for again by the second read.
+	if strings.Count(calls, "artist:404") != 1 || strings.Contains(calls, "genre:116") || strings.Count(calls, "artist:27") != 1 {
+		t.Errorf("lookups: %s", calls)
+	}
+
+	// Saved: a restart reads the art from the file and looks nothing up.
+	raw, _ := os.ReadFile(filepath.Join(dir, "blocklist-4242.json"))
+	if !strings.Contains(string(raw), testArtist) || !strings.Contains(string(raw), testCover) {
+		t.Errorf("file after the backfill: %s", raw)
+	}
+	blockMu.Lock()
+	blockStores = map[string]*blocklist.Store{}
+	blockMu.Unlock()
+	blockArtMu.Lock()
+	blockArtFailed = map[string]time.Time{}
+	blockArtMu.Unlock()
+	webDo(t, f.h, "GET", "/api/blocklist", "")
+	blockArtJobs.Wait()
+	f.mu.Lock()
+	after := strings.Join(f.cardCalls, ",")
+	f.mu.Unlock()
+	if strings.TrimPrefix(after, calls) != ",artist:404" {
+		t.Errorf("after a restart only the failed entry is asked for again: %q", strings.TrimPrefix(after, calls))
+	}
+}
+
+// The genre list is fetched once and reused; with nothing cached a failure
+// is a 502, and a stale list beats none.
+func TestBlocklistGenreList(t *testing.T) {
+	f := blockTest(t)
+	if code, _ := webDo(t, f.h, "GET", "/api/blocklist/genres", ""); code != 502 {
+		t.Errorf("no list and Deezer down: %d, want 502", code)
+	}
+	f.mu.Lock()
+	f.genreList = []deezer.Card{{ID: "132", Name: "Pop", ImageURL: testGenre}}
+	f.mu.Unlock()
+	for i := 0; i < 3; i++ {
+		code, body := webDo(t, f.h, "GET", "/api/blocklist/genres", "")
+		if gs, _ := body["genres"].([]any); code != 200 || len(gs) != 1 {
+			t.Fatalf("genres: %d %v", code, body)
+		}
+	}
+	f.mu.Lock()
+	lists := f.genreLists
+	f.genreList = nil
+	f.mu.Unlock()
+	if lists != 2 {
+		t.Errorf("genre list fetched %d times, want 2 (one failure, then cached)", lists)
+	}
+	blockGenreList.mu.Lock()
+	blockGenreList.at = time.Now().Add(-2 * blockGenreListTTL)
+	blockGenreList.mu.Unlock()
+	if code, body := webDo(t, f.h, "GET", "/api/blocklist/genres", ""); code != 200 {
+		t.Errorf("stale list while Deezer is down: %d %v", code, body)
+	}
+	setTestClient(nil)
+	if code, _ := webDo(t, f.h, "GET", "/api/blocklist/genres", ""); code != 401 {
+		t.Errorf("logged out: %d, want 401", code)
 	}
 }

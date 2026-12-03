@@ -655,12 +655,8 @@ var (
 		"POST /api/queue/move",
 		"POST /api/queue/jump",
 		"POST /api/queue/more",
-		// "not for me" list: read it, ask what a track offers, add to it. Taking
-		// entries off or switching them stays with the host (see docs/web-api.md).
-		"GET /api/blocklist",
-		"POST /api/blocklist",
-		"GET /api/blocklist/options/{trackId}",
-		"POST /api/blocklist/check",
+		// The "not for me" list (/api/blocklist) is the host's alone, every
+		// method: it is not listed here (see docs/web-api.md).
 		// search and browse
 		"GET /api/search",
 		"GET /api/search/podcasts",

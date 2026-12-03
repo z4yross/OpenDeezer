@@ -5,7 +5,7 @@ import { Link } from '../router';
 import { AlbumLink, ArtistLink } from '../components/bits';
 import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
-import { NotForMe, TunedOutStrip } from '../components/NotForMe';
+import { NotForMeChip } from '../components/NotForMe';
 import { OutputSwitch, useLocalName } from '../components/OutputSwitch';
 import { lyricsBadge, useCurrentLyric, useLyrics } from '../components/panels';
 import { MoodChips, useShell } from '../components/shell';
@@ -87,7 +87,10 @@ function FlowDesktop() {
   const error = usePlayer((s) => s.error);
   return (
     <div className="flow">
-      <MoodChips />
+      <div className="flow-top">
+        <MoodChips />
+        <NotForMeChip />
+      </div>
       <div className="flow-now">
         <AlbumLink track={track} labelled className="flow-cover">
           <Cover id={track.cover} radius={24} />
@@ -123,7 +126,6 @@ function FlowDesktop() {
                   More like this
                 </button>
               )}
-              <NotForMe variant="pill" withSkip />
               <button type="button" className="pill is-icon" aria-label="Add to a playlist">
                 <Icon name="plus" />
               </button>
@@ -143,7 +145,6 @@ function FlowDesktop() {
         <Transport size={60} />
         <Seek />
       </div>
-      <TunedOutStrip />
       {bp !== 'large' && <LyricStrip />}
     </div>
   );
@@ -172,6 +173,7 @@ function FlowMobile() {
           {source || 'Flow'}
         </span>
         <span className="spacer" />
+        <NotForMeChip look="compact" />
         {format && <span className="chip">{format.split(' ')[0]}</span>}
         <Link to="/search" className="icon-btn" aria-label="Search">
           <Icon name="search" />
@@ -204,7 +206,6 @@ function FlowMobile() {
               More like this
             </button>
           )}
-          <NotForMe variant="pill" withSkip />
         </div>
       )}
       <Seek />
@@ -243,7 +244,6 @@ function FlowMobile() {
           {plainSound ? 'Sound' : preset.name}
         </button>
       </div>
-      <TunedOutStrip />
     </div>
   );
 }

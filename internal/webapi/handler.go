@@ -529,6 +529,13 @@ func (h *Handler) routes() {
 		if len([]rune(req.Name)) > MaxBlockNameLen {
 			return nil, BadRequestf("name is too long (%d characters at most)", MaxBlockNameLen)
 		}
+		req.Subtitle = strings.TrimSpace(req.Subtitle)
+		if len([]rune(req.Subtitle)) > MaxBlockNameLen {
+			return nil, BadRequestf("subtitle is too long (%d characters at most)", MaxBlockNameLen)
+		}
+		if req.Image = strings.TrimSpace(req.Image); len(req.Image) > MaxBlockImageLen {
+			return nil, BadRequestf("image is too long (%d characters at most)", MaxBlockImageLen)
+		}
 		return e.BlocklistAdd(req)
 	})
 	blockEntry := func(r *http.Request) (kind, id string, err error) {
@@ -578,6 +585,16 @@ func (h *Handler) routes() {
 			return nil, BadRequestf(`kind must be "track", "artist", "genre" or left out`)
 		}
 		return e.BlocklistSetAllEnabled(kind, on)
+	})
+	h.handle("GET /api/blocklist/genres", func(*http.Request) (any, error) {
+		genres, err := e.BlocklistGenres()
+		if err != nil {
+			return nil, err
+		}
+		if genres == nil {
+			genres = []BlockGenre{}
+		}
+		return map[string]any{"genres": genres}, nil
 	})
 	h.handle("GET /api/blocklist/options/{trackId}", func(r *http.Request) (any, error) {
 		id, err := pathID(r, "trackId")
