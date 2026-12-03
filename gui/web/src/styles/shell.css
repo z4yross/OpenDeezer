@@ -99,8 +99,8 @@
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)) brightness(var(--glass-brightness));
   box-shadow: var(--glass-shadow);
   /* A faint film grain, as in the logo. */
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0.12 0 0 0 -0.04'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)'/%3E%3C/svg%3E");
-  background-size: 220px 220px;
+  background-image: var(--glass-grain);
+  background-size: var(--glass-grain-size);
   min-width: 0;
   min-height: 0;
 }
@@ -223,6 +223,8 @@
   flex: 0 1 420px;
   min-width: 150px;
   background: var(--glass-chip);
+  background-image: var(--glass-grain);
+  background-size: var(--glass-grain-size);
   border: 1px solid transparent;
   border-radius: var(--radius-chip);
   padding: 8px 14px;
@@ -313,6 +315,12 @@
   .chip.is-icon:has(.chip-text) {
     padding: 8px 13px;
   }
+}
+
+/* The top bar's chips carry the same faint grain as the glass. */
+.topbar .chip:not(.is-on) {
+  background-image: var(--glass-grain);
+  background-size: var(--glass-grain-size);
 }
 
 /* ---------- dock ---------- */
