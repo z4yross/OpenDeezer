@@ -3,6 +3,7 @@ import { createContext, useContext } from 'react';
 import type { CSSProperties } from 'react';
 import { artistOf } from '../data/catalog';
 import { useControlled } from '../state/connect';
+import { AmbientChip } from './AmbientChip';
 import { ConnectChip, HolderNote } from './Connect';
 import { ProfileChip } from './ProfileSwitch';
 import { QualityChip } from './QualityChip';
@@ -197,6 +198,7 @@ export function TopBar({ route }: { route: Route }) {
         )}
         <ConnectChip />
         <SleepChip />
+        {!device && !remote && <AmbientChip />}
         {!device && !remote && (
           <Link className="chip has-label" to="/settings" aria-label={`Equalizer: ${preset.name}`}>
             <Icon name="eq" />

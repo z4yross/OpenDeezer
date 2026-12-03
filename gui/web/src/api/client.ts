@@ -7,6 +7,7 @@ import { getToken } from './token';
 import type {
   ApiCharts,
   ApiAlbumFacts,
+  ApiAmbient,
   ApiArtistPage,
   ApiDevices,
   ApiDiscord,
@@ -236,4 +237,7 @@ export const api = {
   /** Discord Rich Presence (desktop UI only; a device gets 403). */
   discord: (signal?: AbortSignal) => get<ApiDiscord>('/discord', signal),
   setDiscord: (enabled: boolean) => request<ApiDiscord>('/discord', { method: 'PATCH', body: { enabled } }),
+  /** Ambient lights: the colours of the cover on the owner's lights, through Home Assistant (desktop UI only). */
+  ambient: (signal?: AbortSignal) => get<ApiAmbient>('/ambient', signal),
+  setAmbient: (enabled: boolean) => request<ApiAmbient>('/ambient', { method: 'PATCH', body: { enabled } }),
 };

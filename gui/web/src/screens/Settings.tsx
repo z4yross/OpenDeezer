@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { api, isAbort } from '../api/client';
 import { isMock } from '../api/config';
+import { ambientLine } from '../data/ambient';
 import { discordLine, discordSwitchable } from '../data/discord';
 import type { DiscordView } from '../data/discord';
 import { percent } from '../data/format';
 import { errorText, source, useResource } from '../data/useResource';
+import { setAmbient, useAmbient } from '../state/ambient';
 import { notify } from '../state/notice';
 import { Link } from '../router';
 import { Tabs, Toggle } from '../components/bits';
@@ -258,6 +260,25 @@ function DiscordSetting() {
   );
 }
 
+/**
+ * Ambient lights: the colours of the playing cover on the owner's Home
+ * Assistant lights. The switch lives in the engine (ambient.json); Home
+ * Assistant mirrors it and picks the lights.
+ */
+function AmbientSetting() {
+  const status = useAmbient((v) => v.status);
+  const connected = useAmbient((v) => v.connected);
+  return (
+    <div className="setting">
+      <div>
+        <b>Ambient lights</b>
+        <small>{ambientLine({ status, connected })}</small>
+      </div>
+      {status && <Toggle label="Ambient lights" on={status.enabled} onChange={setAmbient} />}
+    </div>
+  );
+}
+
 function Account() {
   const account = useSession((s) => s.auth?.account ?? null);
   const [leaving, setLeaving] = useState(false);
@@ -277,6 +298,7 @@ function Account() {
         <ProfileSetting />
         <ConnectSetting />
         <DiscordSetting />
+        <AmbientSetting />
       </div>
     );
   }
@@ -304,6 +326,7 @@ function Account() {
       <ProfileSetting />
       <ConnectSetting />
       <DiscordSetting />
+      <AmbientSetting />
     </div>
   );
 }

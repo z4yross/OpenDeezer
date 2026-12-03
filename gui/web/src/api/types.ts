@@ -194,6 +194,8 @@ export interface ApiSnapshot {
   auth: AuthStatus;
   queue: ApiQueue;
   state: ApiPlayerState;
+  /** Engines with the ambient lights switch only. */
+  ambient?: ApiAmbient;
 }
 
 /** POST /api/player/play. Exactly one source. */
@@ -313,6 +315,19 @@ export interface ApiDiscord {
   configured: boolean;
 }
 
+/**
+ * GET/PATCH /api/ambient, the "ambient" event and the `ambient` key of GET /api/state: the ambient lights switch.
+ * While it is on the engine publishes the inks of the playing cover, and the Home Assistant integration puts them on
+ * the owner's lights.
+ */
+export interface ApiAmbient {
+  enabled: boolean;
+  /** The track the inks belong to; "" while idle. */
+  trackId: string;
+  /** Three "#rrggbb" colours; empty while off and until the first cover has been read. */
+  inks: string[];
+}
+
 /* ---------- web sessions and the remote ---------- */
 
 /** POST /api/sse-ticket: single use, 30 s. Every client needs one per stream connection, the desktop UI included. */
@@ -392,6 +407,8 @@ export interface IntegrationToken {
   createdAt: string;
   /** RFC 3339 once it has been used. */
   lastSeen: string | null;
+  /** The program holds an event stream open right now (it is running). In the list only; older engines leave it out. */
+  connected?: boolean;
 }
 
 /** The answer to POST /api/remote/tokens: the only time the secret (`odt_...`) is ever sent. */
