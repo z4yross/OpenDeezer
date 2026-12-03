@@ -8,6 +8,7 @@ import { AlbumLink, ArtistLink } from '../components/bits';
 import { Cover, coverReady } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import { NotForMeChip } from '../components/NotForMe';
+import { PosterStage, useSharpCover } from './FlowPoster';
 import { useLocalName } from '../components/OutputSwitch';
 import { lyricsBadge, useCurrentLyric, useLyrics } from '../components/panels';
 import { MoodChips, useShell } from '../components/shell';
@@ -89,17 +90,26 @@ function FlowDesktop() {
   const bp = useBreakpoint();
   const { idle, moreLikeThis, download, startFlow } = useTrackActions();
   const error = usePlayer((s) => s.error);
+  // A desktop window or a TV: the sheet is a poster (FlowPoster.tsx). Compact windows keep the plain strip.
+  const poster = bp === 'desktop' || bp === 'large';
+  const coverBox = useRef<HTMLSpanElement>(null);
+  const sharp = useSharpCover(poster ? track.cover : '', coverBox);
+  const bleed = useDrawableCover(track.cover);
   return (
-    <div className="flow">
+    <div className={`flow${poster ? ' is-poster' : ''}`}>
+      {poster && <Bleed cover={bleed} className="flow-poster-bleed" />}
       <div className="flow-top">
         <MoodChips />
         <NotForMeChip />
       </div>
       <div className="flow-now">
         <AlbumLink track={track} labelled className="flow-cover">
-          <Cover id={track.cover} radius={24} />
+          <span className="flow-cover-box" ref={coverBox}>
+            <Cover id={poster ? sharp : track.cover} radius={24} />
+          </span>
         </AlbumLink>
         <div className="flow-info">
+          {poster && track.reasonShort && <p className="flow-eyebrow">{track.reasonShort}</p>}
           <h1>{track.title}</h1>
           <div className="flow-by">
             <ArtistLink track={track} />
@@ -148,7 +158,7 @@ function FlowDesktop() {
         <Transport size={60} />
         <Seek />
       </div>
-      {bp !== 'large' && <LyricStrip />}
+      {poster ? <PosterStage /> : <LyricStrip />}
     </div>
   );
 }
@@ -209,7 +219,7 @@ function useDrawableCover(id: CoverRef): CoverRef {
  * The cover, blown up and blurred, behind the top of the sheet. A new cover fades in over the old one, which
  * stays until the fade is over; the fade starts only once the new artwork can be drawn.
  */
-function Bleed({ cover }: { cover: CoverRef }) {
+function Bleed({ cover, className = 'flow-mobile-bleed' }: { cover: CoverRef; className?: string }) {
   const [layers, setLayers] = useState<{ cover: CoverRef; key: number }[]>(() => [{ cover, key: 0 }]);
   const keys = useRef(1);
   useEffect(() => {
@@ -223,7 +233,7 @@ function Bleed({ cover }: { cover: CoverRef }) {
       return at > 0 ? ls.slice(at) : ls;
     });
   return (
-    <div className="flow-mobile-bleed" aria-hidden="true">
+    <div className={className} aria-hidden="true">
       {layers.map((l, i) => (
         <div
           key={l.key}
