@@ -16,8 +16,6 @@ import { Icon } from '../components/Icon';
 import { TunedOutSetting } from '../components/NotForMe';
 import { OutputList, PresetChips } from '../components/panels';
 import { ProfileSetting } from '../components/ProfileSwitch';
-import { useSeeThrough } from '../desktop/shell';
-import { seeThroughAvailable, setSeeThrough } from '../desktop/seeThrough';
 import { player, useEqPreset, usePlayer } from '../state/player';
 import { session, useSession } from '../state/session';
 
@@ -25,14 +23,10 @@ const settingsTabs = [
   { id: 'sound', label: 'Sound' },
   { id: 'downloads', label: 'Downloads' },
   { id: 'account', label: 'Account' },
-  { id: 'window', label: 'Window' },
   { id: 'about', label: 'About' },
 ] as const;
 
 type SettingsTab = (typeof settingsTabs)[number]['id'];
-
-/** The tabs this page offers: Window only in a desktop window that can show through. */
-const shownTabs = () => settingsTabs.filter((t) => t.id !== 'window' || seeThroughAvailable());
 
 /** Minutes; 0 is off. "Change" walks through them. */
 const sleepSteps = [30, 45, 60, 0];
@@ -337,41 +331,6 @@ function Account() {
   );
 }
 
-/** The desktop window's own look (desktop/seeThrough.ts). Offered only where the window can show through. */
-function WindowSettings() {
-  const { on, opacity } = useSeeThrough();
-  return (
-    <div className="settings-narrow">
-      <h2>Window</h2>
-      <div className="setting">
-        <div>
-          <b>Transparent</b>
-          <small>The solid background goes and what is behind the window shows through the big letters and the cover's colours. Text, covers and controls stay.</small>
-        </div>
-        <Toggle label="Transparent" on={on} onChange={(next) => setSeeThrough({ on: next })} />
-      </div>
-      <div className="setting">
-        <div>
-          <b>Background</b>
-          <small>{!on ? 'With the window transparent' : opacity === 0 ? 'Fully clear' : `${opacity}% tint behind the letters`}</small>
-        </div>
-        <input
-          className="range range-thin setting-range"
-          type="range"
-          min={0}
-          max={100}
-          step={5}
-          value={opacity}
-          disabled={!on}
-          aria-label="Background opacity, percent"
-          style={{ '--pct': `${opacity}%` } as CSSProperties}
-          onChange={(e) => setSeeThrough({ opacity: Number(e.target.value) })}
-        />
-      </div>
-    </div>
-  );
-}
-
 function About() {
   const about = useResource('about', (signal) => source.about(signal));
   return (
@@ -445,7 +404,7 @@ export function Settings() {
     <div className="settings">
       <div className="settings-top">
         <div className="tabs-wrap">
-          <Tabs label="Settings" tabs={shownTabs()} value={tab} onChange={setTab} />
+          <Tabs label="Settings" tabs={settingsTabs} value={tab} onChange={setTab} />
         </div>
         {/* Not a setting of this window, but this is where people look for it. */}
         <Link className="settings-remote" to="/remote">
@@ -462,7 +421,6 @@ export function Settings() {
       {tab === 'sound' && <Sound />}
       {tab === 'downloads' && (isMock ? <DemoDownloads /> : <EngineDownloads />)}
       {tab === 'account' && <Account />}
-      {tab === 'window' && seeThroughAvailable() && <WindowSettings />}
       {tab === 'about' && <About />}
     </div>
   );

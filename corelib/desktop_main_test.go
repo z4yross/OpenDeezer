@@ -96,24 +96,6 @@ func TestBootstrapWaitsForStartup(t *testing.T) {
 	}
 }
 
-// The UI learns on its address whether the window can show through, and the
-// bootstrap page carries that address into the window as it is.
-func TestWindowURLTellsTheUIAboutSeeThrough(t *testing.T) {
-	if got := windowURL("http://127.0.0.1:7655/", false); got != "http://127.0.0.1:7655/" {
-		t.Fatalf("without see-through: %s", got)
-	}
-	got := windowURL("http://127.0.0.1:7655/", true)
-	if got != "http://127.0.0.1:7655/?seeThrough=1" {
-		t.Fatalf("with see-through: %s", got)
-	}
-	a := &desktopApp{ready: make(chan struct{})}
-	a.target.Store(got)
-	close(a.ready)
-	if page := a.bootstrapPage(); !strings.Contains(page, `location.replace("http://127.0.0.1:7655/?seeThrough=1")`) {
-		t.Fatalf("page: %s", page)
-	}
-}
-
 // The origin handed to the Wails IPC must be exactly what Wails derives from
 // the page's address (scheme + "://" + host, see its originvalidator), or the
 // window buttons and the drag handle are silently ignored.
