@@ -6,6 +6,7 @@ import { useBreakpoint, useViewport } from '../hooks';
 import { Link } from '../router';
 import { AlbumLink, ArtistLink } from '../components/bits';
 import { Cover, coverReady } from '../components/Cover';
+import { CoverSwipe } from '../components/CoverSwipe';
 import { Icon } from '../components/Icon';
 import { NotForMeChip } from '../components/NotForMe';
 import { AlbumNotes, PosterStage, useSharpCover } from './FlowPoster';
@@ -358,9 +359,12 @@ function FlowMobile() {
         <Bleed cover={cover} />
         {header}
         <div className="flow-mobile-art">
-          <AlbumLink track={track} labelled className="flow-mobile-cover">
-            <Cover id={cover} radius={20} />
-          </AlbumLink>
+          {/* Swiped left or right, the cover skips to the next or the previous track. */}
+          <CoverSwipe cover={cover} radius={20}>
+            <AlbumLink track={track} labelled className="flow-mobile-cover">
+              <Cover id={cover} radius={20} />
+            </AlbumLink>
+          </CoverSwipe>
           {/* Which version this is, worn on the sleeve. */}
           {!idle && (
             <div className="flow-mobile-sleeve">
