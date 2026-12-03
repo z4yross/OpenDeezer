@@ -1,4 +1,160 @@
-# OpenDeezer
+# OpenDeezer (web UI fork)
+
+This is a fork of [Cycl0o0/OpenDeezer](https://github.com/Cycl0o0/OpenDeezer),
+the open-source Deezer client by **Cycl0o0**. The Go engine (login, decrypt,
+decode, playback) and the native clients are theirs. This fork keeps the same
+license, [AGPL-3.0](LICENSE).
+
+The fork adds one new interface: a React web UI served by the Go engine
+through a local HTTP API. The same UI runs as a Windows desktop app, as an
+Android app, and in a browser on a phone on the same network, which can act
+as a remote or play the music itself.
+
+![Flow screen of the web UI on a desktop window](docs/images/flow.webp)
+
+Screenshots on this page use the UI's built-in sample data (`?mock=1`), not a
+real account.
+
+## What this fork adds
+
+**Engine and local API**
+
+- A `webapp` build of the engine (`go build -tags webapp ./corelib`) with a
+  `--serve` mode: the web UI plus a JSON and server-sent events API on
+  `127.0.0.1:7655`. The API is documented in [`docs/web-api.md`](docs/web-api.md).
+- LAN access is off by default. The owner turns it on from the UI; phones
+  then join by scanning a QR code or opening a link, with no code to type.
+- Integration tokens (scopes `control` and `stream`, stored hashed) for other
+  apps, and `GET /api/stream/{id}` with Range support so another player can
+  fetch the audio itself.
+- Flow and mixes refill the queue instead of stopping after the first batch.
+- A local "Not for me" list (tracks, artists, genres kept out of Flow and
+  mixes) and per-song version preferences (prefer a recording, no covers).
+  Both are stored on the computer, never written to the Deezer account.
+- Deezer Family profiles: switch which member the engine acts as.
+- The queue and position survive a restart, per Deezer user.
+- Album facts for the Flow screen, from Deezer and Wikipedia.
+
+**Web UI** ([`gui/web`](gui/web))
+
+- Vite, React and TypeScript, built with pnpm. Fonts are self-hosted.
+- Screens: Flow, Home, Search, Kept (library), Album, Artist, Playlist,
+  Charts, Podcasts, History, Downloads, Lyrics, Settings and Remote.
+- Synced lyrics, a 10-band EQ with presets, output device, quality, gapless,
+  crossfade, ReplayGain and a sleep timer.
+- Drag queue rows to reorder with mouse, touch or keyboard.
+- Layouts for phone, desktop and large screens; on a 4K TV the whole UI
+  scales up.
+- Output switch: play on the computer, or on the phone you are holding.
+- Installable on a phone as a PWA.
+- `?mock=1` runs the UI on sample data without an engine.
+
+**Desktop app for Windows** ([`gui/desktop`](gui/desktop/README.md))
+
+- Wails v2 window around the web UI, with the engine in the same process.
+  One executable, no installer.
+- "Sign in with Deezer" opens Deezer's own page in a WebView2 window and
+  takes the session cookie. Pasting an ARL also works.
+- No Windows title bar; the window controls are drawn by the app.
+
+**Android app** ([`gui/android-web`](gui/android-web/README.md))
+
+- The engine runs inside the app and serves the UI on `127.0.0.1`; no PC is
+  needed. Foreground playback service with a media notification.
+- Its own application id (`io.github.z4yross.opendeezer`), so it installs next
+  to the upstream Android app. Signed releases are published on this fork's
+  [Releases](https://github.com/z4yross/OpenDeezer/releases) page.
+
+**Connect between your devices**
+
+- The desktop app and the Android app signed in to the same Deezer user find
+  each other on the local network, pair by themselves, show what each one is
+  playing, control each other and move playback (queue, track and position)
+  between them. A 6-digit code is the manual fallback.
+- This is a new protocol (`internal/connect`), separate from upstream's
+  OpenDeezer Connect used by the native clients.
+- [`odrelay`](packaging/odrelay/README.md) (`cmd/odrelay`): a small relay for
+  devices on different networks, for example a phone on mobile data. It
+  forwards frames sealed end to end and cannot read them.
+
+**Home Assistant** ([`integrations/homeassistant`](integrations/homeassistant/README.md))
+
+- A custom integration with a `media_player` entity for the desktop app, a
+  media source to browse your library, and an `opendeezer.play_on` action to
+  send a track to another Home Assistant speaker. Playing on real speakers
+  through Home Assistant has not been tested yet.
+
+## Screenshots
+
+| Home | Album |
+| --- | --- |
+| ![Home screen](docs/images/home.webp) | ![Album screen](docs/images/album.webp) |
+| **Lyrics** | **Settings** |
+| ![Synced lyrics](docs/images/lyrics.webp) | ![Settings with the equalizer](docs/images/settings.webp) |
+
+<p align="center">
+  <img src="docs/images/phone-flow.webp" alt="Flow screen on a phone" width="320">
+</p>
+
+## Build and run
+
+### Desktop app (Windows)
+
+Needs Go, MinGW-w64 (`gcc` for cgo, `windres` for the icon) and Node with
+pnpm. The Wails CLI is not needed.
+
+```powershell
+./gui/desktop/build.ps1            # pnpm build in gui/web, then the app
+./gui/desktop/build/OpenDeezer.exe [--port N] [--lan-addr IP[:PORT]] [--no-auto-login]
+```
+
+The executable is `gui/desktop/build/OpenDeezer.exe`. It needs the WebView2
+runtime, which Windows 11 ships. Logs go to
+`%APPDATA%\opendeezer\opendeezer.log`. More options (`-SkipWeb`, `-DevTools`,
+`-Variant`) are in [`gui/desktop/README.md`](gui/desktop/README.md). macOS and
+Linux builds of the desktop app are not done yet.
+
+### Web UI with the engine (any OS)
+
+cgo is required, as for every OpenDeezer build.
+
+```sh
+cd gui/web && pnpm install && pnpm build && cd ../..
+go build -tags webapp -o opendeezer-web ./corelib
+./opendeezer-web --serve --web-dir gui/web/dist     # http://127.0.0.1:7655/
+```
+
+Sign in from the page by pasting your ARL; the Deezer sign-in window exists on
+Windows only. All flags are listed in [`docs/web-api.md`](docs/web-api.md).
+
+### Web UI on sample data
+
+No engine and no account needed:
+
+```sh
+cd gui/web
+pnpm install
+pnpm dev            # then open http://localhost:5173/?mock=1
+pnpm test           # unit tests
+```
+
+To develop against a running engine instead, start it with `--serve --dev`
+(it then accepts the dev server's origin); `pnpm dev` forwards `/api` to
+`127.0.0.1:7655`.
+
+### Android app
+
+See [`gui/android-web/README.md`](gui/android-web/README.md). In short: Go,
+JDK 17+, the Android SDK with an NDK, Node and pnpm, then `./build.sh` (or
+`./build.ps1` on Windows) in `gui/android-web`.
+
+---
+
+## Upstream OpenDeezer
+
+Everything below is the upstream README by Cycl0o0, kept as it is apart from
+heading levels and release links. It describes the original engine and the
+native clients, which this fork does not change.
 
 **An open-source reimplementation of Deezer.** Log in once. The GUIs sign you in
 with an embedded Deezer web view, so there's no ARL to go hunting for. Then
@@ -10,7 +166,7 @@ to Deezer in the requests OpenDeezer makes for you.
 One Go engine handles the whole streaming path (login, decrypt, decode,
 playback). Eight native front-ends sit on top of it. By **Cycl0o0**.
 
-## Clients
+### Clients
 
 | Client | Stack | Builds |
 |--------|-------|--------|
@@ -28,9 +184,9 @@ native toolkit for your desktop (Qt/Breeze on KDE-family, GTK4/libadwaita
 elsewhere), the way LibreOffice does. If you'd rather have one toolkit, the
 standalone `gui/gnome` and `gui/kde` binaries are there too.
 
-Prebuilt binaries for everything are on the [Releases](../../releases) page.
+Prebuilt binaries for everything are on the [Releases](https://github.com/Cycl0o0/OpenDeezer/releases) page.
 
-## Features
+### Features
 
 **Browse & discover**
 - Liked songs, your playlists, and full **search** — tracks, artists, albums, playlists.
@@ -108,7 +264,7 @@ Prebuilt binaries for everything are on the [Releases](../../releases) page.
 - TUI extras: queue view, lyrics, help screen, themes, vim keys, resume.
 - Settings persisted to `~/.config/opendeezer/`; ARL stays local.
 
-## Languages
+### Languages
 
 OpenDeezer is fully localized into seven languages, across every client — the
 TUI, the phone web remote, and all the native GUIs:
@@ -124,9 +280,9 @@ from your `LANG` environment variable, or from its in-app 🌐 **Language** menu
 Adding a new language — or fixing an existing one — is documented in
 [`docs/TRANSLATIONS.md`](docs/TRANSLATIONS.md).
 
-## Install
+### Install
 
-Download a binary from [Releases](../../releases).
+Download a binary from [Releases](https://github.com/Cycl0o0/OpenDeezer/releases).
 
 **GUIs** — launch one and click **Log in with Deezer**. An embedded web view
 opens the Deezer login; once you're in, your session (ARL) is saved locally for
@@ -149,7 +305,7 @@ Your ARL is the `arl` cookie from an authenticated `deezer.com` browser session
 (the GUI web-login grabs it for you). Treat it like a password — it grants
 access to your account.
 
-## Requirements
+### Requirements
 
 - A Deezer account. **Free works** — full-library streaming at 128 kbps,
   ad-supported (same as Deezer's web player). A **paid plan** unlocks higher
@@ -175,7 +331,7 @@ access to your account.
   AltStore/Sideloadly, or set your own Team in Xcode and run.
 - TUI album art needs a 256-color or truecolor terminal.
 
-## TUI controls
+### TUI controls
 
 | Key | Action | | Key | Action |
 |-----|--------|-|-----|--------|
@@ -196,7 +352,7 @@ access to your account.
 Home screen entries: Liked Songs · My Playlists · ⚡ Flow · 📈 Charts ·
 🎙 Podcasts · 🔍 Search (and ▶ Resume when a saved position exists).
 
-## Use it as a Go library (SDK)
+### Use it as a Go library (SDK)
 
 The engine is also a public Go SDK, so you can build your own tools on top of it —
 the Deezer API, track decode/download, OpenDeezer Connect, and the remote control.
@@ -223,7 +379,7 @@ the control API + phone web remote), `sdk/player` (in-process playback, cgo).
 Runnable examples in [`examples/`](examples); full docs in
 [`sdk/README.md`](sdk/README.md).
 
-## Remote control & automation (Control API)
+### Remote control & automation (Control API)
 
 OpenDeezer can expose a small HTTP/JSON API so another OpenDeezer client (remote
 control) or an AI agent (MCP) can drive playback. It is **off by default**.
@@ -278,7 +434,7 @@ same-account or token auth, failing closed on a misconfiguration.
 > secret. OpenDeezer Connect authenticates to *discovered* devices with the
 > account id only (never the token), since a discovery reply is unauthenticated.
 
-### Remote control (one client drives another)
+#### Remote control (one client drives another)
 
 Enable the Control API on the target (`OPENDEEZER_CONTROL=:7654`), then on
 another OpenDeezer client open **📡 Remote control** from the menu, enter the
@@ -301,7 +457,7 @@ echo "100.78.213.67:7654" >> ~/.config/opendeezer/connect-peers.txt
 
 (You can always just type the address into "Enter address…" too.)
 
-### MCP server (AI agent control)
+#### MCP server (AI agent control)
 
 `opendeezer-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)
 server that lets an AI assistant control playback through the Control API. Build
@@ -326,7 +482,7 @@ Tools: `get_status`, `play_pause`, `next`, `prev`, `stop`, `restart`,
 `cycle_repeat`, `toggle_shuffle`, `set_volume`, `seek`, `search`,
 `list_playlists`, `play_track`, `play_playlist`.
 
-## Discord Rich Presence
+### Discord Rich Presence
 
 Show what you're listening to on your Discord profile. **Off by default** — it
 needs a Discord application id (create one at the [Discord Developer
@@ -352,7 +508,7 @@ it's silently skipped.
 > `~/Library/Application Support/opendeezer/opendeezer.log` (macOS) — it logs
 > `rich presence enabled (app …)` / `connected` once it's working.
 
-## How it works
+### How it works
 
 ```
 ARL ─login (gw-light)→ browse (gw + public REST): search, charts, artists,
@@ -377,7 +533,7 @@ ARL ─login (gw-light)→ browse (gw + public REST): search, charts, artists,
 - `mobile` — the engine exposed for **gomobile** (`Odmobile` AAR) so the Android
   app drives it from Kotlin.
 
-## Build from source
+### Build from source
 
 Clone the repo and build whichever client you want. They all use the same Go
 engine (`corelib`) underneath; each `build.sh` / `build.ps1` compiles the engine
@@ -420,7 +576,7 @@ the engine to an `Odmobile` AAR, then Gradle assembles the APK:
 cd gui/android && ./build.sh    # -> app/build/outputs/apk/debug/*.apk
 ```
 
-## FAQ
+### FAQ
 
 **How do I log in?**
 In the GUIs, click **Log in with Deezer** — an embedded web view opens the real
@@ -497,7 +653,7 @@ on platforms the official app doesn't always cover.
 **Is it open source?**
 Yes, AGPL-3.0. Read it, build it, audit exactly what it does.
 
-## The fine print
+### The fine print
 
 Personal/educational use, your own account, your own risk. It reaches Deezer the
 unofficial way and plays/decrypts your own entitled content locally, which almost
