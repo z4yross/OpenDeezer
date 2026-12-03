@@ -260,12 +260,18 @@ func shellStateJSON() string {
 // lock screen or a headset button. It reports whether the name was known.
 func shellCommand(name string, arg int64) bool {
 	switch name {
-	case "play":
-		DZResume()
+	case "play", "toggle":
+		if _, _, elsewhere := connectSessionElsewhere(); elsewhere {
+			// Another device holds the session: bring it here. A hand-over
+			// takes seconds; the media session does not wait for it.
+			go connectResume(name == "toggle")
+		} else if name == "play" {
+			DZResume()
+		} else {
+			DZTogglePause()
+		}
 	case "pause":
 		DZPause()
-	case "toggle":
-		DZTogglePause()
 	case "next":
 		engineNext()
 	case "prev":

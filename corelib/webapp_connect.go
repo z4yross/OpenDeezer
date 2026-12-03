@@ -301,6 +301,9 @@ func (e *webEngine) ConnectStatus() webapi.ConnectStatus {
 		if r := n.JoinRequests(); r != nil {
 			st.Requests = r
 		}
+		if a, ok := n.Active(); ok {
+			st.Active = a.ID.String()
+		}
 	}
 	return st
 }
@@ -450,6 +453,61 @@ func (e *webEngine) ConnectTransfer(from, to string) error {
 	return connectError(n.Transfer(ctx, f, t))
 }
 
+// ---- one session per group ----
+
+// connectSessionElsewhere reports the device to bring the group's session
+// from when this device's own controls resume: another device of the group,
+// online, holds it while nothing plays here. A resume here then continues
+// that session (a hand-over) instead of the queue this device last played,
+// so the group keeps one queue whichever device plays it.
+func connectSessionElsewhere() (*connect.Node, connect.DeviceID, bool) {
+	n := connectLive.Load()
+	if n == nil || !n.Running() || routedRemote() != nil {
+		return nil, connect.DeviceID{}, false
+	}
+	p := curPlayer()
+	if p == nil {
+		return nil, connect.DeviceID{}, false
+	}
+	if s := p.State(); s == audio.Playing || s == audio.Loading {
+		return nil, connect.DeviceID{}, false
+	}
+	a, ok := n.Active()
+	if !ok || a.ID == n.ID() || !a.Online {
+		return nil, connect.DeviceID{}, false
+	}
+	return n, a.ID, true
+}
+
+// connectPullSession brings the group's session here when another device
+// holds it (connectSessionElsewhere). It reports whether it did; when it
+// could not, the caller resumes what is here.
+func connectPullSession() bool {
+	n, from, ok := connectSessionElsewhere()
+	if !ok {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), connectAdoptWait+20*time.Second)
+	defer cancel()
+	if err := n.Transfer(ctx, from, n.ID()); err != nil {
+		odlog.Info("connect: could not bring the session here, resuming this device's: %v", err)
+		return false
+	}
+	return true
+}
+
+// connectResume is a resume (or a toggle) from this device's own controls.
+func connectResume(toggle bool) {
+	if connectPullSession() {
+		return
+	}
+	if toggle {
+		DZTogglePause()
+	} else {
+		DZResume()
+	}
+}
+
 // ---- connect.Handler: this device's player ----
 
 type connectPlayer struct{}
@@ -530,10 +588,12 @@ func (connectPlayer) run(c connect.Command) error {
 		return e.Play(req)
 	case connect.CmdPause:
 		return e.Pause()
+	// A peer's resume plays what is here: never the hand-over of
+	// connectPullSession, which is for this device's own controls.
 	case connect.CmdResume:
-		return e.Resume()
+		return withAudio(DZResume)
 	case connect.CmdToggle:
-		return e.TogglePause()
+		return withAudio(DZTogglePause)
 	case connect.CmdStop:
 		return e.Stop()
 	case connect.CmdNext:

@@ -1431,11 +1431,15 @@ Device ids are 16 lower-case hex characters. The status:
                "formatLabel": "FLAC · lossless"}}
   ],
   "join": {"state": "idle"},
-  "requests": []
+  "requests": [],
+  "active": "fedcba9876543210"
 }
 ```
 
 `error` is `signed_out` or `network` when the switch is on but nothing runs.
+`active` is the device that holds the group's one session (see "One player"
+below): the one that plays, else the one that played last; absent when no
+device has played since they met. A device's `state.activeAt` is its claim.
 `autoPaused` is set while automatic pairing is paused for a while (too many
 attempts in the last hour); pairing with a code still works.
 A device's `online` is false while it has been quiet for a few seconds and
@@ -1474,6 +1478,23 @@ a restart does and starts it at the position. Only once its stream plays does
 it tell everybody (`transfer_done`), and only then does the source stop,
 keeping its queue paused at the position. If the target fails, the source
 plays on.
+
+**One player.** The devices of a group share one session, as with Spotify
+Connect: one plays it, the others show it and act on it. A device's state
+carries `activeAt`, the time it last started playback (Unix ms), and at least
+one more than any `activeAt` it had heard of then, so a start always beats
+the starts it knew of whatever the clocks say. A device that plays and hears
+of another that plays with a later `activeAt` (equal: the larger device id)
+stops, keeping its queue paused: two devices never play at once for longer
+than a state takes to arrive. A device that is still loading does not stop
+the one that plays (a failed hand-over leaves the music where it was), and a
+device shown offline is not listened to: cut off, a device keeps playing,
+and when the link is back the older start stops. A resume from this device's
+own controls (`POST /api/player/resume` or `/toggle`, the media notification)
+while another online device holds the session is a hand-over of that session
+here, not a restart of the queue this device last played; if the hand-over
+fails, this device's own queue resumes. A peer's `resume` command plays what
+the receiving device has.
 
 **Off means closed.** With the switch off nothing listens. On, the device
 opens a UDP socket on port 7656 (rendezvous, multicast group

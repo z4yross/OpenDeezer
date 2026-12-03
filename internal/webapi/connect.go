@@ -74,6 +74,11 @@ type ConnectStatus struct {
 	RelayError   string `json:"relayError,omitempty"`
 	RelayPeers   int    `json:"relayPeers"`
 	RelayRoomKey string `json:"relayRoomKey,omitempty"`
+	// Active is the device that holds the group's one session (its id): the
+	// one that plays, else the one that played last. The other devices show
+	// that session and their controls act on it. "" when no device has played
+	// since they met.
+	Active string `json:"active,omitempty"`
 }
 
 // ConnectPatch is the body of PATCH /api/connect; absent keys are untouched.

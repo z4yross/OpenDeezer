@@ -709,8 +709,10 @@ func withAudio(fn func()) error {
 }
 
 func (e *webEngine) Pause() error       { return withAudio(func() { DZPause() }) }
-func (e *webEngine) Resume() error      { return withAudio(func() { DZResume() }) }
-func (e *webEngine) TogglePause() error { return withAudio(func() { DZTogglePause() }) }
+// Resume and TogglePause continue the group's session here when another
+// Connect device holds it (connectResume).
+func (e *webEngine) Resume() error      { return withAudio(func() { connectResume(false) }) }
+func (e *webEngine) TogglePause() error { return withAudio(func() { connectResume(true) }) }
 func (e *webEngine) Stop() error {
 	return withAudio(func() {
 		dropPendingResume() // stop also ends "paused where I left off"

@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -203,9 +204,16 @@ type peerPlayer struct {
 	session json.RawMessage
 	adopted chan *connect.Transfer
 	release chan struct{}
+	status  atomic.Value // string; "paused" when unset
 }
 
-func (p *peerPlayer) State() connect.State { return connect.State{Status: "paused"} }
+func (p *peerPlayer) State() connect.State {
+	s, _ := p.status.Load().(string)
+	if s == "" {
+		s = "paused"
+	}
+	return connect.State{Status: s}
+}
 func (p *peerPlayer) Command(connect.PeerInfo, connect.Command) error {
 	return nil
 }
@@ -349,6 +357,17 @@ func TestConnectEngineOverLAN(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the phone got nothing")
 	}
+
+	// The phone plays: the desk shows it as the device holding the session.
+	if _, body := webDo(t, h, "GET", "/api/connect", ""); body["active"] == phone.ID().String() {
+		t.Fatalf("the phone holds the session before it plays: %v", body["active"])
+	}
+	pp.status.Store("playing")
+	phone.Publish()
+	wait(t, "the phone as the active device", func() bool {
+		_, body := webDo(t, h, "GET", "/api/connect", "")
+		return body["active"] == phone.ID().String()
+	})
 
 	// Switched off: the node is gone.
 	if code, body := webDo(t, h, "PATCH", "/api/connect", `{"enabled":false}`); code != 200 || body["running"] != false {
