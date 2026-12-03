@@ -192,6 +192,7 @@ func DZInit(arl *C.char) C.int {
 	}
 	atomic.StoreInt32(&lastLoginKind, 0)
 	c.SetAdsDisabled(config.LoadAdsDisabled()) // free-tier ads opt-out (persisted)
+	c.SetQuality(startQuality(c.Account()))
 	mu.Lock()
 	client = c
 	mu.Unlock()
@@ -1617,4 +1618,20 @@ func fetchCiphertextToCache(mc *mediacache.Cache, key, url string) error {
 		return err
 	}
 	return w.Close()
+}
+
+// startQuality is the stream quality a fresh login starts with: the saved
+// preference, or with none saved the best tier the account is entitled to.
+// Without this every start fell back to MP3 128, even on a HiFi account.
+func startQuality(a deezer.Account) int {
+	if q, ok := config.LoadQuality(); ok {
+		return q
+	}
+	switch {
+	case a.CanHiFi:
+		return deezer.QualityLossless
+	case a.CanHQ:
+		return deezer.QualityHigh
+	}
+	return deezer.QualityNormal
 }

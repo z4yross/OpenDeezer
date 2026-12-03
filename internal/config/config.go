@@ -408,3 +408,29 @@ func SaveAdsDisabled(disabled bool) error {
 	}
 	return writeFile("ads-disabled.txt", v)
 }
+
+// LoadQuality returns the saved stream quality preference (0 = MP3 128,
+// 1 = MP3 320, 2 = FLAC) from ~/.config/opendeezer/quality.txt. ok is false
+// when nothing valid was saved, so the caller can pick a default that fits
+// the account.
+func LoadQuality() (q int, ok bool) {
+	switch strings.TrimSpace(readFile("quality.txt")) {
+	case "0":
+		return 0, true
+	case "1":
+		return 1, true
+	case "2":
+		return 2, true
+	}
+	return 0, false
+}
+
+// SaveQuality persists the stream quality preference (clamped to 0..2).
+func SaveQuality(q int) error {
+	if q < 0 {
+		q = 0
+	} else if q > 2 {
+		q = 2
+	}
+	return writeFile("quality.txt", string(rune('0'+q)))
+}
