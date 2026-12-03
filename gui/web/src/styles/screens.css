@@ -439,6 +439,13 @@
   padding: 18px 16px 0;
 }
 
+/* The blurred cover runs to the sheet's very edge. The sheet's 1px transparent border would show the dark glass
+   under it as a thin rim along the top, outside the reach of the cover (the sheet clips its content inside the
+   border), so the phone's Flow sheet has none. */
+.app[data-bp='mobile'] .main-sheet.screen-flow {
+  border-width: 0;
+}
+
 .flow-mobile-bleed {
   position: absolute;
   inset: 0 0 -96px;

@@ -85,6 +85,9 @@ export function visibleInks(inks: Inks): Inks {
  */
 const SWAP_MS = 1800;
 
+/** A phone's swap: one cross-fade of the whole title, 150ms delay plus 450ms (see shell.css), with some margin. */
+const PHONE_SWAP_MS = 700;
+
 let measureCtx: CanvasRenderingContext2D | null = null;
 
 /** Width of a word in em at the backdrop face, measured on a canvas. */
@@ -105,8 +108,14 @@ function emWidth(word: string): number {
  * full width (within limits, then stretched), so no ground shows beside a short
  * word. On change each row slides out and the new one slides in, staggered.
  * Purely decorative, hidden from assistive tech.
+ *
+ * On a phone (`phone`) the rows do not slide: the old title and the new one
+ * cross-fade as two whole layers. Sliding words are a composited layer each,
+ * under the blend of the inks and under the sheets' backdrop blur; at a phone's
+ * pixel density that many large layers is more than its GPU keeps up with, and
+ * the background flickers while they move.
  */
-export function Backdrop({ content }: { content: BackdropContent }) {
+export function Backdrop({ content, phone = false }: { content: BackdropContent; phone?: boolean }) {
   const { width, height } = useViewport();
   const [, setFontsReady] = useState(0);
   const [shown, setShown] = useState<{ current: BackdropContent; leaving: BackdropContent | null }>({
@@ -132,9 +141,9 @@ export function Backdrop({ content }: { content: BackdropContent }) {
 
   useEffect(() => {
     if (!leaving) return;
-    const timer = window.setTimeout(() => setShown((s) => ({ ...s, leaving: null })), SWAP_MS);
+    const timer = window.setTimeout(() => setShown((s) => ({ ...s, leaving: null })), phone ? PHONE_SWAP_MS : SWAP_MS);
     return () => window.clearTimeout(timer);
-  }, [leaving, current.id]);
+  }, [leaving, current.id, phone]);
 
   const base = Math.round(width * (width <= 700 ? 0.45 : 0.26));
   const span = width * 1.04;
@@ -154,7 +163,15 @@ export function Backdrop({ content }: { content: BackdropContent }) {
     return rows.map((r) => ({ top: offset + r.top, size: r.size }));
   };
 
-  const layer = (c: BackdropContent, role: '' | ' is-entering' | ' is-leaving') =>
+  type Role = '' | ' is-entering' | ' is-leaving';
+  // The role goes on each word (sliding rows) or, on a phone, on the whole title.
+  const layer = (c: BackdropContent, role: Role) => (
+    <div className={`backdrop-set${phone ? role : ''}`} key={c.id}>
+      {words(c, phone ? '' : role)}
+    </div>
+  );
+
+  const words = (c: BackdropContent, role: Role) =>
     layout(c).map((r, row) => {
       const word = wordAt(c, row);
       const w = emWidth(word) * r.size;
@@ -172,7 +189,7 @@ export function Backdrop({ content }: { content: BackdropContent }) {
     });
 
   return (
-    <div className="backdrop" aria-hidden="true">
+    <div className={`backdrop${phone ? ' is-phone' : ''}`} aria-hidden="true">
       {leaving && layer(leaving, ' is-leaving')}
       {layer(current, leaving ? ' is-entering' : '')}
     </div>

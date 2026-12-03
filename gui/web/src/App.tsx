@@ -264,7 +264,7 @@ export function App() {
 
   return (
     <ShellContext.Provider value={shell}>
-      <Backdrop content={trackBackdrop} />
+      <Backdrop content={trackBackdrop} phone={bp === 'mobile'} />
       <div className="app" data-bp={bp} data-screen={screen.name}>
         {bp !== 'mobile' && <TopBar route={route} />}
 

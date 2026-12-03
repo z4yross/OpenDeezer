@@ -92,6 +92,24 @@
   }
 }
 
+/* A phone: the whole title cross-fades, two layers only, and the backdrop keeps its painting to itself
+   (see Backdrop.tsx for why the rows do not slide there). */
+.backdrop.is-phone {
+  contain: strict;
+  isolation: isolate;
+}
+
+.backdrop-set.is-entering {
+  animation: backdrop-fade 450ms ease-out both;
+  will-change: opacity;
+}
+
+/* The old title starts to go a little after the new one starts to come, so the two never thin out together. */
+.backdrop-set.is-leaving {
+  animation: backdrop-fade 450ms 150ms ease-in reverse both;
+  will-change: opacity;
+}
+
 /* Without motion the titles cross-fade in place: the old one stays until the new one is there. */
 @media (prefers-reduced-motion: reduce) {
   .backdrop-word.is-entering {
@@ -665,10 +683,10 @@
   padding: 18px 20px;
 }
 
+/* The presets wrap onto a second line rather than cut the last one off where the sheet is narrow. */
 .sound-mini .chip-row {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   margin-bottom: 14px;
-  overflow: hidden;
 }
 
 .sound-mini-line {
