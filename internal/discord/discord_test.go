@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestFrameRoundTrip(t *testing.T) {
@@ -50,7 +51,7 @@ func TestActivityFramePlaying(t *testing.T) {
 		t.Fatalf("cmd/pid wrong: %+v", p)
 	}
 	a := p.Args.Activity
-	if a.Type != 2 || a.Details != "Song" || a.State != "by Artist" || a.StatusDisp != statusDisplayDetails {
+	if a.Type != 2 || a.Details != "Song · OpenDeezer" || a.State != "by Artist" || a.StatusDisp != statusDisplayDetails {
 		t.Fatalf("activity wrong: %+v", a)
 	}
 	if a.Timestamps["start"] == nil || a.Timestamps["end"] == nil {
@@ -194,5 +195,16 @@ func TestB19CloseBounded(t *testing.T) {
 	}
 	if elapsed > 100*time.Millisecond {
 		t.Errorf("Close took too long: %v, want close to %v", elapsed, closeTimeout)
+	}
+}
+
+func TestTitleWithPlatform(t *testing.T) {
+	if got := titleWithPlatform(""); got != "OpenDeezer" {
+		t.Fatalf("empty title = %q", got)
+	}
+	long := strings.Repeat("é", 100) // 200 bytes
+	got := titleWithPlatform(long)
+	if len(got) > 128 || !utf8.ValidString(got) || !strings.HasSuffix(got, platformSuffix) {
+		t.Fatalf("long title = %q (%d bytes)", got, len(got))
 	}
 }

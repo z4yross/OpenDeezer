@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	odlog "github.com/Cycl0o0/OpenDeezer/v3/internal/log"
 )
@@ -330,7 +331,7 @@ func (r *richPresence) activityFrame(s State) []byte {
 	r.lastStart = 0
 	act := map[string]any{
 		"type":    2, // Listening
-		"details": pad2(trim(s.Title, 128)),
+		"details": pad2(titleWithPlatform(s.Title)),
 		// Show the song title, not the app name, in the short status line
 		// (member list, profile): "Listening to <title>".
 		"status_display_type": statusDisplayDetails,
@@ -462,6 +463,27 @@ func trim(s string, n int) string {
 		return s
 	}
 	return s[:n]
+}
+
+// platformSuffix is appended to the song title so the short status line,
+// which shows only the details field, names both: "Listening to <title> ·
+// OpenDeezer".
+const platformSuffix = " · OpenDeezer"
+
+// titleWithPlatform returns "<title> · OpenDeezer" within Discord's 128-byte
+// limit, cutting the title on a rune boundary; an empty title is "OpenDeezer".
+func titleWithPlatform(title string) string {
+	if title == "" {
+		return "OpenDeezer"
+	}
+	max := 128 - len(platformSuffix)
+	if len(title) > max {
+		title = title[:max]
+		for !utf8.ValidString(title) {
+			title = title[:len(title)-1]
+		}
+	}
+	return title + platformSuffix
 }
 
 // pad2 ensures a Discord string field is at least 2 chars (Discord rejects a
