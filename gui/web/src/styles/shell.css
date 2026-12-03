@@ -207,9 +207,12 @@
   flex: none;
   font-size: 18px;
   font-weight: 700;
-  background: var(--ground);
-  padding: 6px 12px 6px 6px;
-  border-radius: 10px;
+  /* The same frosted chip as the rest of the top bar. */
+  background: var(--glass-chip);
+  background-image: var(--glass-grain);
+  background-size: var(--glass-grain-size);
+  padding: 6px 14px 6px 6px;
+  border-radius: var(--radius-chip);
   margin-right: 10px;
   display: inline-flex;
   align-items: center;

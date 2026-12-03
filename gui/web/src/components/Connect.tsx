@@ -159,7 +159,8 @@ export function ConnectChip() {
     <div className="chip-pop status-wide" ref={root}>
       <button
         type="button"
-        className={`chip${controlled ? ' is-on' : ''}`}
+        // Icon only until it controls another device: the top bar has no room for one more label.
+        className={`chip${controlled ? ' is-on' : ' is-icon'}`}
         aria-haspopup="true"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -168,7 +169,7 @@ export function ConnectChip() {
         onClick={() => setOpen((v) => !v)}
       >
         <Icon name={controlled ? kindIcon(controlled) : 'device'} />
-        <span className="chip-text">{controlled ? controlled.name : 'Devices'}</span>
+        {controlled && <span className="chip-text">{controlled.name}</span>}
       </button>
       {open && (
         <div className="sheet chip-menu connect-menu" id={menuId}>
