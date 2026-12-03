@@ -12,6 +12,7 @@ import { formatAgo, formatMinutes, plural } from './format';
 import { toAlbum, toArtist, toEpisode, toPlaylist, toShow, toTracks } from './map';
 import type { AlbumView, DataSource } from './source';
 import type { HistoryDay, PodcastShow, Track } from './types';
+import { aboutLine } from '../build';
 
 const QUALITY_NAMES = ['MP3 128', 'MP3 320', 'FLAC'];
 
@@ -356,6 +357,6 @@ export const liveSource: DataSource = {
 
   async about(signal) {
     const { version } = await api.version(signal);
-    return `Engine version ${version}.`;
+    return aboutLine(version);
   },
 };

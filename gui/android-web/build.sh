@@ -68,7 +68,14 @@ done
 # 1. Web bundle. The embedded bundle must be the real app, not the demo.
 if [[ -z "${SKIP_WEB:-}" ]]; then
   command -v pnpm >/dev/null || { echo "pnpm not found on PATH (or set SKIP_WEB=1)" >&2; exit 1; }
+  # Settings > About names this build: the APK's version name (as Gradle
+  # makes it from internal/version and WEB_REVISION) and the commit.
+  upstream=$(sed -n 's/^[[:space:]]*const[[:space:]]\{1,\}Number[[:space:]]*=[[:space:]]*"\([0-9.]\{1,\}\)".*/\1/p' "$REPO/internal/version/version.go" | head -1)
+  web_build="Android"
+  [[ -n "$upstream" ]] && web_build="Android $upstream-web.$WEB_REVISION"
+  [[ "$VARIANT" == Debug ]] && web_build="$web_build-debug"
   ( cd "$REPO/gui/web" && unset VITE_MOCK VITE_API_BASE VITE_API_PROXY NODE_ENV &&
+      export OPENDEEZER_WEB_BUILD="$web_build" &&
       pnpm install --frozen-lockfile && pnpm build )
 fi
 [[ -f "$REPO/gui/web/dist/index.html" ]] || { echo "web bundle missing: run without SKIP_WEB" >&2; exit 1; }

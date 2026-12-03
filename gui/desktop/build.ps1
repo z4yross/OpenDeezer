@@ -56,12 +56,16 @@ if (-not $SkipWeb) {
     if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) { throw 'pnpm not found on PATH (or pass -SkipWeb)' }
     # The embedded bundle must be the real app: a shell that still has
     # VITE_MOCK set would bake the demo in, VITE_API_BASE another engine.
-    $viteVars = 'VITE_MOCK', 'VITE_API_BASE', 'VITE_API_PROXY', 'NODE_ENV'
+    $viteVars = 'VITE_MOCK', 'VITE_API_BASE', 'VITE_API_PROXY', 'NODE_ENV', 'OPENDEEZER_WEB_BUILD'
     $savedVite = @{}
     foreach ($name in $viteVars) {
         $savedVite[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
         [Environment]::SetEnvironmentVariable($name, $null, 'Process')
     }
+    # Settings > About names this build (vite.config.ts adds the commit).
+    $webBuild = "Desktop $version"
+    if ($Variant) { $webBuild += " ($Variant)" }
+    [Environment]::SetEnvironmentVariable('OPENDEEZER_WEB_BUILD', $webBuild, 'Process')
     Push-Location $web
     try {
         Invoke-Checked 'pnpm install' { pnpm install --frozen-lockfile }
