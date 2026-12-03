@@ -323,14 +323,14 @@ function WindowSettings() {
       <div className="setting">
         <div>
           <b>Transparent</b>
-          <small>The background goes away and what is behind the window shows through. Text, covers and controls stay.</small>
+          <small>The solid background goes and what is behind the window shows through the big letters and the cover's colours. Text, covers and controls stay.</small>
         </div>
         <Toggle label="Transparent" on={on} onChange={(next) => setSeeThrough({ on: next })} />
       </div>
       <div className="setting">
         <div>
           <b>Background</b>
-          <small>{!on ? 'With the window transparent' : opacity === 0 ? 'Fully clear' : `${opacity}% tint behind the content`}</small>
+          <small>{!on ? 'With the window transparent' : opacity === 0 ? 'Fully clear' : `${opacity}% tint behind the letters`}</small>
         </div>
         <input
           className="range range-thin setting-range"

@@ -1,6 +1,7 @@
 /**
- * Transparent mode of the desktop window: the backdrop letters go and the ground and the sheets' fill
- * fade out, so the desktop behind the window shows through, while text, covers, icons and controls stay.
+ * Transparent mode of the desktop window: the solid ground and the sheets' fill fade out, so the
+ * desktop shows through; the giant backdrop letters stay in translucent white over translucent
+ * gradients of the cover's colours, and text, covers, icons and controls stay as they are.
  *
  * The window itself is always created able to show through (corelib/desktop_main.go): Windows only
  * takes that when the window is made, so the switch lives here, in the page's backgrounds. Off, the
