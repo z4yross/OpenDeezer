@@ -1,7 +1,8 @@
 /** The active data source, and the hook screens load through. */
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, isAbort } from '../api/client';
-import { isMock } from '../api/config';
+import { isMock, mockDelay } from '../api/config';
+import { waitFor } from './mockDelay';
 import { liveSource } from './liveSource';
 import { mockSource } from './mockSource';
 import type { DataSource, Load } from './source';
@@ -83,9 +84,18 @@ function useAsyncResource<T>(key: string | null, load: Loader<T>): Resource<T> {
   return { status: 'loading', reload };
 }
 
+/** Demo data that takes `?mockDelay` ms to answer, so the loading states can be seen. */
+function useDelayedResource<T>(key: string | null, load: Loader<T>): Resource<T> {
+  return useAsyncResource(key, (signal) => waitFor(mockDelay, signal).then(() => load(signal)));
+}
+
 /**
  * Load something for a screen.
  * @param key  identifies what is loaded; a change loads again. `null` loads nothing.
  * @param load gets an AbortSignal that fires when the result is no longer wanted.
  */
-export const useResource: <T>(key: string | null, load: Loader<T>) => Resource<T> = isMock ? useSyncResource : useAsyncResource;
+export const useResource: <T>(key: string | null, load: Loader<T>) => Resource<T> = isMock
+  ? mockDelay > 0
+    ? useDelayedResource
+    : useSyncResource
+  : useAsyncResource;
