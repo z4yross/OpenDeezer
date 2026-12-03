@@ -2,6 +2,7 @@
 import { createContext, useContext } from 'react';
 import type { CSSProperties } from 'react';
 import { artistOf } from '../data/catalog';
+import { QualityChip } from './QualityChip';
 import { percent } from '../data/format';
 import { source } from '../data/useResource';
 import { Link, goBack, navigate, useCanGoBack } from '../router';
@@ -165,7 +166,6 @@ export function TopBar({ route }: { route: Route }) {
   const output = useOutput();
   const preset = useEqPreset();
   const sleep = usePlayer((s) => s.sleep);
-  const format = usePlayer((s) => s.format);
   return (
     <header className="topbar">
       <Link to="/" className="wordmark">
@@ -192,11 +192,7 @@ export function TopBar({ route }: { route: Route }) {
           <Icon name="eq" />
           {preset.name}
         </Link>
-        {format && (
-          <span className="chip status-wide" title="Format of the stream that is playing">
-            {format}
-          </span>
-        )}
+        <QualityChip />
         <Link
           className={`chip is-icon${route.segments[0] === 'party' ? ' is-on' : ''}`}
           to="/party"

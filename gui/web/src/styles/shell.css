@@ -890,3 +890,55 @@
     background-clip: padding-box;
   }
 }
+
+/* ---------- quality chip and its menu ---------- */
+
+.quality {
+  position: relative;
+  display: inline-flex;
+}
+
+.quality > .chip {
+  cursor: pointer;
+}
+
+.quality-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  max-width: min(300px, 80vw);
+  padding: 8px;
+  border-radius: var(--radius-card);
+}
+
+.quality-menu > button {
+  display: grid;
+  gap: 2px;
+  padding: 9px 12px;
+  border-radius: var(--radius-row);
+  text-align: left;
+  white-space: normal;
+}
+
+.quality-menu > button:hover {
+  background: var(--glass-chip);
+}
+
+.quality-menu > button.is-on {
+  background: var(--primary);
+  color: var(--on-light);
+}
+
+.quality-menu small {
+  opacity: 0.75;
+}
+
+.quality-note {
+  padding: 6px 12px 2px;
+  font-size: 0.8em;
+  opacity: 0.7;
+}
