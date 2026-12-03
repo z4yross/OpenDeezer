@@ -66,8 +66,8 @@
         opacity: 0;
         pointer-events: none;
       }
-      /* The name, row after row, laid out at once by the script below, at its final size. It fades in once the
-         font is there: the rest of the poster does not wait for it. */
+      /* The name, row after row, laid out at once by the script below, at its final size. The letters show when
+         the font is there ('block' keeps them invisible until then); only a font that is late fades them in. */
       .splash-words {
         position: absolute;
         inset: 0;
@@ -77,11 +77,12 @@
         letter-spacing: -0.012em;
         text-transform: uppercase;
         white-space: nowrap;
-        opacity: 0;
-        transition: opacity 400ms ease-out;
       }
-      .splash-words.is-in {
-        opacity: 1;
+      .splash-words.is-waiting {
+        opacity: 0;
+      }
+      .splash-words.is-late {
+        transition: opacity 400ms ease-out;
       }
       .splash-row {
         position: absolute;
@@ -89,13 +90,14 @@
         right: 0;
       }
       /* A row is a strip of the word repeated, twice over: sliding it by half its width lands exactly where it
-         started, so the loop has no seam, and each half is at least as wide as the window, so no gap ever shows. */
+         started, so the loop has no seam, and each half is wider than the window, so no gap ever shows. Where a
+         row is in its loop comes from the clock (the script below), so a reload or the hand-over from the desktop
+         start page carries on where the last page was. */
       .splash-track {
         position: absolute;
         left: 0;
         top: 0;
         display: flex;
-        will-change: transform;
         animation: splash-left var(--splash-loop, 60s) linear var(--splash-at, 0s) infinite;
       }
       .splash-track.is-right {
@@ -160,7 +162,7 @@
       }
       @media (prefers-reduced-motion: reduce) {
         #splash,
-        .splash-words {
+        .splash-words.is-late {
           transition: none;
         }
         .splash-inks,
@@ -201,7 +203,7 @@
       // Lays the name out as the app's backdrop does (src/components/Backdrop.tsx): rows about as wide as the
       // window, stacked to cover it, centred. Each row is a strip of its word repeated that slides sideways; the
       // strip is two identical halves, each wider than the window, and slides by one half per loop. Runs at once,
-      // before the font is there, and again when the window changes size; the letters show once the font is in.
+      // before the font is there, and again (at most once a frame) when the window changes size.
       (function () {
         var splash = document.getElementById('splash');
         var box = splash && splash.querySelector('.splash-words');
@@ -215,33 +217,38 @@
         // Pace of each row: the seconds a word takes to cross the window (at least 900 px of it, so a phone's
         // rows still visibly move). Slow, every row its own, none quick enough to pull the eye.
         var paces = [64, 46, 82, 54, 90, 42, 74, 58, 86, 50];
+        var laidOut = '';
 
         function layout() {
           var width = box.clientWidth;
           var height = box.clientHeight;
-          if (!width || !height) return;
+          // Nothing sensible to draw in a window this small (and the sizes below would come out as zero).
+          if (width < 40 || height < 40) return;
+          if (laidOut === width + 'x' + height) return;
+          laidOut = width + 'x' + height;
           var base = Math.round(width * (width <= 700 ? 0.45 : 0.26));
           var span = width * 1.04;
           var rows = [];
           var y = 0;
           while (y < height + base * 0.4 && rows.length < 24) {
-            var size = Math.min(base * 1.7, Math.max(base * 0.6, span / em[rows.length % 2]));
+            var size = Math.max(1, Math.min(base * 1.7, Math.max(base * 0.6, span / em[rows.length % 2])));
             rows.push({ top: y, size: size });
             y += size * 0.795;
           }
           var offset = (height - y) / 2;
+          var now = Date.now() / 1000;
           var html = '';
           rows.forEach(function (row, i) {
             var word = words[i % 2];
-            // Enough copies for one half to cover the window and two more words: room to spare should the fallback
-            // face, narrower, ever stand in for a font that does not load.
-            var copies = Math.ceil(width / (em[i % 2] * row.size)) + 2;
+            // Enough copies for one half to cover the window and one more word.
+            var copies = Math.ceil(width / (em[i % 2] * row.size)) + 1;
             var half = '';
             for (var c = 0; c < copies; c++) half += '<span>' + word + '</span>';
             // One loop slides the strip by one half, so it lasts as long as that distance takes at the row's pace.
-            var loop = Math.round((paces[i % paces.length] * copies * em[i % 2] * row.size) / Math.max(width, 900));
-            // Rows start at different points of their loops, so the words do not line up.
-            var at = -((i * 17.3) % loop);
+            var loop = Math.max(1, Math.round((paces[i % paces.length] * copies * em[i % 2] * row.size) / Math.max(width, 900)));
+            // Where the row is in its loop comes from the clock, not from when this page started: a reload or the
+            // next page carries on from the same place. Rows are offset so the words do not line up.
+            var at = -((now + i * 17.3) % loop).toFixed(3);
             html +=
               '<div class="splash-row" style="top:' + (offset + row.top) + 'px;font-size:' + row.size + 'px;color:' + inks[i % 3] + '">' +
               '<div class="splash-track' + (i % 2 ? ' is-right' : '') + '" style="--splash-loop:' + loop + 's;--splash-at:' + at + 's">' +
@@ -251,15 +258,30 @@
         }
 
         layout();
-        if (typeof ResizeObserver !== 'undefined') new ResizeObserver(layout).observe(box);
-        else window.addEventListener('resize', layout);
-
-        function reveal() {
-          box.classList.add('is-in');
+        var pending = false;
+        function relayout() {
+          if (pending) return;
+          pending = true;
+          requestAnimationFrame(function () {
+            pending = false;
+            layout();
+          });
         }
-        if (document.fonts && document.fonts.load) document.fonts.load('900 100px "OpenDeezer Splash"', 'OPENDZR').then(reveal, reveal);
-        else reveal();
-        // A font that never answers does not keep the name away: the fallback face takes its place.
+        if (typeof ResizeObserver !== 'undefined') new ResizeObserver(relayout).observe(box);
+        else window.addEventListener('resize', relayout);
+
+        // A font that is there at once (or within a moment) shows the letters as they are; only a late one fades
+        // them in, and one that never answers gives way to the fallback face after a while.
+        if (!document.fonts || !document.fonts.load) return;
+        var font = '900 100px "OpenDeezer Splash"';
+        if (document.fonts.check(font, 'OPENDZR')) return;
+        var started = Date.now();
+        box.classList.add('is-waiting');
+        function reveal() {
+          if (Date.now() - started > 150) box.classList.add('is-late');
+          box.classList.remove('is-waiting');
+        }
+        document.fonts.load(font, 'OPENDZR').then(reveal, reveal);
         setTimeout(reveal, 1500);
       })();
     </script>
