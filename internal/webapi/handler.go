@@ -230,7 +230,7 @@ func (h *Handler) routes() {
 	h.handle("GET /api/podcasts/latest", func(*http.Request) (any, error) { return e.LatestPodcastEpisodes() })
 	h.handle("GET /api/podcasts/progress", func(*http.Request) (any, error) { return e.PodcastProgress() })
 	h.handle("GET /api/podcasts/marks", func(*http.Request) (any, error) { return e.PodcastMarks() })
-	h.handle("GET /api/podcasts/next-up", func(*http.Request) (any, error) { return e.PodcastNextUp() })
+	h.handle("GET /api/podcasts/next-up", func(r *http.Request) (any, error) { return e.PodcastNextUp(r.Context()) })
 	played := func(on bool) endpoint {
 		return func(r *http.Request) (any, error) {
 			id, err := pathID(r, "id")

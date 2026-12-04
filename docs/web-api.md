@@ -541,22 +541,27 @@ queue with the episode's show: every episode, oldest first (by release date
 when each has one, else Deezer's list reversed), the cursor on the episode
 played, so `next` goes to the next newer episode and `prev` to the older one.
 Whatever was queued before goes, an endless Flow or mix included: the new
-queue has no `source`, so nothing refills it. The episode starts at once as
-a queue of one; the show's list is read afterwards and put around it, unless
-something else was played or queued meanwhile. A show longer than 500
+queue has no `source`, so nothing refills it. The episode's stream is
+resolved first; when it cannot be, the queue stays as it was and the play
+fails. The episode then starts as a queue of one; the show's list is read
+afterwards and put around it, unless the queue changed meanwhile (something
+else played, a row added, inserted, removed or moved). A show longer than 500
 episodes keeps 500: up to 100 older than the one played and the rest newer.
 The rows are `Track`s with `"kind":"episode"` and stream through the episode
 resolver (resume included); they are never preloaded. When an episode ends,
 the auto-advance skips the next ones already heard (played or heard to the
 end, the mark of this machine and Deezer's bookmarks merged as above, without
 waiting for Deezer); they stay in the queue and `next` or a jump still plays
-them. When every episode left was heard, playback stops there.
+them. When every episode left was heard, playback stops there and the
+cursor and history stay as they were (under shuffle with repeat-all, the
+next cycle is looked through before giving up).
 
 When the episode is already the queue's current row (the web UI stepped onto
 it), it plays there and the queue stays. With `"queueOnly": true` the show
 becomes the queue the same way but nothing plays: the web UI sends it when
 the episode plays as its YouTube video (see below), so the engine's audio
-stays paused and the queue is still the show. While the video plays, the
+stays paused and the queue is still the show. It counts as a play: an
+auto-advance of the old queue still resolving is dropped. While the video plays, the
 web UI moves through that queue with `POST /api/queue/step`
 (`{"to":"next"|"prev"|"next-unheard"}`, answers
 `{"moved":bool,"index":N,"track":Track|null}`): the cursor moves and nothing
@@ -581,8 +586,14 @@ than it not heard is (`next`); when there is none, the newest episode is
 (`waiting`: up to date, a new one is awaited). With nothing touched, the
 newest episode is (`latest`). An episode half heard before one heard later
 is taken as left behind. Each show's list is read newest first, 100 at a
-time, up to the page holding the newest episode touched (at most 500); a
-show without episodes, or whose list cannot be read, is left out. The web UI
+time, up to the page holding the newest episode touched: at most 500 for a
+show Deezer's bookmarks name, one page for the others (this machine's marks
+do not name the show, so one heard here further back than the newest 100
+is not seen and the pick is the newest). A show without episodes, or whose
+list cannot be read, is left out. The answer is kept for a minute; marking
+an episode played or unplayed, an episode becoming begun or heard on this
+machine, and following or unfollowing a show drop it at once. A request the
+client leaves stops reading. The web UI
 picks the same way on a show's page (`gui/web/src/data/nextUp.ts`).
 
 #### Podcast episodes as YouTube videos

@@ -9,7 +9,10 @@ package main
 // mark of this machine and Deezer's bookmark merged, as for resuming.
 
 import (
+	"context"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/bridge"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
@@ -18,12 +21,39 @@ import (
 )
 
 const (
-	// nextUpEpisodesMax: how far back a show's list is read, newest first.
-	// It stops earlier, at the page holding the newest episode touched.
+	// nextUpEpisodesMax: how far back a show's list is read, newest first,
+	// when Deezer's bookmarks name an episode of the show. It stops earlier,
+	// at the page holding the newest episode touched.
 	nextUpEpisodesMax = 500
+	// nextUpEpisodesFirst: how far back the list of any other show is read:
+	// one page. The marks of this machine do not name the show, so one heard
+	// here further back than that is not seen (the pick is then the newest).
+	nextUpEpisodesFirst = 100
 	// nextUpParallel: shows looked up at once.
 	nextUpParallel = 4
+	// nextUpTTL: how long an answer is kept. A change of where an episode
+	// stands on this machine, or of the shows followed, drops it at once.
+	nextUpTTL = time.Minute
 )
+
+// The last answer, kept for nextUpTTL. Its key says what it was made from.
+var (
+	nextUpMu     sync.Mutex
+	nextUpCached struct {
+		key  nextUpKey
+		at   time.Time
+		list []podcastNextUp
+	}
+	// nextUpFollowEpoch counts follow and unfollow changes.
+	nextUpFollowEpoch atomic.Uint64
+	// nextUpNow is the clock, a variable for tests.
+	nextUpNow = time.Now
+)
+
+type nextUpKey struct {
+	user           string
+	marks, follows uint64
+}
 
 // podcastNextUp is one entry of GET /api/podcasts/next-up.
 type podcastNextUp struct {
@@ -36,24 +66,40 @@ type podcastNextUp struct {
 // The lookups, variables so tests need no network.
 var (
 	nextUpFollowed = func(c *deezer.Client) ([]deezer.Podcast, error) { return c.FollowedPodcasts() }
-	nextUpEpisodes = func(c *deezer.Client, id string, done func([]deezer.Episode) bool) ([]deezer.Episode, error) {
-		return c.PodcastEpisodesUntil(id, nextUpEpisodesMax, done)
+	nextUpEpisodes = func(c *deezer.Client, id string, limit int, done func([]deezer.Episode) bool) ([]deezer.Episode, error) {
+		return c.PodcastEpisodesUntil(id, limit, done)
 	}
 )
 
-func (e *webEngine) PodcastNextUp() (any, error) {
+// PodcastNextUp answers from the last answer while it is fresh. Work stops
+// when the client goes away (ctx).
+func (e *webEngine) PodcastNextUp(ctx context.Context) (any, error) {
 	c, err := session()
 	if err != nil {
 		return nil, err
 	}
+	user := podMarksUserID(c)
+	key := nextUpKey{user: user, marks: podMarksStore(c).StandingVersion(), follows: nextUpFollowEpoch.Load()}
+	nextUpMu.Lock()
+	if nextUpCached.list != nil && nextUpCached.key == key && nextUpNow().Sub(nextUpCached.at) < nextUpTTL {
+		list := nextUpCached.list
+		nextUpMu.Unlock()
+		return map[string]any{"nextUp": list}, nil
+	}
+	nextUpMu.Unlock()
+
 	shows, err := nextUpFollowed(c)
 	if err != nil {
 		return nil, podcastErr(err)
 	}
 	// Deezer's bookmarks, read once for every show (kept for resuming too).
-	user := podMarksUserID(c)
+	// The shows they name are read deeper.
+	deep := map[string]bool{}
 	if ps, err := podBookmarksFetch(c); err == nil {
 		podRememberBookmarks(user, ps)
+		for _, p := range ps {
+			deep[p.Episode.PodcastID] = true
+		}
 	} else {
 		odlog.Debug("podcast next-up: no bookmarks: %v", err)
 	}
@@ -68,18 +114,34 @@ func (e *webEngine) PodcastNextUp() (any, error) {
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			out[i] = showNextUp(c, show, standing)
+			if ctx.Err() != nil {
+				return
+			}
+			limit := nextUpEpisodesFirst
+			if deep[show.ID] {
+				limit = nextUpEpisodesMax
+			}
+			out[i] = showNextUp(ctx, c, show, limit, standing)
 		}()
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err // the client is gone: nothing to answer, nothing to keep
+	}
 	list := make([]podcastNextUp, 0, len(out))
 	for _, n := range out {
 		if n != nil {
 			list = append(list, *n)
 		}
 	}
+	nextUpMu.Lock()
+	nextUpCached.key, nextUpCached.at, nextUpCached.list = key, nextUpNow(), list
+	nextUpMu.Unlock()
 	return map[string]any{"nextUp": list}, nil
 }
+
+// nextUpForget drops the kept answer (a show followed or unfollowed).
+func nextUpForget() { nextUpFollowEpoch.Add(1) }
 
 // podStandingOf returns where the listener stands in an episode: the mark of
 // this machine and the Deezer bookmark already read, merged.
@@ -108,11 +170,15 @@ func podStandingOf(c *deezer.Client, user string) func(deezer.Episode) podmarks.
 	}
 }
 
-// showNextUp reads a show's episodes, newest first, until the page holding
-// the newest episode touched, and picks the one to go on with. Nil when the
-// show has no episodes or they could not be read.
-func showNextUp(c *deezer.Client, show deezer.Podcast, standing func(deezer.Episode) podmarks.Standing) *podcastNextUp {
-	touched := func(eps []deezer.Episode) bool {
+// showNextUp reads a show's episodes, newest first, at most limit, until the
+// page holding the newest episode touched, and picks the one to go on with.
+// Nil when the show has no episodes, they could not be read, or the client
+// went away.
+func showNextUp(ctx context.Context, c *deezer.Client, show deezer.Podcast, limit int, standing func(deezer.Episode) podmarks.Standing) *podcastNextUp {
+	done := func(eps []deezer.Episode) bool {
+		if ctx.Err() != nil {
+			return true
+		}
 		for _, e := range eps {
 			if s := standing(e); s.Heard() || s.Started() {
 				return true
@@ -120,8 +186,8 @@ func showNextUp(c *deezer.Client, show deezer.Podcast, standing func(deezer.Epis
 		}
 		return false
 	}
-	eps, err := nextUpEpisodes(c, show.ID, touched)
-	if err != nil {
+	eps, err := nextUpEpisodes(c, show.ID, limit, done)
+	if err != nil || ctx.Err() != nil {
 		odlog.Debug("podcast next-up: episodes of show %s: %v", show.ID, err)
 		return nil
 	}

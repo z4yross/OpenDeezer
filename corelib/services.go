@@ -1156,41 +1156,32 @@ func engineQueueAdvance(finishedID string) (deezer.Track, bool) {
 	if !ok || cur.ID == "" || cur.ID != finishedID {
 		return deezer.Track{}, false
 	}
-	return advancePastHeardLocked(engineQ.AdvanceAuto)
+	if engineQ.Repeat() == queue.RepeatOne { // a natural finish replays it
+		if !engineQ.AdvanceAuto() {
+			return deezer.Track{}, false
+		}
+		return engineQ.Current()
+	}
+	return advancePastHeardLocked()
 }
 
-// advancePastHeardLocked moves the cursor with advance and, when it lands on
-// a podcast episode already heard, on past it to the next one not heard. A
-// show's queue keeps the episodes already heard (they can be picked by
-// hand), but going on from one goes past them. When every episode left has
-// been heard, the cursor goes back where it was and ok is false. A move that
-// lands on the row it left (repeat-one) is kept. queueMu must be held.
-func advancePastHeardLocked(advance func() bool) (deezer.Track, bool) {
-	cur, ok := engineQ.Current()
-	if !ok {
-		return deezer.Track{}, false
-	}
-	from, fromID := engineQ.Index(), cur.ID
-	if !advance() {
-		return deezer.Track{}, false
-	}
-	next, ok := engineQ.Current()
-	if !ok || !next.Episode || next.ID == fromID {
-		return next, ok
-	}
-	for range engineQ.Len() {
-		if !next.Episode || !episodeHeard(next) {
-			return next, true
-		}
+// advancePastHeardLocked moves the cursor to the next row (shuffle and
+// repeat-all as Next) that is not a podcast episode already heard. A show's
+// queue keeps the episodes already heard (they can be picked by hand), but
+// going on from one goes past them. When every row left is such an episode,
+// nothing moves and ok is false; nothing gone past is recorded in the
+// history either (queue.NextWhere). queueMu must be held.
+func advancePastHeardLocked() (deezer.Track, bool) {
+	if engineQ.Len() == 1 { // only the row itself: Next decides (repeat-all replays it)
 		if !engineQ.Next() {
-			break
+			return deezer.Track{}, false
 		}
-		if next, ok = engineQ.Current(); !ok || next.ID == fromID {
-			break
-		}
+		return engineQ.Current()
 	}
-	engineQ.AlignIndex(from)
-	return deezer.Track{}, false
+	if !engineQ.NextWhere(func(t deezer.Track) bool { return t.Episode && episodeHeard(t) }) {
+		return deezer.Track{}, false
+	}
+	return engineQ.Current()
 }
 
 // episodeHeard reports whether a queued podcast episode was heard to the end

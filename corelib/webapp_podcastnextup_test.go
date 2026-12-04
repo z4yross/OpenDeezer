@@ -3,11 +3,110 @@
 package main
 
 import (
+	"context"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/config"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/podmarks"
 )
+
+// The route reads a show Deezer's bookmarks name deeper than the others,
+// keeps its answer for a minute unless the marks or the follows change, and
+// stops when the client goes away.
+func TestPodcastNextUpCacheAndLimits(t *testing.T) {
+	config.SetBaseDir(t.TempDir())
+	t.Cleanup(func() { config.SetBaseDir("") })
+	prevUser, prevFetch, prevFollowed, prevEps, prevNow := podMarksUserID, podBookmarksFetch, nextUpFollowed, nextUpEpisodes, nextUpNow
+	prevClient := client
+	t.Cleanup(func() {
+		podMarksUserID, podBookmarksFetch, nextUpFollowed, nextUpEpisodes, nextUpNow = prevUser, prevFetch, prevFollowed, prevEps, prevNow
+		mu.Lock()
+		client = prevClient
+		mu.Unlock()
+		podBookmarksMu.Lock()
+		podBookmarksUser, podBookmarks = "", nil
+		podBookmarksMu.Unlock()
+		nextUpMu.Lock()
+		nextUpCached.list = nil
+		nextUpMu.Unlock()
+	})
+	mu.Lock()
+	client = &deezer.Client{}
+	mu.Unlock()
+	podMarksUserID = func(*deezer.Client) string { return "782" }
+	podBookmarksFetch = func(*deezer.Client) ([]deezer.EpisodeProgress, error) {
+		return []deezer.EpisodeProgress{{Episode: deezer.Episode{ID: "101", PodcastID: "10"}, Played: true}}, nil
+	}
+	nextUpFollowed = func(*deezer.Client) ([]deezer.Podcast, error) {
+		return []deezer.Podcast{{ID: "10", Name: "A"}, {ID: "20", Name: "B"}}, nil
+	}
+	clock := time.Unix(1000, 0)
+	nextUpNow = func() time.Time { return clock }
+	var mu2 sync.Mutex
+	limits := map[string]int{}
+	reads := 0
+	nextUpEpisodes = func(_ *deezer.Client, id string, limit int, done func([]deezer.Episode) bool) ([]deezer.Episode, error) {
+		mu2.Lock()
+		limits[id] = limit
+		reads++
+		mu2.Unlock()
+		eps := []deezer.Episode{{ID: id + "2"}, {ID: id + "1"}}
+		done(eps)
+		return eps, nil
+	}
+	ask := func(ctx context.Context) (map[string]any, error) {
+		v, err := (&webEngine{}).PodcastNextUp(ctx)
+		m, _ := v.(map[string]any)
+		return m, err
+	}
+
+	m, err := ask(context.Background())
+	list, _ := m["nextUp"].([]podcastNextUp)
+	if err != nil || len(list) != 2 || list[0].Episode.ID != "102" || list[0].State != podmarks.NextEpisode || list[1].State != podmarks.NextLatest {
+		t.Fatalf("answer %+v %v", list, err)
+	}
+	if limits["10"] != nextUpEpisodesMax || limits["20"] != nextUpEpisodesFirst {
+		t.Fatalf("limits %v: the bookmarked show deep, the other one page", limits)
+	}
+
+	// Fresh: no reads. Older than the TTL, a follow change or a mark change: read again.
+	ask(context.Background())
+	if reads != 2 {
+		t.Fatalf("%d reads, want the kept answer", reads)
+	}
+	clock = clock.Add(nextUpTTL)
+	ask(context.Background())
+	if reads != 4 {
+		t.Fatalf("%d reads after the TTL", reads)
+	}
+	nextUpForget()
+	ask(context.Background())
+	if reads != 6 {
+		t.Fatalf("%d reads after a follow change", reads)
+	}
+	if err := podMarksStore(curClient()).SetPlayed("202", true); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = ask(context.Background())
+	list, _ = m["nextUp"].([]podcastNextUp)
+	if reads != 8 || list[1].State != podmarks.NextWaiting {
+		t.Fatalf("%d reads, B %+v after marking 202 played", reads, list[1])
+	}
+
+	// The client went away: no answer, nothing kept.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	nextUpForget()
+	if _, err := ask(ctx); err == nil {
+		t.Fatal("answered a client that is gone")
+	}
+	if reads != 8 {
+		t.Fatalf("%d reads for a client that is gone", reads)
+	}
+}
 
 // Next-up picks per show from the merged marks and fills in what the show's
 // list leaves out.

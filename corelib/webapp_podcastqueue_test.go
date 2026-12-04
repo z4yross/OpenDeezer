@@ -81,8 +81,10 @@ func TestPodcastQueueWindow(t *testing.T) {
 // stubPodcastQueue replaces the show lookups and the start of playback.
 func stubPodcastQueue(t *testing.T, meta deezer.Episode, eps []deezer.Episode, started *[]deezer.Track) {
 	t.Helper()
-	pm, pe, ps, pl := podcastQueueMeta, podcastQueueEpisodes, podcastQueueStart, podcastQueueLater
-	t.Cleanup(func() { podcastQueueMeta, podcastQueueEpisodes, podcastQueueStart, podcastQueueLater = pm, pe, ps, pl })
+	pm, pe, pr, pp, pl := podcastQueueMeta, podcastQueueEpisodes, podcastQueueResolve, podcastQueuePlay, podcastQueueLater
+	t.Cleanup(func() {
+		podcastQueueMeta, podcastQueueEpisodes, podcastQueueResolve, podcastQueuePlay, podcastQueueLater = pm, pe, pr, pp, pl
+	})
 	podcastQueueLater = func(func()) {} // the tests run podcastQueueFill themselves
 	podcastQueueMeta = func(_ *deezer.Client, id string) (deezer.Episode, error) {
 		if id != meta.ID {
@@ -96,11 +98,23 @@ func stubPodcastQueue(t *testing.T, meta deezer.Episode, eps []deezer.Episode, s
 		}
 		return eps, nil
 	}
-	podcastQueueStart = func(_ *deezer.Client, _ *audio.Player, tr deezer.Track) bool {
+	podcastQueueResolve = func(_ *deezer.Client, tr deezer.Track) (*deezer.StreamPlan, int64, error) {
+		if tr.ID == "404" {
+			return nil, 0, errors.New("no stream")
+		}
+		return &deezer.StreamPlan{TrackID: tr.ID}, 0, nil
+	}
+	podcastQueuePlay = func(_ *audio.Player, tr deezer.Track, _ *deezer.StreamPlan, _ int64) bool {
 		*started = append(*started, tr)
 		setCurrentEpisode(tr)
 		return true
 	}
+}
+
+func queueVersion() uint64 {
+	queueMu.Lock()
+	defer queueMu.Unlock()
+	return engineQ.Version()
 }
 
 // Playing an episode replaces whatever was queued, an endless Flow included,
@@ -128,12 +142,12 @@ func TestPlayEpisodeQueuesTheShow(t *testing.T) {
 	}
 	queueMu.Lock()
 	src := engineQ.Source()
-	gen := engineQ.Generation()
+	ver := engineQ.Version()
 	queueMu.Unlock()
 	if src.Endless() {
 		t.Fatal("the Flow source survived: the refill would go on")
 	}
-	podcastQueueFill(nil, "20", gen)
+	podcastQueueFill(nil, "20", ver)
 
 	ts, index, _ := engineQueueSnapshot()
 	if got := fmt.Sprint(rowIDs(ts)); got != "[10 20 30]" || index != 1 {
@@ -161,23 +175,68 @@ func TestPodcastQueueFillDropsAStaleList(t *testing.T) {
 	stubPodcastQueue(t, meta, eps, &started)
 
 	enginePlayEpisode(nil, nil, "20", 0)
+	ver := queueVersion()
 	queueMu.Lock()
-	gen := engineQ.Generation()
 	engineQ.Set([]deezer.Track{{ID: "song"}}, 0) // the listener started an album
 	queueMu.Unlock()
-	podcastQueueFill(nil, "20", gen)
+	podcastQueueFill(nil, "20", ver)
 	if ts, _, _ := engineQueueSnapshot(); fmt.Sprint(rowIDs(ts)) != "[song]" {
 		t.Fatalf("a stale show list replaced the queue: %v", rowIDs(ts))
 	}
 
 	// The show cannot be found: the queue stays the one episode.
 	enginePlayEpisode(nil, nil, "99", 0)
-	queueMu.Lock()
-	gen = engineQ.Generation()
-	queueMu.Unlock()
-	podcastQueueFill(nil, "99", gen)
+	podcastQueueFill(nil, "99", queueVersion())
 	if ts, _, _ := engineQueueSnapshot(); fmt.Sprint(rowIDs(ts)) != "[99]" {
 		t.Fatalf("queue %v, want [99]", rowIDs(ts))
+	}
+}
+
+// A row added, inserted, removed or moved while the show's list is on its
+// way is kept: the list is dropped rather than overwrite the edit.
+func TestPodcastQueueFillKeepsAnEdit(t *testing.T) {
+	t.Cleanup(resetEngineQueue)
+	t.Cleanup(func() { setCurrentTrack(deezer.Track{}) })
+	meta := deezer.Episode{ID: "20", PodcastID: "7"}
+	eps := []deezer.Episode{{ID: "30"}, {ID: "20"}, {ID: "10"}}
+	var started []deezer.Track
+	stubPodcastQueue(t, meta, eps, &started)
+
+	enginePlayEpisode(nil, nil, "20", 0)
+	ver := queueVersion()
+	engineQueueInsertNext([]deezer.Track{{ID: "song"}}) // "play next" during the fill
+	podcastQueueFill(nil, "20", ver)
+	if ts, i, _ := engineQueueSnapshot(); fmt.Sprint(rowIDs(ts)) != "[20 song]" || i != 0 {
+		t.Fatalf("the insert was overwritten: %v at %d", rowIDs(ts), i)
+	}
+
+	// Untouched, the same fill goes through.
+	resetEngineQueue()
+	enginePlayEpisode(nil, nil, "20", 0)
+	podcastQueueFill(nil, "20", queueVersion())
+	if ts, _, _ := engineQueueSnapshot(); fmt.Sprint(rowIDs(ts)) != "[10 20 30]" {
+		t.Fatalf("queue %v, want the show", rowIDs(ts))
+	}
+}
+
+// An episode whose stream cannot be resolved leaves the queue as it was.
+func TestPlayEpisodeKeepsTheQueueWhenItCannotStart(t *testing.T) {
+	t.Cleanup(resetEngineQueue)
+	var started []deezer.Track
+	stubPodcastQueue(t, deezer.Episode{ID: "20", PodcastID: "7"}, nil, &started)
+	queueMu.Lock()
+	engineQ.Set([]deezer.Track{{ID: "f1"}, {ID: "f2"}}, 1)
+	engineQ.SetSource(queue.Source{Kind: queue.SourceFlow})
+	queueMu.Unlock()
+	if enginePlayEpisode(nil, nil, "404", 0) {
+		t.Fatal("started without a stream")
+	}
+	ts, i, _ := engineQueueSnapshot()
+	queueMu.Lock()
+	endless := engineQ.Source().Endless()
+	queueMu.Unlock()
+	if fmt.Sprint(rowIDs(ts)) != "[f1 f2]" || i != 1 || !endless || len(started) != 0 {
+		t.Fatalf("queue %v at %d endless %v started %v: want the Flow queue untouched", rowIDs(ts), i, endless, started)
 	}
 }
 

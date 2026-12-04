@@ -80,7 +80,11 @@ func (e *webEngine) SetPodcastFollowed(podcastID string, followed bool) error {
 	if err != nil {
 		return err
 	}
-	return podcastErr(c.SetPodcastFollowed(podcastID, followed))
+	if err := c.SetPodcastFollowed(podcastID, followed); err != nil {
+		return podcastErr(err)
+	}
+	nextUpForget() // the followed shows changed (webapp_podcastnextup.go)
+	return nil
 }
 
 func (e *webEngine) LatestPodcastEpisodes() (any, error) {

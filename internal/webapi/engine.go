@@ -6,6 +6,7 @@
 package webapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -536,7 +537,7 @@ type Engine interface {
 	PodcastProgress() (any, error)
 	PodcastMarks() (any, error)
 	SetEpisodePlayed(episodeID string, played bool) error
-	PodcastNextUp() (any, error)
+	PodcastNextUp(ctx context.Context) (any, error)
 
 	// Local listening history.
 	HistoryRecent(limit int) (any, error)

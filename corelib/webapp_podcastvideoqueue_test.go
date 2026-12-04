@@ -26,12 +26,6 @@ func videoShow(t *testing.T) *[]deezer.Track {
 	return &started
 }
 
-func queueGen() uint64 {
-	queueMu.Lock()
-	defer queueMu.Unlock()
-	return engineQ.Generation()
-}
-
 // An episode that plays as its video still makes its show the queue, the
 // cursor on it, and the engine plays nothing.
 func TestQueueEpisodeLoadsTheShowWithoutPlaying(t *testing.T) {
@@ -42,8 +36,13 @@ func TestQueueEpisodeLoadsTheShowWithoutPlaying(t *testing.T) {
 	engineQ.SetSource(queue.Source{Kind: queue.SourceFlow})
 	queueMu.Unlock()
 
+	// An auto-advance of the old queue still resolving must not start after this.
+	seq := nextPlaySeq()
 	engineQueueEpisode(nil, "20", 5000)
-	podcastQueueFill(nil, "20", queueGen())
+	if !playSuperseded(seq) {
+		t.Fatal("loading the show did not supersede an auto-advance in flight")
+	}
+	podcastQueueFill(nil, "20", queueVersion())
 
 	ts, index, _ := engineQueueSnapshot()
 	if got := fmt.Sprint(rowIDs(ts)); got != "[10 20 30]" || index != 1 {
@@ -61,9 +60,9 @@ func TestQueueEpisodeLoadsTheShowWithoutPlaying(t *testing.T) {
 
 	// The same episode again (the video restarted, or the UI stepped onto it):
 	// the queue stays as it is.
-	gen := queueGen()
+	gen := queueVersion()
 	engineQueueEpisode(nil, "20", 5000)
-	if queueGen() != gen {
+	if queueVersion() != gen {
 		t.Fatal("loading the current row again replaced the queue")
 	}
 }
@@ -73,15 +72,15 @@ func TestQueueEpisodeLoadsTheShowWithoutPlaying(t *testing.T) {
 func TestPlayEpisodeOnTheCurrentRowKeepsTheQueue(t *testing.T) {
 	started := videoShow(t)
 	engineQueueEpisode(nil, "20", 0)
-	podcastQueueFill(nil, "20", queueGen())
+	podcastQueueFill(nil, "20", queueVersion())
 	if tr, _, moved := engineQueueStep(webapi.StepNext); !moved || tr.ID != "30" {
 		t.Fatalf("step: %q %v", tr.ID, moved)
 	}
-	gen := queueGen()
+	gen := queueVersion()
 	if !enginePlayEpisode(nil, nil, "30", 0) {
 		t.Fatal("did not start")
 	}
-	if queueGen() != gen {
+	if queueVersion() != gen {
 		t.Fatal("the queue was replaced")
 	}
 	if len(*started) != 1 || (*started)[0].ID != "30" || (*started)[0].AlbumName != "Show" {

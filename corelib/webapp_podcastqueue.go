@@ -34,43 +34,56 @@ const (
 var (
 	podcastQueueMeta     = func(c *deezer.Client, id string) (deezer.Episode, error) { return c.EpisodeMeta(id) }
 	podcastQueueEpisodes = func(c *deezer.Client, showID string) ([]deezer.Episode, error) { return c.PodcastEpisodes(showID) }
-	// podcastQueueStart plays the first row; a variable so tests need no audio device.
-	podcastQueueStart = enginePlayResolved
+	// The stream of a row is resolved, then played: variables so tests need
+	// no network nor audio device.
+	podcastQueueResolve = engineResolve
+	podcastQueuePlay    = engineStartPlan
 	// podcastQueueLater runs the fill off the play path; tests run it in line.
 	podcastQueueLater = func(fill func()) { go fill() }
 )
 
-// enginePlayEpisode plays episode id as the start of its show's queue. When
-// the queue's current row is that episode already (its show is the queue:
-// the web UI stepped onto it, or loaded it for the episode's video), the row
-// plays where it is and the queue stays.
+// enginePlayEpisode plays episode id as the start of its show's queue. The
+// stream is resolved first: when it cannot be, the queue stays as it was.
+// When the queue's current row is that episode already (its show is the
+// queue: the web UI stepped onto it, or loaded it for the episode's video),
+// the row plays where it is and the queue stays.
 func enginePlayEpisode(c *deezer.Client, p *audio.Player, id string, durationMS int64) bool {
-	playSeq.Add(1) // a user play supersedes any in-flight auto-advance resolve
-	if row, ok := currentEpisodeRow(id); ok {
-		if row.DurationMS <= 0 {
-			row.DurationMS = durationMS
-		}
-		return podcastQueueStart(c, p, row)
+	seq := playSeq.Add(1) // a user play supersedes any in-flight auto-advance resolve
+	row, inQueue := currentEpisodeRow(id)
+	if !inQueue {
+		row = deezer.Track{ID: id, Episode: true}
 	}
-	gen := podcastQueueLoad(id, durationMS)
-	if !podcastQueueStart(c, p, deezer.Track{ID: id, DurationMS: durationMS, Episode: true}) {
+	if row.DurationMS <= 0 {
+		row.DurationMS = durationMS
+	}
+	plan, startMS, err := podcastQueueResolve(c, row)
+	if err != nil || playSuperseded(seq) {
 		return false
 	}
-	podcastQueueLater(func() { podcastQueueFill(c, id, gen) })
+	if inQueue {
+		return podcastQueuePlay(p, row, plan, startMS)
+	}
+	ver := podcastQueueLoad(row)
+	if !podcastQueuePlay(p, row, plan, startMS) {
+		return false
+	}
+	podcastQueueLater(func() { podcastQueueFill(c, id, ver) })
 	return true
 }
 
 // engineQueueEpisode is POST /api/player/play with episodeId and queueOnly:
 // the show of episode id becomes the queue, the cursor on it, and nothing
 // plays (the web UI plays the episode as its YouTube video). The engine's
-// own player is left as it is. Nothing changes when the queue's current row
-// is that episode already.
+// own player is left as it is, but it counts as a play: an auto-advance of
+// the old queue still resolving is dropped. Nothing changes when the queue's
+// current row is that episode already.
 func engineQueueEpisode(c *deezer.Client, id string, durationMS int64) {
+	playSeq.Add(1)
 	if _, ok := currentEpisodeRow(id); ok {
 		return
 	}
-	gen := podcastQueueLoad(id, durationMS)
-	podcastQueueLater(func() { podcastQueueFill(c, id, gen) })
+	ver := podcastQueueLoad(deezer.Track{ID: id, DurationMS: durationMS, Episode: true})
+	podcastQueueLater(func() { podcastQueueFill(c, id, ver) })
 }
 
 // currentEpisodeRow returns the queue's current row when it is episode id.
@@ -81,16 +94,17 @@ func currentEpisodeRow(id string) (deezer.Track, bool) {
 	return cur, ok && cur.Episode && cur.ID == id
 }
 
-// podcastQueueLoad makes episode id the whole queue (the show's list follows,
-// podcastQueueFill) and returns the queue's generation.
-func podcastQueueLoad(id string, durationMS int64) uint64 {
+// podcastQueueLoad makes the episode row the whole queue (the show's list
+// follows, podcastQueueFill) and returns the queue's version: any change to
+// the list after this (a replace, an addition, a removal, a move) bumps it.
+func podcastQueueLoad(row deezer.Track) uint64 {
 	queueMu.Lock()
-	engineQ.Set([]deezer.Track{{ID: id, DurationMS: durationMS, Episode: true}}, 0) // Set drops the endless source too
-	gen := engineQ.Generation()
+	engineQ.Set([]deezer.Track{row}, 0) // Set drops the endless source too
+	ver := engineQ.Version()
 	queueMu.Unlock()
 	clearEnginePreload()
 	notifyControlState()
-	return gen
+	return ver
 }
 
 // engineQueueStep is POST /api/queue/step: the cursor moves (webapi.Step*)
@@ -108,7 +122,7 @@ func engineQueueStep(to string) (deezer.Track, int, bool) {
 	case webapi.StepPrev:
 		moved = engineQ.Prev()
 	case webapi.StepNextUnheard:
-		_, moved = advancePastHeardLocked(engineQ.Next)
+		_, moved = advancePastHeardLocked()
 	}
 	t, _ = engineQ.Current()
 	index := engineQ.Index()
@@ -121,10 +135,10 @@ func engineQueueStep(to string) (deezer.Track, int, bool) {
 }
 
 // podcastQueueFill looks the show of episode id up and puts its episodes in
-// the queue around it, when the queue is still the one enginePlayEpisode set
-// (generation gen, on that episode). Best effort: on any failure the queue
-// stays the one episode.
-func podcastQueueFill(c *deezer.Client, id string, gen uint64) {
+// the queue around it, when the queue is still the one podcastQueueLoad set
+// (version ver, untouched since: nothing played, added, removed or moved).
+// Best effort: on any failure the queue stays the one episode.
+func podcastQueueFill(c *deezer.Client, id string, ver uint64) {
 	meta, err := podcastQueueMeta(c, id)
 	if err != nil || meta.PodcastID == "" {
 		odlog.Debug("podcast queue: no show for episode %s", id)
@@ -145,9 +159,9 @@ func podcastQueueFill(c *deezer.Client, id string, gen uint64) {
 	}
 	queueMu.Lock()
 	cur, ok := engineQ.Current()
-	if engineQ.Generation() != gen || !ok || cur.ID != id {
+	if engineQ.Version() != ver || !ok || cur.ID != id {
 		queueMu.Unlock()
-		return // something else was played or queued meanwhile
+		return // something else was played, queued or edited meanwhile
 	}
 	engineQ.Set(ts, index)
 	queueMu.Unlock()

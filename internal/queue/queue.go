@@ -569,6 +569,58 @@ func (q *Queue) Next() bool {
 	return true
 }
 
+// NextWhere is Next that goes past the tracks skip reports, each track looked
+// at once at most: the rest of the order (the rest of the shuffled cycle),
+// then under RepeatAll the wrap (a fresh cycle under shuffle), never the
+// current track itself. It reports whether it moved; the history records the
+// move once, not the tracks gone past. When every candidate is skipped the
+// queue is left exactly as it was.
+func (q *Queue) NextWhere(skip func(deezer.Track) bool) bool {
+	n := len(q.tracks)
+	if n == 0 || q.index < 0 {
+		return false
+	}
+	if q.shuffle && n > 1 {
+		q.ensureOrder()
+		for p := q.pos + 1; p < len(q.order); p++ {
+			if !skip(q.tracks[q.order[p]]) {
+				q.pushHistory(q.index)
+				q.pos, q.index = p, q.order[p]
+				return true
+			}
+		}
+		if q.repeat != RepeatAll {
+			return false
+		}
+		prevOrder, prevPos := q.order, q.pos
+		q.reshuffleWrap()
+		for p, i := range q.order {
+			if i != q.index && !skip(q.tracks[i]) {
+				q.pushHistory(q.index)
+				q.pos, q.index = p, i
+				return true
+			}
+		}
+		q.order, q.pos = prevOrder, prevPos
+		return false
+	}
+	for k := 1; k < n; k++ {
+		i := q.index + k
+		if i >= n {
+			if q.repeat != RepeatAll {
+				return false
+			}
+			i -= n
+		}
+		if !skip(q.tracks[i]) {
+			q.pushHistory(q.index)
+			q.index = i
+			return true
+		}
+	}
+	return false
+}
+
 // reshuffleWrap builds a fresh shuffled cycle for RepeatAll, avoiding an
 // immediate repeat of the track that just finished.
 func (q *Queue) reshuffleWrap() {

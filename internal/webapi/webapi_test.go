@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -117,9 +118,12 @@ func (f *fakeEngine) PopularPodcasts() (any, error)       { return f.rec("Popula
 func (f *fakeEngine) LatestPodcastEpisodes() (any, error) { return f.rec("LatestPodcastEpisodes") }
 func (f *fakeEngine) PodcastProgress() (any, error)       { return f.rec("PodcastProgress") }
 func (f *fakeEngine) PodcastMarks() (any, error)          { return f.rec("PodcastMarks") }
-func (f *fakeEngine) PodcastNextUp() (any, error)         { return f.rec("PodcastNextUp") }
 func (f *fakeEngine) SetEpisodePlayed(id string, played bool) error {
 	return f.act("SetEpisodePlayed", id, played)
+}
+
+func (f *fakeEngine) PodcastNextUp(context.Context) (any, error) {
+	return f.rec("PodcastNextUp")
 }
 func (f *fakeEngine) SetPodcastFollowed(id string, on bool) error {
 	return f.act("SetPodcastFollowed", id, on)

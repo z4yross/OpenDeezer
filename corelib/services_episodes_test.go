@@ -54,6 +54,15 @@ func TestEngineQueueAdvanceSkipsHeardEpisodes(t *testing.T) {
 	if ts, _, _ := engineQueueSnapshot(); len(ts) != 5 {
 		t.Fatalf("queue has %d rows, want 5", len(ts))
 	}
+	// Neither the episodes gone past nor the give-up left anything in the
+	// history: previous goes back to e1, the episode actually left.
+	queueMu.Lock()
+	engineQ.Prev()
+	back, _ := engineQ.Current()
+	queueMu.Unlock()
+	if back.ID != "e1" {
+		t.Fatalf("prev went to %q, want e1", back.ID)
+	}
 }
 
 // Repeat-one replays the episode even when it was heard; repeat-all wraps
