@@ -150,6 +150,9 @@ type Podcast struct {
 	Description  string
 	ArtworkURL   string
 	EpisodeCount int
+	// Fans is Deezer's follower count for the show, when the source gives it
+	// (public REST search); 0 when unknown. Used to rank search results only.
+	Fans int
 	// Unavailable is set when Deezer says the show is disabled (public REST
 	// "available": false). Such a show keeps its page but has no episodes.
 	Unavailable bool

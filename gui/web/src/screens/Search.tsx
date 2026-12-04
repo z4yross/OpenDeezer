@@ -147,13 +147,15 @@ function Results({ found, scope, query }: { found: SearchView; scope: Scope; que
         </div>
       </>
     );
+  // The show on the big card is not listed again.
+  const podcastList = topPodcast ? found.podcasts.filter((podcast) => podcast !== topPodcast) : found.podcasts;
   const podcasts =
-    show('podcasts') && found.podcasts.length > 0 && (
+    show('podcasts') && podcastList.length > 0 && (
       <>
         <h2 className="search-section">Podcasts</h2>
         <div className="tile-grid">
           {/* "Everything" shows one row of shows; the Podcasts tab has them all. */}
-          {found.podcasts.slice(0, scope === 'all' ? 6 : undefined).map((podcast) => (
+          {podcastList.slice(0, scope === 'all' ? 6 : undefined).map((podcast) => (
             <Link key={podcast.id} to={podcast.link} className="tile-link">
               <Cover id={podcast.cover} radius={14} />
               <b>{podcast.title}</b>
@@ -174,7 +176,8 @@ function Results({ found, scope, query }: { found: SearchView; scope: Scope; que
       <div className={`search-cols${top ? '' : ' is-single'}`}>
         {topPodcast && (
           <div className="top-result">
-            <Link to={topPodcast.link} aria-label={`Open podcast ${topPodcast.title}`}>
+            {/* The title below is the link that is read out and tabbed to; the cover is the same link for the mouse. */}
+            <Link to={topPodcast.link} tabIndex={-1} aria-hidden="true">
               <Cover id={topPodcast.cover} size={132} radius={18} />
             </Link>
             <Link to={topPodcast.link} className="top-result-name">

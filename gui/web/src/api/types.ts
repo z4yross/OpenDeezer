@@ -71,6 +71,8 @@ export interface ApiPodcast {
   description: string;
   artworkUrl: string;
   episodeCount: number;
+  /** Followers on Deezer; only search sends it. A popularity figure: ranks search results, never shown. */
+  nbFans?: number;
 }
 
 export interface ApiEpisode {

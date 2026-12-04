@@ -23,6 +23,7 @@ func (c *Client) SearchPodcasts(query string) ([]Podcast, error) {
 			Description   string      `json:"description"`
 			PictureMedium string      `json:"picture_medium"`
 			NbEpisodes    int         `json:"nb_episodes"`
+			Fans          int         `json:"fans"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
@@ -32,7 +33,7 @@ func (c *Client) SearchPodcasts(query string) ([]Podcast, error) {
 	for _, p := range r.Data {
 		out = append(out, Podcast{
 			ID: p.ID.String(), Name: p.Title, Description: p.Description,
-			ArtworkURL: p.PictureMedium, EpisodeCount: p.NbEpisodes,
+			ArtworkURL: p.PictureMedium, EpisodeCount: p.NbEpisodes, Fans: p.Fans,
 		})
 	}
 	return out, nil

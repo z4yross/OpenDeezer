@@ -3,22 +3,33 @@
  *
  * A show and its music artist often share a name ("Leyendas Legendarias" is
  * both), and the artist page holds songs, not episodes. So a show whose title
- * is what was typed takes the card, and the artist moves down to the list.
+ * is what was typed can take the card, and the artist moves down to the list.
  */
 
 /** How well a name answers a query: 3 same, 2 starts with it, 1 holds it, 0 not at all. */
 export type MatchScore = 0 | 1 | 2 | 3;
 
-/** Lowercase, no accents, punctuation turned into spaces, spaces collapsed. */
+/**
+ * Lowercase, Latin accents dropped, apostrophes dropped ("Don't" is "dont"),
+ * other punctuation turned into spaces, spaces collapsed. Only Latin combining
+ * marks go: kana voicing marks and Indic vowel signs are part of the letter.
+ */
 export function normalize(text: string): string {
   return text
     .normalize('NFD')
-    .replace(/\p{M}+/gu, '')
+    .replace(/[̀-ͯ]+/g, '')
+    .normalize('NFC')
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/['’ʼ`]/g, '')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .trim();
 }
 
+/**
+ * Words are told apart by spaces, so in scripts written without them (Chinese,
+ * Japanese, Thai) a name only ever scores 3 (same) or 0; "starts with" and
+ * "holds" need a space after or around the query.
+ */
 export function matchScore(name: string, query: string): MatchScore {
   const n = normalize(name);
   const q = normalize(query);
@@ -32,44 +43,66 @@ export function matchScore(name: string, query: string): MatchScore {
 
 /** A match this good puts podcasts ahead of albums and playlists. */
 export const STRONG: MatchScore = 2;
+/** How many of the engine's artists are looked at for one named as typed. */
+export const ARTISTS_LOOKED_AT = 5;
+/**
+ * With no fan count for the show, an artist named exactly as typed keeps the
+ * card from this many fans on: a real act ("Queen"), not the music page a show
+ * keeps on the side (the o139 artist has about 2,300).
+ */
+export const ARTIST_FANS_TO_KEEP = 10_000;
 
 interface Named {
   name: string;
-  keptTracks?: number;
+  /** Deezer followers, when known. */
+  fans?: number;
 }
 
 interface Titled {
   title: string;
+  /** Deezer followers, when known. */
+  fans?: number;
 }
 
 export type TopResult<A, P> = { kind: 'artist'; artist: A } | { kind: 'podcast'; podcast: P } | null;
 
-/** The podcast that answers the query best (the first of equals), with its score. */
-export function bestPodcast<P extends Titled>(podcasts: P[], query: string): { podcast: P; score: MatchScore } | null {
-  let best: { podcast: P; score: MatchScore } | null = null;
-  for (const podcast of podcasts) {
-    const score = matchScore(podcast.title, query);
-    if (score > 0 && (!best || score > best.score)) best = { podcast, score };
+/** The item among `list` that answers the query best (the first of equals), with its score; null when none does. */
+function best<T>(list: T[], label: (item: T) => string, query: string): { item: T; score: MatchScore } | null {
+  let found: { item: T; score: MatchScore } | null = null;
+  for (const item of list) {
+    const score = matchScore(label(item), query);
+    if (score > 0 && (!found || score > found.score)) found = { item, score };
   }
-  return best;
+  return found;
 }
 
 /**
- * The big card: the first artist, as before, unless a podcast answers better.
- * A podcast takes it when its title is the query (accents, case and
- * punctuation aside) and the artist's name is not a better answer, or when it
- * starts with the query and the artist's name matches worse. On an exact tie
- * the podcast wins, unless the listener keeps tracks by that artist.
+ * The big card.
+ *
+ * The artist in the running is the best match among the first
+ * {@link ARTISTS_LOOKED_AT} artists (the first of equals), or the first artist
+ * when none of them matches. The podcast in the running is the best-matching
+ * show; it needs at least to start with the query.
+ *
+ * - The podcast takes the card when it matches better than that artist.
+ * - When both are named exactly as typed, fans decide: with a fan count for
+ *   the show, the one with more fans wins (the show on equal counts); without
+ *   one, the artist wins from {@link ARTIST_FANS_TO_KEEP} fans on.
+ * - Otherwise the artist keeps it.
+ *
  * Tracks never take the card; they have their own column beside it.
  */
 export function topResult<A extends Named, P extends Titled>(found: { artists: A[]; podcasts: P[] }, query: string): TopResult<A, P> {
-  const artist = found.artists[0];
-  const best = bestPodcast(found.podcasts, query);
-  if (best && best.score >= STRONG) {
-    const artistScore = artist ? matchScore(artist.name, query) : 0;
-    const keptArtist = (artist?.keptTracks ?? 0) > 0;
-    if (best.score > artistScore || (best.score === 3 && artistScore === 3 && !keptArtist)) {
-      return { kind: 'podcast', podcast: best.podcast };
+  const named = best(found.artists.slice(0, ARTISTS_LOOKED_AT), (a) => a.name, query);
+  const artist = named?.item ?? found.artists[0];
+  const artistScore = named?.score ?? 0;
+  const show = best(found.podcasts, (p) => p.title, query);
+  if (show && show.score >= STRONG) {
+    if (show.score > artistScore) return { kind: 'podcast', podcast: show.item };
+    if (show.score === 3 && artistScore === 3) {
+      const artistFans = artist?.fans ?? 0;
+      const showWins = show.item.fans !== undefined ? show.item.fans >= artistFans : artistFans < ARTIST_FANS_TO_KEEP;
+      if (showWins) return { kind: 'podcast', podcast: show.item };
     }
   }
   return artist ? { kind: 'artist', artist } : null;
@@ -77,5 +110,5 @@ export function topResult<A extends Named, P extends Titled>(found: { artists: A
 
 /** "Everything" lists podcasts above albums and playlists when one of them is a strong match. */
 export function podcastsFirst<P extends Titled>(podcasts: P[], query: string): boolean {
-  return (bestPodcast(podcasts, query)?.score ?? 0) >= STRONG;
+  return (best(podcasts, (p) => p.title, query)?.score ?? 0) >= STRONG;
 }
