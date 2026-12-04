@@ -476,9 +476,8 @@ The queries were checked against a live account; the two follow mutations
 were only checked against the schema. The 502 text and the log say which one
 fails if Deezer changes them.
 
-`progress` is read-only: playing an episode through this API neither resumes
-at `positionMs` nor updates it on Deezer. A client can resume by itself:
-play the episode, then `POST /api/player/seek` to `positionMs`. Writing the
+`progress` is read-only: playing an episode through this API does not update
+it on Deezer (the engine resumes from it, see Podcast marks). Writing the
 position back would use the GraphQL mutations `bookmarkPodcastEpisode`
 (`episodeId`, `offset` in seconds) and `markAsPlayedPodcastEpisode`
 (`episodeId`), which exist in the schema and are not called by the engine.
@@ -489,17 +488,26 @@ written to the account (`<config dir>/podcast-marks-<user id>.json`, up to
 2000 episodes, the oldest dropped first):
 
 ```
-Mark  {"episodeId","positionMs","durationMs","played":bool,"override":bool,
-       "updatedAt"}   // updatedAt: unix milliseconds
+Mark  {"episodeId","positionMs","durationMs","played":bool,"override":bool}
 ```
 
+The file also keeps when each mark was written (to drop the oldest); the API
+does not show it.
+
 - While the engine's own player plays an episode it notes the position
-  every 5 seconds (written to disk at most every 15 s of progress, at once
-  when the episode becomes played, and when playback stops). Another
-  device's playback, or a browser playing by itself, is not recorded.
-- An episode is **played** once it reaches its last minute or 95% of its
-  length, whichever comes first. It stays played when it is heard again,
-  until it is marked unplayed.
+  every 5 seconds. A position is taken only when the sample before it saw
+  the same episode, the same play and a position a few seconds behind, so a
+  sample taken while one item replaces another (or right after a seek) is
+  skipped. It is written to disk after 30 s of progress, at once when the
+  episode becomes played, when playback pauses or stops, and when the app
+  goes to the background, shuts down or signs out. Another device's
+  playback, or a browser playing by itself, is not recorded.
+- An episode is **played** when what is left of it is at most 5% of its
+  length and never more than three minutes: a 30 s clip at 28.5 s, a 2 min
+  one at 1:54, an hour at 57 min, three hours at 2 h 57 min. One last seen
+  within 10 s of its end and gone at the next sample (it finished, or the
+  next item started; not when it is paused there) is played too. It stays
+  played when it is heard again, until it is marked unplayed.
 - `PUT /api/podcasts/episodes/{id}/played` marks it played and
   `DELETE` unplayed (back to the start); both set `override`. Both are the
   host's alone: a joined device or a token reads the marks but cannot change
@@ -509,6 +517,19 @@ A client merges a mark with Deezer's bookmark (`/api/podcasts/progress`) of
 the same episode: with `override` the mark wins; otherwise the episode is
 played when either says so, and the position is the further of the two. The
 web UI does this (`gui/web/src/data/format.ts`, `mergeEpisodeMark`).
+
+**Resume.** An episode started through the engine (`POST /api/player/play`
+with `episodeId`, a history replay, a shell) starts where it was left, as
+merged above, 5 s early for context. It starts from the beginning when it is
+played, marked unplayed, never started or left within its first 10 s.
+Deezer's bookmarks are read while the stream resolves (kept two minutes, and
+handed over by `GET /api/podcasts/progress`); if Deezer does not answer
+within 2.5 s, the mark of this machine alone decides. The resume is a seek
+before the first sample. On an MP3 still downloading, a seek no longer waits
+for the whole file: it estimates the byte from the stream's bitrate (or its
+Xing/Info header), finds a frame boundary that the next two frames confirm,
+and waits only for the bytes there (`internal/audio/mp3seek.go`). Once the
+download is complete, seeks use the exact frame index as before.
 
 ### History (machine-local listening log)
 

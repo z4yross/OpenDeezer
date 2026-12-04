@@ -23,17 +23,19 @@ const (
 	maxIDLen   = 32
 )
 
-// When an episode counts as heard to the end: within its last minute, or at
-// 95% of its length, whichever comes first. Outros and ads at the end are
-// often skipped.
+// When an episode counts as heard to the end: what is left is at most 5% of
+// its length, and never more than three minutes (an outro, the credits, an
+// ad). A 30 s clip is played at 28.5 s, an hour at 57 min, three hours at
+// 2 h 57 min. The web UI uses the same rule (gui/web/src/data/format.ts).
 const (
-	ListenedTailMS  = 60_000
 	ListenedPercent = 95
+	ListenedMaxTail = 180_000
 )
 
 // saveStepMS: a recorded position that moved less than this is kept in
-// memory and written with the next change, not on its own.
-const saveStepMS = 15_000
+// memory and written with the next change or Flush, not on its own. Playback
+// writes the file about twice a minute; a pause or a stop flushes the rest.
+const saveStepMS = 30_000
 
 // ErrInvalid: a missing or malformed episode id.
 var ErrInvalid = errors.New("invalid episode id")
@@ -60,7 +62,60 @@ func Listened(positionMS, durationMS int64) bool {
 	if durationMS <= 0 || positionMS <= 0 {
 		return false
 	}
-	return durationMS-positionMS <= ListenedTailMS || positionMS*100 >= durationMS*ListenedPercent
+	tail := durationMS * (100 - ListenedPercent) / 100
+	if tail > ListenedMaxTail {
+		tail = ListenedMaxTail
+	}
+	return durationMS-positionMS <= tail
+}
+
+// ResumeLeadMS: a resumed episode starts this far before where it was left,
+// to pick up the thread of the sentence.
+const ResumeLeadMS = 5_000
+
+// Where is where an episode stands, from Deezer's bookmark or from a mark.
+type Where struct {
+	PositionMS int64
+	Played     bool
+	// Override: marked by hand on this machine; wins over Deezer's bookmark.
+	Override bool
+}
+
+// Merge combines Deezer's bookmark of an episode with the mark of this
+// machine: a mark set by hand wins; otherwise the episode is played when
+// either says so, and the position is the further of the two. ok is false
+// when neither knows the episode. The web UI merges the same way.
+func Merge(deezer, local *Where) (w Where, ok bool) {
+	switch {
+	case local == nil && deezer == nil:
+		return Where{}, false
+	case local == nil:
+		return Where{PositionMS: deezer.PositionMS, Played: deezer.Played}, true
+	case local.Override || deezer == nil:
+		return Where{PositionMS: local.PositionMS, Played: local.Played}, true
+	}
+	pos := deezer.PositionMS
+	if local.PositionMS > pos {
+		pos = local.PositionMS
+	}
+	return Where{PositionMS: pos, Played: deezer.Played || local.Played}, true
+}
+
+// StartMS is where an episode of durationMS (0 when unknown) starts when it
+// is played: from the beginning when it was heard to the end or barely
+// started, else ResumeLeadMS before where it was left.
+func StartMS(w Where, durationMS int64) int64 {
+	if w.Played || Listened(w.PositionMS, durationMS) {
+		return 0
+	}
+	start := w.PositionMS - ResumeLeadMS
+	if start < ResumeLeadMS {
+		return 0
+	}
+	if durationMS > 0 && start >= durationMS {
+		return 0
+	}
+	return start
 }
 
 // FileName is the file a user's marks are stored in, inside the config

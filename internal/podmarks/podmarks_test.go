@@ -15,11 +15,22 @@ func TestListened(t *testing.T) {
 	}{
 		{0, 3_600_000, false},
 		{1_000, 0, false},
+		// A 30 s clip: not on its first second, only in its last 1.5 s.
+		{1_000, 30_000, false},
+		{28_000, 30_000, false},
+		{28_500, 30_000, true},
+		// Two minutes: not halfway, only in the last 6 s.
+		{60_000, 120_000, false},
+		{113_000, 120_000, false},
+		{114_000, 120_000, true},
+		// An hour: 95% is three minutes before the end.
 		{1_800_000, 3_600_000, false},
-		{3_420_000, 3_600_000, true},  // 95%
-		{3_419_000, 3_600_000, false}, // just under 95% and over a minute left
-		{550_000, 600_000, true},      // 50 s left of a 10 min episode
-		{530_000, 600_000, false},     // 70 s left, 88%
+		{3_419_000, 3_600_000, false},
+		{3_420_000, 3_600_000, true},
+		// Three hours: never more than three minutes before the end.
+		{10_000_000, 10_800_000, false},
+		{10_619_000, 10_800_000, false},
+		{10_620_000, 10_800_000, true},
 	} {
 		if got := Listened(c.pos, c.dur); got != c.want {
 			t.Errorf("Listened(%d, %d) = %v, want %v", c.pos, c.dur, got, c.want)
@@ -136,6 +147,41 @@ func TestListIsNewestFirstAndBounded(t *testing.T) {
 	}
 	if _, ok := s.Get("1"); ok {
 		t.Fatal("the oldest mark goes first")
+	}
+}
+
+func TestMergeAndStart(t *testing.T) {
+	if _, ok := Merge(nil, nil); ok {
+		t.Fatal("nothing known")
+	}
+	if w, _ := Merge(&Where{PositionMS: 900_000}, &Where{PositionMS: 60_000}); w.PositionMS != 900_000 || w.Played {
+		t.Fatalf("the further position: %+v", w)
+	}
+	if w, _ := Merge(&Where{PositionMS: 900_000, Played: true}, &Where{PositionMS: 60_000}); !w.Played {
+		t.Fatalf("played by either: %+v", w)
+	}
+	if w, _ := Merge(&Where{PositionMS: 900_000, Played: true}, &Where{Override: true}); w.Played || w.PositionMS != 0 {
+		t.Fatalf("a mark by hand wins: %+v", w)
+	}
+	if w, _ := Merge(nil, &Where{PositionMS: 70_000}); w.PositionMS != 70_000 {
+		t.Fatalf("local only: %+v", w)
+	}
+
+	for _, c := range []struct {
+		w    Where
+		dur  int64
+		want int64
+	}{
+		{Where{PositionMS: 900_000}, 3_600_000, 895_000}, // 5 s of context
+		{Where{PositionMS: 900_000, Played: true}, 3_600_000, 0},
+		{Where{PositionMS: 3_500_000}, 3_600_000, 0}, // at the end: heard
+		{Where{PositionMS: 8_000}, 3_600_000, 0},     // barely started
+		{Where{PositionMS: 900_000}, 0, 895_000},     // length unknown
+		{Where{}, 3_600_000, 0},
+	} {
+		if got := StartMS(c.w, c.dur); got != c.want {
+			t.Errorf("StartMS(%+v, %d) = %d, want %d", c.w, c.dur, got, c.want)
+		}
 	}
 }
 

@@ -15,21 +15,33 @@ test('episodeProgress says how much is left, and nothing for an episode that was
   assert.equal(episodeProgress(0, 5_000, false), null);
 });
 
-test('episodeProgress counts a played flag, the last minute or 95% as played', () => {
+test('episodeProgress counts a played flag or the end of the episode as played', () => {
   assert.deepEqual(episodeProgress(0, 0, true), { label: 'Played', fraction: 1 });
-  assert.deepEqual(episodeProgress(600_000, 550_000, false), { label: 'Played', fraction: 1 });
+  assert.deepEqual(episodeProgress(600_000, 575_000, false), { label: 'Played', fraction: 1 });
   // 95% of an hour, with three minutes still to go.
   assert.deepEqual(episodeProgress(3_600_000, 3_420_000, false), { label: 'Played', fraction: 1 });
   assert.equal(episodeProgress(3_600_000, 3_400_000, false)?.label, '3 min left');
-  // Never "0 min left": 70 s left of a 10 min episode is not heard yet.
-  assert.equal(episodeProgress(600_000, 530_000, false)?.label, '1 min left');
+  // Never "0 min left": 40 s left of a 10 min episode is not heard yet.
+  assert.equal(episodeProgress(600_000, 560_000, false)?.label, '1 min left');
 });
 
-test('isListened needs a known length and a start', () => {
+test('isListened: the last 5% and at most three minutes, for short and long episodes', () => {
   assert.equal(isListened(0, 5_000), false);
   assert.equal(isListened(600_000, 0), false);
-  assert.equal(isListened(600_000, 540_000), true);
-  assert.equal(isListened(600_000, 539_000), false);
+  // 30 s: not on its first second.
+  assert.equal(isListened(30_000, 1_000), false);
+  assert.equal(isListened(30_000, 28_000), false);
+  assert.equal(isListened(30_000, 28_500), true);
+  // 2 min: not halfway.
+  assert.equal(isListened(120_000, 60_000), false);
+  assert.equal(isListened(120_000, 113_000), false);
+  assert.equal(isListened(120_000, 114_000), true);
+  // 60 min.
+  assert.equal(isListened(3_600_000, 3_419_000), false);
+  assert.equal(isListened(3_600_000, 3_420_000), true);
+  // 3 h: three minutes before the end, not nine.
+  assert.equal(isListened(10_800_000, 10_619_000), false);
+  assert.equal(isListened(10_800_000, 10_620_000), true);
 });
 
 test('mergeEpisodeMark: a mark set by hand wins, otherwise played by either and the further position', () => {

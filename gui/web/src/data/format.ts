@@ -39,16 +39,18 @@ export function formatDay(value: string): string {
 }
 
 /**
- * When an episode counts as heard to the end: within its last minute, or at
- * 95% of its length, whichever comes first. Outros and ads at the end are
- * often skipped. The engine uses the same rule (internal/podmarks).
+ * When an episode counts as heard to the end: what is left is at most 5% of
+ * its length, and never more than three minutes (an outro, the credits, an
+ * ad). A 30 s clip is played at 28.5 s, an hour at 57 min, three hours at
+ * 2 h 57 min. The engine uses the same rule (internal/podmarks).
  */
-export const LISTENED_TAIL_MS = 60_000;
 export const LISTENED_FRACTION = 0.95;
+export const LISTENED_MAX_TAIL_MS = 180_000;
 
 export function isListened(durationMs: number, positionMs: number): boolean {
   if (!(durationMs > 0) || !(positionMs > 0)) return false;
-  return durationMs - positionMs <= LISTENED_TAIL_MS || positionMs >= durationMs * LISTENED_FRACTION;
+  const tail = Math.min(durationMs * (1 - LISTENED_FRACTION), LISTENED_MAX_TAIL_MS);
+  return durationMs - positionMs <= tail + 1e-6;
 }
 
 /** Where a listener stands in an episode: a position in milliseconds and whether it was heard. */
