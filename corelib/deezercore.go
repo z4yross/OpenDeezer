@@ -1358,10 +1358,14 @@ func DZPlayEpisode(episodeID *C.char, durationMS C.longlong) C.int {
 		return 0
 	}
 	id := C.GoString(episodeID)
+	// Where the episode was left, looked up while the stream resolves.
+	resume := make(chan int64, 1)
+	go func() { resume <- episodeResumeMS(c, id, int64(durationMS)) }()
 	plan, err := c.PodcastEpisodeStream(id)
 	if err != nil {
 		return 0
 	}
+	startMS := <-resume
 	noteTrackTransition(p) // record the outgoing listen before the swap
 	if err := p.Play(plan, int64(durationMS)); err != nil {
 		return 0
@@ -1372,9 +1376,19 @@ func DZPlayEpisode(episodeID *C.char, durationMS C.longlong) C.int {
 	// (not setCurrentTrack) tags the media kind so this listen lands in history as
 	// Kind="episode" and native history screens replay it via DZPlayEpisode.
 	setCurrentEpisode(deezer.Track{ID: id, DurationMS: int64(durationMS)})
+	// The decoder serves a seek requested before it produced anything first,
+	// so playback starts at the saved position (as a restored session does).
+	if startMS > 0 {
+		p.SeekMS(startMS)
+	}
 	go fetchEpisodeMeta(c, id)
 	return 1
 }
+
+// episodeResumeMS is where an episode starts when it is played: where it was
+// left, or 0. The web engine sets it (webapp_podcastmarks.go); it must answer
+// within a few seconds, as it runs while the stream resolves.
+var episodeResumeMS = func(*deezer.Client, string, int64) int64 { return 0 }
 
 // ---- equalizer + mono downmix (v1.7) ----
 

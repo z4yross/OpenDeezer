@@ -200,6 +200,17 @@ func TestShellStateAndCommands(t *testing.T) {
 	if curPlayer() != nil && (st.ID != "42" || st.Title != "Café \U0001F3B5" || st.Album != "Album") {
 		t.Errorf("track not reported: %+v", st)
 	}
+	if st.Kind != "" {
+		t.Errorf("a song is reported with a kind: %+v", st)
+	}
+	setCurrentEpisode(deezer.Track{ID: "43", Name: "Episode", DurationMS: 1000})
+	st = shellNowPlaying{}
+	if err := json.Unmarshal([]byte(shellStateJSON()), &st); err != nil {
+		t.Fatal(err)
+	}
+	if curPlayer() != nil && (st.ID != "43" || st.Kind != "episode") {
+		t.Errorf("an episode is not reported as one: %+v", st)
+	}
 
 	if shellCommand("no-such-command", 0) {
 		t.Error("an unknown command was accepted")

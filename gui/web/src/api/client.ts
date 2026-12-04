@@ -13,6 +13,7 @@ import type {
   ApiDiscord,
   ApiDownloadSummary,
   ApiEpisode,
+  ApiEpisodeMark,
   ApiEpisodeProgress,
   ApiEq,
   ApiEqPatch,
@@ -149,6 +150,10 @@ export const api = {
     list((await get<{ episodes: ApiEpisode[] | null }>('/podcasts/latest', signal)).episodes),
   podcastProgress: async (signal?: AbortSignal) =>
     list((await get<{ progress: ApiEpisodeProgress[] | null }>('/podcasts/progress', signal)).progress),
+  podcastMarks: async (signal?: AbortSignal) =>
+    list((await get<{ marks: ApiEpisodeMark[] | null }>('/podcasts/marks', signal)).marks),
+  setEpisodePlayed: (episodeId: string, played: boolean) =>
+    request<{ ok: boolean }>(`/podcasts/episodes/${id(episodeId)}/played`, { method: played ? 'PUT' : 'DELETE' }),
   podcastEpisodes: async (podcastId: string, signal?: AbortSignal) =>
     list((await get<{ episodes: ApiEpisode[] | null }>(`/podcast/${id(podcastId)}/episodes`, signal)).episodes),
   lyrics: (trackId: string, signal?: AbortSignal) => get<ApiLyrics>(`/lyrics/${id(trackId)}`, signal),

@@ -691,6 +691,7 @@ var (
 		"GET /api/podcasts/popular",
 		"GET /api/podcasts/latest",
 		"GET /api/podcasts/progress",
+		"GET /api/podcasts/marks",
 	)
 	streamScopeRoutes = websession.NewMatcher(
 		"GET /api/session",

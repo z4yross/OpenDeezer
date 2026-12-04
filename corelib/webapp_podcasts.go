@@ -104,6 +104,7 @@ func (e *webEngine) PodcastProgress() (any, error) {
 	if err != nil {
 		return nil, podcastErr(err)
 	}
+	podRememberBookmarks(podMarksUserID(c), ps) // for resuming (webapp_podcastmarks.go)
 	out := make([]podcastProgress, len(ps))
 	for i, p := range ps {
 		out[i] = podcastProgress{Episode: bridge.FromEpisode(p.Episode), PositionMS: p.PositionMS, Played: p.Played}
