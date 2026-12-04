@@ -10,9 +10,10 @@
 export type MatchScore = 0 | 1 | 2 | 3;
 
 /**
- * Lowercase, Latin accents dropped, apostrophes dropped ("Don't" is "dont"),
- * other punctuation turned into spaces, spaces collapsed. Only Latin combining
- * marks go: kana voicing marks and Indic vowel signs are part of the letter.
+ * Lowercase, accents dropped, apostrophes dropped ("Don't" is "dont"), other
+ * punctuation turned into spaces, spaces collapsed. Only the combining
+ * diacritical marks block (U+0300-U+036F) goes, which also folds Cyrillic й/ё
+ * and Greek tonos; kana voicing marks and Indic vowel signs stay.
  */
 export function normalize(text: string): string {
   return text
@@ -79,9 +80,9 @@ function best<T>(list: T[], label: (item: T) => string, query: string): { item: 
 /**
  * The big card.
  *
- * The artist in the running is the best match among the first
- * {@link ARTISTS_LOOKED_AT} artists (the first of equals), or the first artist
- * when none of them matches. The podcast in the running is the best-matching
+ * The artist in the running is the first of the first
+ * {@link ARTISTS_LOOKED_AT} artists named exactly as typed, or else the first
+ * artist, with its own score. The podcast in the running is the best-matching
  * show; it needs at least to start with the query.
  *
  * - The podcast takes the card when it matches better than that artist.
@@ -93,9 +94,11 @@ function best<T>(list: T[], label: (item: T) => string, query: string): { item: 
  * Tracks never take the card; they have their own column beside it.
  */
 export function topResult<A extends Named, P extends Titled>(found: { artists: A[]; podcasts: P[] }, query: string): TopResult<A, P> {
-  const named = best(found.artists.slice(0, ARTISTS_LOOKED_AT), (a) => a.name, query);
-  const artist = named?.item ?? found.artists[0];
-  const artistScore = named?.score ?? 0;
+  // A later artist only stands in for the first when named exactly as typed:
+  // "beatles" keeps The Beatles, not a "Beatles Tribute Band" further down.
+  const exact = found.artists.slice(0, ARTISTS_LOOKED_AT).find((a) => matchScore(a.name, query) === 3);
+  const artist = exact ?? found.artists[0];
+  const artistScore = artist ? matchScore(artist.name, query) : 0;
   const show = best(found.podcasts, (p) => p.title, query);
   if (show && show.score >= STRONG) {
     if (show.score > artistScore) return { kind: 'podcast', podcast: show.item };

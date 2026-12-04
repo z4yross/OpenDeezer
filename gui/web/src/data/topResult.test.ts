@@ -103,3 +103,9 @@ test('podcastsFirst: only a strong podcast match moves the section up', () => {
   assert.equal(podcastsFirst([show('The Leyendas Hour')], 'leyendas'), false);
   assert.equal(podcastsFirst([], 'leyendas'), false);
 });
+
+test('topResult: a later artist only takes over from the first when named exactly as typed', () => {
+  assert.equal(pick([artist('The Beatles', 5_000_000), artist('Beatles Tribute Band', 300)], [], 'beatles'), 'artist The Beatles');
+  assert.equal(pick([artist('The Weeknd', 9_000_000), artist('Weeknd Karaoke', 50)], [], 'weeknd'), 'artist The Weeknd');
+  assert.equal(pick([artist('Nirvana Tribute', 10), artist('Nirvana', 4_000_000)], [], 'nirvana'), 'artist Nirvana');
+});
