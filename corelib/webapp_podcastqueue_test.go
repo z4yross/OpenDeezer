@@ -11,6 +11,7 @@ import (
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/config"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/queue"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/webapi"
 )
 
 func rowIDs(ts []deezer.Track) []string {
@@ -216,6 +217,49 @@ func TestPodcastQueueFillKeepsAnEdit(t *testing.T) {
 	podcastQueueFill(nil, "20", queueVersion())
 	if ts, _, _ := engineQueueSnapshot(); fmt.Sprint(rowIDs(ts)) != "[10 20 30]" {
 		t.Fatalf("queue %v, want the show", rowIDs(ts))
+	}
+}
+
+// A play overtaken by a newer one while its stream resolves starts nothing,
+// leaves the queue alone and is no error: POST /api/player/play answers OK.
+func TestPlayEpisodeSupersededIsNoError(t *testing.T) {
+	t.Cleanup(resetEngineQueue)
+	var started []deezer.Track
+	stubPodcastQueue(t, deezer.Episode{ID: "20", PodcastID: "7"}, nil, &started)
+	prevResolve := podcastQueueResolve
+	failing := false
+	podcastQueueResolve = func(c *deezer.Client, tr deezer.Track) (*deezer.StreamPlan, int64, error) {
+		playSeq.Add(1) // the listener started something else meanwhile
+		if failing {
+			return nil, 0, errors.New("no stream")
+		}
+		return prevResolve(c, tr)
+	}
+	prevClient, prevPlayer := client, player
+	mu.Lock()
+	client, player = &deezer.Client{}, &audio.Player{}
+	mu.Unlock()
+	t.Cleanup(func() { mu.Lock(); client, player = prevClient, prevPlayer; mu.Unlock() })
+	queueMu.Lock()
+	engineQ.Set([]deezer.Track{{ID: "f1"}}, 0)
+	queueMu.Unlock()
+
+	for _, f := range []bool{false, true} {
+		failing = f
+		if err := (&webEngine{}).Play(webapi.PlayRequest{EpisodeID: "20"}); err != nil {
+			t.Fatalf("superseded (resolve failing=%v): %v, want no error", f, err)
+		}
+	}
+	if ts, _, _ := engineQueueSnapshot(); fmt.Sprint(rowIDs(ts)) != "[f1]" || len(started) != 0 {
+		t.Fatalf("queue %v, started %v: want nothing done", rowIDs(ts), started)
+	}
+
+	// Not overtaken, a failed resolve is still an error.
+	podcastQueueResolve = func(*deezer.Client, deezer.Track) (*deezer.StreamPlan, int64, error) {
+		return nil, 0, errors.New("no stream")
+	}
+	if err := (&webEngine{}).Play(webapi.PlayRequest{EpisodeID: "20"}); err == nil {
+		t.Fatal("a failed start answered OK")
 	}
 }
 

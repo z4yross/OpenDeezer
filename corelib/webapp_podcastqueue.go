@@ -47,6 +47,10 @@ var (
 // When the queue's current row is that episode already (its show is the
 // queue: the web UI stepped onto it, or loaded it for the episode's video),
 // the row plays where it is and the queue stays.
+//
+// It reports false only when this play failed. A play overtaken by a newer
+// one while its stream resolved does nothing and reports true: it was not
+// an error, the newer play took its place.
 func enginePlayEpisode(c *deezer.Client, p *audio.Player, id string, durationMS int64) bool {
 	seq := playSeq.Add(1) // a user play supersedes any in-flight auto-advance resolve
 	row, inQueue := currentEpisodeRow(id)
@@ -57,7 +61,10 @@ func enginePlayEpisode(c *deezer.Client, p *audio.Player, id string, durationMS 
 		row.DurationMS = durationMS
 	}
 	plan, startMS, err := podcastQueueResolve(c, row)
-	if err != nil || playSuperseded(seq) {
+	if playSuperseded(seq) {
+		return true // a newer play took over: nothing to start, nothing wrong
+	}
+	if err != nil {
 		return false
 	}
 	if inQueue {

@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -105,6 +106,36 @@ func TestPodcastNextUpCacheAndLimits(t *testing.T) {
 	}
 	if reads != 8 {
 		t.Fatalf("%d reads for a client that is gone", reads)
+	}
+
+	// A show that cannot be read: the others are answered, but the answer is
+	// not kept, so the next request reads again.
+	failing := true
+	nextUpEpisodes = func(_ *deezer.Client, id string, _ int, done func([]deezer.Episode) bool) ([]deezer.Episode, error) {
+		mu2.Lock()
+		reads++
+		mu2.Unlock()
+		if id == "20" && failing {
+			return nil, errors.New("deezer is down")
+		}
+		eps := []deezer.Episode{{ID: id + "2"}, {ID: id + "1"}}
+		done(eps)
+		return eps, nil
+	}
+	m, err = ask(context.Background())
+	list, _ = m["nextUp"].([]podcastNextUp)
+	if err != nil || len(list) != 1 || list[0].PodcastID != "10" || reads != 10 {
+		t.Fatalf("partial answer %+v %v after %d reads", list, err, reads)
+	}
+	failing = false
+	m, _ = ask(context.Background())
+	list, _ = m["nextUp"].([]podcastNextUp)
+	if reads != 12 || len(list) != 2 {
+		t.Fatalf("the partial answer was kept: %d reads, %+v", reads, list)
+	}
+	ask(context.Background())
+	if reads != 12 {
+		t.Fatalf("a whole answer is kept again: %d reads", reads)
 	}
 }
 

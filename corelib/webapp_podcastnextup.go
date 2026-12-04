@@ -106,6 +106,7 @@ func (e *webEngine) PodcastNextUp(ctx context.Context) (any, error) {
 	standing := podStandingOf(c, user)
 
 	out := make([]*podcastNextUp, len(shows))
+	var partial atomic.Bool // a show could not be read: answer, but do not keep it
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, nextUpParallel)
 	for i, show := range shows {
@@ -121,7 +122,11 @@ func (e *webEngine) PodcastNextUp(ctx context.Context) (any, error) {
 			if deep[show.ID] {
 				limit = nextUpEpisodesMax
 			}
-			out[i] = showNextUp(ctx, c, show, limit, standing)
+			n, failed := showNextUp(ctx, c, show, limit, standing)
+			out[i] = n
+			if failed {
+				partial.Store(true)
+			}
 		}()
 	}
 	wg.Wait()
@@ -134,9 +139,11 @@ func (e *webEngine) PodcastNextUp(ctx context.Context) (any, error) {
 			list = append(list, *n)
 		}
 	}
-	nextUpMu.Lock()
-	nextUpCached.key, nextUpCached.at, nextUpCached.list = key, nextUpNow(), list
-	nextUpMu.Unlock()
+	if !partial.Load() {
+		nextUpMu.Lock()
+		nextUpCached.key, nextUpCached.at, nextUpCached.list = key, nextUpNow(), list
+		nextUpMu.Unlock()
+	}
 	return map[string]any{"nextUp": list}, nil
 }
 
@@ -174,7 +181,7 @@ func podStandingOf(c *deezer.Client, user string) func(deezer.Episode) podmarks.
 // page holding the newest episode touched, and picks the one to go on with.
 // Nil when the show has no episodes, they could not be read, or the client
 // went away.
-func showNextUp(ctx context.Context, c *deezer.Client, show deezer.Podcast, limit int, standing func(deezer.Episode) podmarks.Standing) *podcastNextUp {
+func showNextUp(ctx context.Context, c *deezer.Client, show deezer.Podcast, limit int, standing func(deezer.Episode) podmarks.Standing) (n *podcastNextUp, failed bool) {
 	done := func(eps []deezer.Episode) bool {
 		if ctx.Err() != nil {
 			return true
@@ -189,9 +196,9 @@ func showNextUp(ctx context.Context, c *deezer.Client, show deezer.Podcast, limi
 	eps, err := nextUpEpisodes(c, show.ID, limit, done)
 	if err != nil || ctx.Err() != nil {
 		odlog.Debug("podcast next-up: episodes of show %s: %v", show.ID, err)
-		return nil
+		return nil, err != nil
 	}
-	return pickNextUp(show, eps, standing)
+	return pickNextUp(show, eps, standing), false
 }
 
 // pickNextUp is the choice of showNextUp for a list already read.
