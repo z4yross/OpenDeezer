@@ -85,10 +85,12 @@ function best<T>(list: T[], label: (item: T) => string, query: string): { item: 
  * artist, with its own score. The podcast in the running is the best-matching
  * show; it needs at least to start with the query.
  *
- * - The podcast takes the card when it matches better than that artist.
- * - When both are named exactly as typed, fans decide: with a fan count for
- *   the show, the one with more fans wins (the show on equal counts); without
- *   one, the artist wins from {@link ARTIST_FANS_TO_KEEP} fans on.
+ * - The podcast takes the card when it is named exactly as typed and the
+ *   artist is not, or when the artist does not match the query at all.
+ * - When both are named exactly as typed, or the show starts with the query
+ *   and the artist only holds it ("Beatles Talk" and The Beatles), fans decide: with a fan
+ *   count for the show, the one with more fans wins (the show on equal
+ *   counts); without one, the artist wins from {@link ARTIST_FANS_TO_KEEP} fans on.
  * - Otherwise the artist keeps it.
  *
  * Tracks never take the card; they have their own column beside it.
@@ -101,12 +103,12 @@ export function topResult<A extends Named, P extends Titled>(found: { artists: A
   const artistScore = artist ? matchScore(artist.name, query) : 0;
   const show = best(found.podcasts, (p) => p.title, query);
   if (show && show.score >= STRONG) {
-    if (show.score > artistScore) return { kind: 'podcast', podcast: show.item };
-    if (show.score === 3 && artistScore === 3) {
-      const artistFans = artist?.fans ?? 0;
-      const showWins = show.item.fans !== undefined ? show.item.fans >= artistFans : artistFans < ARTIST_FANS_TO_KEEP;
-      if (showWins) return { kind: 'podcast', podcast: show.item };
-    }
+    const artistFans = artist?.fans ?? 0;
+    const moreFans = show.item.fans !== undefined ? show.item.fans >= artistFans : artistFans < ARTIST_FANS_TO_KEEP;
+    // A clear win: the show is named as typed, or the artist does not match at all.
+    if (show.score > artistScore && (show.score === 3 || artistScore === 0)) return { kind: 'podcast', podcast: show.item };
+    // Both match in part ("Beatles Talk" against The Beatles), or both exactly: fans decide.
+    if ((show.score > artistScore || show.score === 3) && moreFans) return { kind: 'podcast', podcast: show.item };
   }
   return artist ? { kind: 'artist', artist } : null;
 }

@@ -109,3 +109,9 @@ test('topResult: a later artist only takes over from the first when named exactl
   assert.equal(pick([artist('The Weeknd', 9_000_000), artist('Weeknd Karaoke', 50)], [], 'weeknd'), 'artist The Weeknd');
   assert.equal(pick([artist('Nirvana Tribute', 10), artist('Nirvana', 4_000_000)], [], 'nirvana'), 'artist Nirvana');
 });
+
+test('topResult: a show that only starts with the query needs more fans than an artist that holds it', () => {
+  assert.equal(pick([artist('The Beatles', 5_000_000)], [show('Beatles Talk', 20)], 'beatles'), 'artist The Beatles');
+  assert.equal(pick([artist('The Beatles', 500)], [show('Beatles Talk', 20_000)], 'beatles'), 'podcast Beatles Talk');
+  assert.equal(pick([artist('Unrelated', 5_000_000)], [show('Beatles Talk', 20)], 'beatles'), 'podcast Beatles Talk');
+});
