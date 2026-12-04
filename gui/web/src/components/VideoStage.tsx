@@ -6,9 +6,10 @@
  * keeps playing while the listener browses. Nothing is drawn over the
  * player itself.
  *
- * The player is youtube.com's embed with the IFrame Player API (not
- * youtube-nocookie.com): it then sees the Google session of the app's web
- * profile, and YouTube Premium plays without ads. The page is served with
+ * The player is youtube.com's embed (not youtube-nocookie.com): it then sees
+ * the Google session of the app's web profile, and YouTube Premium plays
+ * without ads. It is driven with postMessage (state/ytWidget.ts): YouTube's
+ * IFrame API script is never loaded into the app's page. The page is served with
  * `Referrer-Policy: no-referrer`; the iframe asks for its origin to be sent
  * (YouTube refuses an embed with no referrer, error 153).
  */
@@ -18,68 +19,15 @@ import { navigate } from '../router';
 import { store } from '../state/store';
 import { useVideo, video } from '../state/videoPlayback';
 import { embedUrl } from '../state/videoSwitch';
+import { YT_ORIGIN, createWidget } from '../state/ytWidget';
 import { getTrack } from '../data/catalog';
 import { Icon } from './Icon';
 import '../styles/video.css';
 
-/* ---------- the IFrame Player API, loaded once ---------- */
-
-interface YTPlayer {
-  playVideo(): void;
-  pauseVideo(): void;
-  seekTo(seconds: number, allowSeekAhead: boolean): void;
-  getCurrentTime(): number;
-  getDuration(): number;
-  setVolume(volume: number): void;
-  destroy(): void;
-}
-
-interface YTNamespace {
-  Player: new (
-    el: HTMLIFrameElement,
-    options: {
-      events: {
-        onReady?: () => void;
-        onStateChange?: (e: { data: number }) => void;
-        onError?: (e: { data: number }) => void;
-      };
-    },
-  ) => YTPlayer;
-}
-
-declare global {
-  interface Window {
-    YT?: YTNamespace;
-    onYouTubeIframeAPIReady?: () => void;
-  }
-}
-
-const API_URL = 'https://www.youtube.com/iframe_api';
-/** How long the API and the player may take before the episode goes back to Deezer's audio. */
+/** How long the player may take to answer before the episode goes back to Deezer's audio. */
 const READY_WITHIN_MS = 20_000;
-
-let apiPromise: Promise<YTNamespace> | null = null;
-
-function loadApi(): Promise<YTNamespace> {
-  if (window.YT?.Player) return Promise.resolve(window.YT);
-  apiPromise ??= new Promise<YTNamespace>((resolve, reject) => {
-    const previous = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = () => {
-      previous?.();
-      if (window.YT?.Player) resolve(window.YT);
-    };
-    const script = document.createElement('script');
-    script.src = API_URL;
-    script.async = true;
-    script.onerror = () => {
-      apiPromise = null;
-      script.remove();
-      reject(new Error('the YouTube player could not be loaded'));
-    };
-    document.head.appendChild(script);
-  });
-  return apiPromise;
-}
+/** How often "listening" is said until the player answers. */
+const HANDSHAKE_MS = 250;
 
 /* ---------- where the player sits ---------- */
 
@@ -164,15 +112,12 @@ function useSlotBox(el: HTMLElement | null): Box | null {
 
 /* ---------- the player ---------- */
 
-const STATES: Record<number, 'playing' | 'paused' | 'buffering' | 'ended' | undefined> = { 0: 'ended', 1: 'playing', 2: 'paused', 3: 'buffering' };
-
 function Frame({ videoId }: { videoId: string }) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const box = host.current;
     if (!box) return;
     let cancelled = false;
-    let player: YTPlayer | null = null;
     const iframe = document.createElement('iframe');
     iframe.className = 'video-frame';
     iframe.title = 'YouTube video player';
@@ -181,60 +126,55 @@ function Frame({ videoId }: { videoId: string }) {
     // The app's pages send no referrer; YouTube's embed needs the origin.
     iframe.referrerPolicy = 'strict-origin-when-cross-origin';
     iframe.src = embedUrl(videoId, window.location.origin);
-    box.appendChild(iframe);
 
-    const giveUp = window.setTimeout(() => {
-      if (!cancelled) video.onError(5);
-    }, READY_WITHIN_MS);
-
-    loadApi().then(
-      (YT) => {
-        if (cancelled) return;
-        player = new YT.Player(iframe, {
-          events: {
-            onReady: () => {
-              window.clearTimeout(giveUp);
-              if (cancelled || !player) return;
-              const p = player;
-              video.attach({
-                play: () => p.playVideo(),
-                pause: () => p.pauseVideo(),
-                seek: (s) => p.seekTo(s, true),
-                time: () => p.getCurrentTime() || 0,
-                duration: () => p.getDuration() || 0,
-                setVolume: (v) => p.setVolume(Math.round(Math.max(0, Math.min(1, v)) * 100)),
-              });
-              p.setVolume(Math.round(store.get().volume * 100));
-              // A pause asked for while the player loaded holds.
-              if (store.get().playing) p.playVideo();
-              else p.pauseVideo();
-            },
-            onStateChange: (e) => {
-              const state = STATES[e.data];
-              if (!state || cancelled || !player) return;
-              video.onState(state, player.getCurrentTime() || 0, player.getDuration() || 0);
-            },
-            onError: (e) => {
-              if (!cancelled) video.onError(e.data);
-            },
-          },
-        });
-      },
-      () => {
-        window.clearTimeout(giveUp);
-        if (!cancelled) video.onError(5);
+    let hello = 0;
+    let giveUp = 0;
+    const widget = createWidget(
+      (text) => iframe.contentWindow?.postMessage(text, YT_ORIGIN),
+      () => iframe.contentWindow,
+      {
+        onReady: () => {
+          window.clearTimeout(giveUp);
+          window.clearInterval(hello);
+          if (cancelled) return;
+          video.attach({
+            play: widget.play,
+            pause: widget.pause,
+            seek: widget.seek,
+            time: widget.time,
+            duration: widget.duration,
+            setVolume: widget.setVolume,
+          });
+          widget.setVolume(store.get().volume);
+          // A pause asked for while the player loaded holds.
+          if (store.get().playing) widget.play();
+          else widget.pause();
+        },
+        onState: (state, time, duration) => {
+          if (!cancelled) video.onState(state, time, duration);
+        },
+        onError: (code) => {
+          if (!cancelled) video.onError(code);
+        },
       },
     );
+    const onMessage = (event: MessageEvent) => {
+      widget.accept(event.origin, event.source, event.data);
+    };
+    window.addEventListener('message', onMessage);
+    hello = window.setInterval(() => widget.handshake(), HANDSHAKE_MS);
+    iframe.addEventListener('load', () => widget.handshake());
+    giveUp = window.setTimeout(() => {
+      if (!cancelled && !widget.ready()) video.onError(5);
+    }, READY_WITHIN_MS);
+    box.appendChild(iframe);
 
     return () => {
       cancelled = true;
       window.clearTimeout(giveUp);
+      window.clearInterval(hello);
+      window.removeEventListener('message', onMessage);
       video.attach(null);
-      try {
-        player?.destroy();
-      } catch {
-        // already gone
-      }
       iframe.remove();
     };
   }, [videoId]);

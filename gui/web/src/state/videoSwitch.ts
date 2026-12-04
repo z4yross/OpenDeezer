@@ -81,6 +81,9 @@ export function resumeAt(match: Pick<EpisodeVideo, 'resumeSec'>, duration: numbe
   return Math.max(0, saved - RESUME_BACK_SEC);
 }
 
+/** How long after our pause an engine report that it plays counts as older than the pause. */
+export const STALE_REPORT_MS = 3000;
+
 /**
  * Watched enough to count as listened: what is left is at most 5 % of the
  * length, and at most 3 minutes (the rule of the listened marks, isListened).
@@ -184,8 +187,15 @@ export interface SwitchDeps {
   lookup(episodeId: string): Promise<EpisodeVideo | null>;
   setUseAudio(episodeId: string, useAudio: boolean): Promise<EpisodeVideo>;
   setLink(episodeId: string, link: string): Promise<EpisodeVideo>;
-  /** Pause the engine and hold its reports back: the store shows the video. */
-  quietEngine(): void;
+  /**
+   * Hold the engine's reports back (the store shows the video) and pause it.
+   * Reports whether it was playing, so a pause was sent.
+   */
+  quietEngine(): boolean;
+  /** Send the pause again (a report from before the first one arrived). */
+  pauseEngine(): void;
+  /** Milliseconds. */
+  now(): number;
   /** Show the engine's own state again. */
   restoreEngine(): void;
   /** Deezer's audio of the episode, on the engine. */
@@ -214,6 +224,14 @@ export function createVideoSwitch(deps: SwitchDeps) {
   let startAt = 0;
   /** The last position saved for the playing video. */
   let savedAt = -1;
+  /**
+   * The engine while the video plays: "pausing" until a report shows it
+   * paused (reports from before the pause may still say playing), then
+   * "quiet". A report that it plays after that is a play from elsewhere.
+   */
+  let engine: 'pausing' | 'quiet' = 'quiet';
+  let pausingSince = 0;
+  let pausedAgainAt = 0;
   /** Bumped by every start: a match that arrives after the listener moved on is dropped. */
   let seq = 0;
   const matches = new Map<string, EpisodeVideo>();
@@ -232,7 +250,11 @@ export function createVideoSwitch(deps: SwitchDeps) {
       return;
     }
     if (view) save();
-    else deps.quietEngine();
+    else if (deps.quietEngine()) {
+      engine = 'pausing';
+      pausingSince = deps.now();
+      pausedAgainAt = pausingSince; // the pause just sent counts
+    } else engine = 'quiet';
     controller = null;
     marked = false;
     view = { episodeId: ref.id, videoId: match.videoId, ref, match };
@@ -326,6 +348,36 @@ export function createVideoSwitch(deps: SwitchDeps) {
 
     /** Save the video's position now (the window is closing). */
     flush: (): void => save(),
+
+    /**
+     * An engine report held back while the video plays. Its audio must not
+     * play under the video: a report from before our pause gets the pause
+     * again; a play that came later (a joined phone, Connect, the media keys)
+     * wins, and the video gives way to it.
+     */
+    onEngineReport(playing: boolean): 'ignored' | 'paused-again' | 'left' {
+      if (!view) return 'ignored';
+      const at = deps.now();
+      if (engine === 'pausing') {
+        if (!playing) {
+          engine = 'quiet';
+          return 'ignored';
+        }
+        if (at - pausingSince < STALE_REPORT_MS) {
+          if (at - pausedAgainAt >= 1000) {
+            pausedAgainAt = at;
+            deps.pauseEngine();
+            return 'paused-again';
+          }
+          return 'ignored';
+        }
+      }
+      if (!playing) return 'ignored';
+      seq++;
+      leave();
+      deps.notify('Playing on the computer again. The video was closed.');
+      return 'left';
+    },
 
     /** "Play the audio instead": remembered for the episode. */
     async useAudio(): Promise<void> {

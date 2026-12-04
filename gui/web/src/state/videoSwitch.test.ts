@@ -27,6 +27,9 @@ const match = (over: Partial<EpisodeVideo> = {}): EpisodeVideo => ({
 
 const ref: VideoRef = { id: 'e1', label: 'Show', durationMs: 600_000 };
 
+const clock = { t: 0 };
+let engineWasPlaying = false;
+
 function world(matches: Record<string, EpisodeVideo | null>, allowed = true) {
   const log: string[] = [];
   const store = { playing: false, position: 0, duration: 0, currentId: '', status: 'stopped' };
@@ -46,7 +49,12 @@ function world(matches: Record<string, EpisodeVideo | null>, allowed = true) {
       log.push(`link ${id} ${link}`);
       return match({ episodeId: id, videoId: 'bbbbbbbbbbb', source: 'link', confidence: 1 });
     },
-    quietEngine: () => log.push('quiet'),
+    quietEngine: () => {
+      log.push('quiet');
+      return engineWasPlaying;
+    },
+    pauseEngine: () => log.push('pause engine'),
+    now: () => clock.t,
     restoreEngine: () => log.push('restore'),
     playAudio: (r) => log.push(`audio ${r.id}`),
     patch: (p: VideoPatch) => Object.assign(store, p),
@@ -271,4 +279,55 @@ test('a video watched to the end forgets its position and saves no more', async 
   );
   await sw.start(ref);
   assert.equal(sw.current()?.episodeId, 'e1');
+});
+
+test('engine audio never plays under the video: stale reports get the pause again, a later play closes the video', async () => {
+  engineWasPlaying = true;
+  clock.t = 0;
+  try {
+    const { sw, log } = world({ e1: match() });
+    await sw.start(ref);
+    // Reports from before the pause took effect.
+    clock.t = 200;
+    assert.equal(sw.onEngineReport(true), 'ignored', 'our pause is on its way');
+    clock.t = 1300;
+    assert.equal(sw.onEngineReport(true), 'paused-again');
+    clock.t = 1500;
+    assert.equal(sw.onEngineReport(true), 'ignored', 'at most one pause a second');
+    clock.t = 1600;
+    assert.equal(sw.onEngineReport(false), 'ignored');
+    assert.equal(sw.current()?.episodeId, 'e1');
+    // Paused for real; now a phone presses play.
+    clock.t = 2000;
+    assert.equal(sw.onEngineReport(true), 'left');
+    assert.equal(sw.current(), null);
+    assert.ok(log.includes('restore'));
+    assert.ok(log.some((l) => l.startsWith('notify Playing on the computer again')));
+    assert.equal(log.filter((l) => l === 'pause engine').length, 1);
+  } finally {
+    engineWasPlaying = false;
+  }
+});
+
+test('an engine that keeps playing past the stale window means a play from elsewhere', async () => {
+  engineWasPlaying = true;
+  clock.t = 0;
+  try {
+    const { sw } = world({ e1: match() });
+    await sw.start(ref);
+    clock.t = 3500;
+    assert.equal(sw.onEngineReport(true), 'left');
+  } finally {
+    engineWasPlaying = false;
+  }
+});
+
+test('an engine that was paused already: any play report closes the video', async () => {
+  clock.t = 0;
+  const { sw } = world({ e1: match() });
+  await sw.start(ref);
+  assert.equal(sw.onEngineReport(false), 'ignored');
+  clock.t = 100;
+  assert.equal(sw.onEngineReport(true), 'left');
+  assert.equal(sw.onEngineReport(true), 'ignored', 'nothing to leave twice');
 });

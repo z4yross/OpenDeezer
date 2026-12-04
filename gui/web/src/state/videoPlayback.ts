@@ -18,7 +18,7 @@ import { getTrack, putTrack } from '../data/catalog';
 import { notify } from './notice';
 import { getOutputMode } from './output';
 import type { PlaybackActions } from './playerLocal';
-import { setEngineMuted } from './playerLive';
+import { onHeldState, setEngineMuted } from './playerLive';
 import { isDevice } from './role';
 import { store } from './store';
 import type { EpisodeVideo, VideoRef, VideoView } from './videoSwitch';
@@ -44,10 +44,16 @@ export const video = createVideoSwitch({
   setUseAudio: (id, on) => videoApi.setUseAudio(id, on),
   setLink: (id, link) => videoApi.setLink(id, link),
   quietEngine: () => {
-    if (isMock) return;
-    if (store.get().playing) api.command('pause').catch(() => undefined);
+    if (isMock) return false;
+    const playing = store.get().playing;
+    if (playing) api.command('pause').catch(() => undefined);
     setEngineMuted(true);
+    return playing;
   },
+  pauseEngine: () => {
+    if (!isMock) api.command('pause').catch(() => undefined);
+  },
+  now: () => Date.now(),
   restoreEngine: () => {
     // The demo player has no reports to bring back: it shows its queue's track again.
     if (isMock) {
@@ -80,6 +86,11 @@ export const video = createVideoSwitch({
 });
 
 export const videoActive = (): boolean => video.active();
+
+// The engine's reports while they are held back: its audio must not play under the video.
+onHeldState((state) => {
+  if (video.active()) video.onEngineReport(state.state === 'playing');
+});
 
 // Closing the window: the last few seconds since the periodic save (best effort).
 if (typeof window !== 'undefined') window.addEventListener('pagehide', () => video.flush());
