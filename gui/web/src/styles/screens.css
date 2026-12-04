@@ -1334,6 +1334,7 @@
 }
 
 /* A show Deezer disabled: the way to its new feed. Wraps even on a phone, where .album .actions does not. */
+.app[data-bp] .album .show-notice .actions,
 .app .album .show-notice .actions {
   flex-wrap: wrap;
   margin-top: 16px;
