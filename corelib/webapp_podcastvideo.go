@@ -1,0 +1,201 @@
+//go:build webapp
+
+package main
+
+// Podcast episodes as YouTube videos (/api/podcasts/video,
+// /api/podcasts/episodes/{id}/video): the engine searches YouTube with the
+// owner's Data API key (config.LoadYouTubeAPIKey) for the video of an
+// episode and remembers the answer in <config dir>/youtube-videos.json. The
+// web UI then embeds YouTube's own player; nothing is downloaded from
+// YouTube. The key is used here only and never answered.
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/config"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezerlogin"
+	odlog "github.com/Cycl0o0/OpenDeezer/v3/internal/log"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/webapi"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/ytvideo"
+)
+
+var _ webapi.PodcastVideo = (*webEngine)(nil)
+
+// ytSearchMax bounds one search (two Data API calls).
+const ytSearchMax = 20 * time.Second
+
+// youTubeSignInMax: how long the "Sign in to YouTube" window may stay open.
+const youTubeSignInMax = 15 * time.Minute
+
+// youTubeSignIn shows the desktop app's "Sign in to YouTube" window and
+// blocks until it is gone: nil once signed in, deezerlogin.ErrClosed when the
+// user closed it. Nil where there is no such window (set by desktop_youtube.go).
+var youTubeSignIn func(ctx context.Context) error
+
+var ytSign struct {
+	mu   sync.Mutex
+	open bool
+	last string
+}
+
+var (
+	ytOnce   sync.Once
+	ytFinder *ytvideo.Finder
+
+	// Variables so tests need no network and no Deezer session.
+	ytSearcher = func(key string) ytvideo.Searcher { return &ytvideo.API{Key: key} }
+	ytEpisode  = func(id string) (ytvideo.Episode, error) {
+		c, err := session()
+		if err != nil {
+			return ytvideo.Episode{}, err
+		}
+		ep, err := c.EpisodeMeta(id)
+		if err != nil {
+			return ytvideo.Episode{}, webapi.Upstreamf("deezer: the episode could not be read")
+		}
+		return ytvideo.Episode{Title: ep.Title, Show: ep.PodcastName, DurationSec: int(ep.DurationMS / 1000)}, nil
+	}
+)
+
+func podcastVideos() *ytvideo.Finder {
+	ytOnce.Do(func() {
+		path := ""
+		if dir, err := config.Dir(); err == nil {
+			path = filepath.Join(dir, "youtube-videos.json")
+		}
+		ytFinder = ytvideo.NewFinder(path, nil)
+	})
+	return ytFinder
+}
+
+func (e *webEngine) PodcastVideoStatus() webapi.PodcastVideoStatus {
+	ytSign.mu.Lock()
+	sign := webapi.YouTubeSignIn{Available: youTubeSignIn != nil, Open: ytSign.open, Last: ytSign.last}
+	ytSign.mu.Unlock()
+	return webapi.PodcastVideoStatus{
+		Configured: config.LoadYouTubeAPIKey() != "",
+		KeyFromEnv: config.YouTubeAPIKeyFromEnv(),
+		SignIn:     sign,
+	}
+}
+
+// StartYouTubeSignIn opens the sign-in window in the background. A second
+// call while it is open does nothing.
+func (e *webEngine) StartYouTubeSignIn() error {
+	run := youTubeSignIn
+	if run == nil {
+		return webapi.ErrNoSignInWindow
+	}
+	ytSign.mu.Lock()
+	defer ytSign.mu.Unlock()
+	if ytSign.open {
+		return nil
+	}
+	ytSign.open = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), youTubeSignInMax)
+		defer cancel()
+		err := run(ctx)
+		last := "signed_in"
+		switch {
+		case errors.Is(err, deezerlogin.ErrClosed), errors.Is(err, context.DeadlineExceeded):
+			last = "closed"
+		case err != nil:
+			last = "failed"
+			odlog.Warn("youtube sign-in window: %v", err)
+		}
+		ytSign.mu.Lock()
+		ytSign.open, ytSign.last = false, last
+		ytSign.mu.Unlock()
+	}()
+	return nil
+}
+
+func (e *webEngine) SetYouTubeAPIKey(key string) error {
+	if config.YouTubeAPIKeyFromEnv() {
+		return webapi.BadRequestf("the key is set by OPENDEEZER_YOUTUBE_API_KEY")
+	}
+	return config.SaveYouTubeAPIKey(key)
+}
+
+func episodeVideo(id string, configured bool, en ytvideo.Entry) webapi.EpisodeVideo {
+	v := webapi.EpisodeVideo{EpisodeID: id, Configured: configured, Source: en.Source, UseAudio: en.UseAudio}
+	if v.Source == "" {
+		v.Source = ytvideo.SourceNone
+	}
+	if configured && en.VideoID != "" {
+		v.VideoID, v.Title, v.Channel = en.VideoID, en.Title, en.Channel
+		v.DurationSec, v.Confidence = en.DurationSec, en.Confidence
+		v.Confident = en.Confidence >= ytvideo.Confident
+	}
+	return v
+}
+
+// ytErr turns a failure of the Data API into fixed, client-safe text.
+func ytErr(err error) error {
+	switch {
+	case errors.Is(err, ytvideo.ErrNoKey):
+		return webapi.BadRequestf("no YouTube API key is set")
+	case errors.Is(err, ytvideo.ErrKeyInvalid):
+		return webapi.Upstreamf("youtube: the API key was refused")
+	case errors.Is(err, ytvideo.ErrQuota):
+		return webapi.Upstreamf("youtube: the API quota is used up for today")
+	case errors.Is(err, ytvideo.ErrBadLink):
+		return webapi.BadRequestf("not a YouTube video link")
+	case errors.Is(err, ytvideo.ErrNotEmbeddable):
+		return webapi.BadRequestf("this video cannot be played outside YouTube")
+	case errors.Is(err, ytvideo.ErrUpstream), errors.Is(err, context.DeadlineExceeded):
+		return webapi.Upstreamf("youtube: no answer")
+	}
+	return err
+}
+
+func (e *webEngine) EpisodeVideo(ctx context.Context, id string) (webapi.EpisodeVideo, error) {
+	key := config.LoadYouTubeAPIKey()
+	if key == "" {
+		return episodeVideo(id, false, ytvideo.Entry{}), nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, ytSearchMax)
+	defer cancel()
+	en, err := podcastVideos().Find(ctx, id, ytSearcher(key), func() (ytvideo.Episode, error) { return ytEpisode(id) })
+	if err != nil {
+		if errors.Is(err, ytvideo.ErrKeyInvalid) || errors.Is(err, ytvideo.ErrQuota) {
+			odlog.Warn("podcast video: %v", err) // fixed text, never the key
+		}
+		return webapi.EpisodeVideo{}, ytErr(err)
+	}
+	return episodeVideo(id, true, en), nil
+}
+
+func (e *webEngine) SetEpisodeVideo(ctx context.Context, id string, p webapi.EpisodeVideoPatch) (webapi.EpisodeVideo, error) {
+	key := config.LoadYouTubeAPIKey()
+	if key == "" {
+		return webapi.EpisodeVideo{}, ytErr(ytvideo.ErrNoKey)
+	}
+	f := podcastVideos()
+	var en ytvideo.Entry
+	if p.Link != nil {
+		ctx, cancel := context.WithTimeout(ctx, ytSearchMax)
+		defer cancel()
+		var err error
+		if en, err = f.SetLink(ctx, id, *p.Link, ytSearcher(key)); err != nil {
+			return webapi.EpisodeVideo{}, ytErr(err)
+		}
+	}
+	if p.UseAudio != nil {
+		var ok bool
+		if en, ok = f.SetUseAudio(id, *p.UseAudio); !ok {
+			return webapi.EpisodeVideo{}, &webapi.StatusError{Code: 404, Err: errors.New("no video is known for this episode")}
+		}
+	}
+	return episodeVideo(id, true, en), nil
+}
+
+func (e *webEngine) ForgetEpisodeVideo(id string) error {
+	podcastVideos().Forget(id)
+	return nil
+}
