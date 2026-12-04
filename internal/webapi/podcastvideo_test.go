@@ -2,15 +2,17 @@ package webapi
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 )
 
 type videoEngine struct {
 	*fakeEngine
-	key     string
-	patches []EpisodeVideoPatch
-	forgot  []string
+	key       string
+	patches   []EpisodeVideoPatch
+	forgot    []string
+	positions []string
 }
 
 func (v *videoEngine) PodcastVideoStatus() PodcastVideoStatus {
@@ -24,8 +26,15 @@ func (v *videoEngine) SetEpisodeVideo(_ context.Context, id string, p EpisodeVid
 	v.patches = append(v.patches, p)
 	return EpisodeVideo{EpisodeID: id}, nil
 }
-func (v *videoEngine) ForgetEpisodeVideo(id string) error { v.forgot = append(v.forgot, id); return nil }
-func (v *videoEngine) StartYouTubeSignIn() error           { return ErrNoSignInWindow }
+func (v *videoEngine) ForgetEpisodeVideo(id string) error {
+	v.forgot = append(v.forgot, id)
+	return nil
+}
+func (v *videoEngine) StartYouTubeSignIn() error { return ErrNoSignInWindow }
+func (v *videoEngine) SetEpisodeVideoPosition(id, videoID string, sec float64) error {
+	v.positions = append(v.positions, fmt.Sprintf("%s %s %g", id, videoID, sec))
+	return nil
+}
 
 func TestPodcastVideoRoutes(t *testing.T) {
 	v := &videoEngine{fakeEngine: &fakeEngine{}}
@@ -64,6 +73,21 @@ func TestPodcastVideoRoutes(t *testing.T) {
 
 	if code, _, raw := doWith(t, h, "POST", "/api/podcasts/video/youtube-sign-in", "", nil); code != 404 {
 		t.Errorf("sign-in without a window: %d %s", code, raw)
+	}
+
+	if code, _, raw := doWith(t, h, "PUT", "/api/podcasts/episodes/42/video-position", `{"videoId":"dQw4w9WgXcQ","positionSec":95.5}`, nil); code != 200 {
+		t.Errorf("PUT position: %d %s", code, raw)
+	}
+	for _, body := range []string{`{}`, `{"videoId":"dQw4w9WgXcQ"}`, `{"videoId":"bad","positionSec":1}`, `{"videoId":"dQw4w9WgXcQ","positionSec":-1}`} {
+		if code, _, raw := doWith(t, h, "PUT", "/api/podcasts/episodes/42/video-position", body, nil); code != 400 {
+			t.Errorf("PUT position %s: %d %s", body, code, raw)
+		}
+	}
+	if code, _, _ := doWith(t, h, "DELETE", "/api/podcasts/episodes/42/video-position", "", nil); code != 200 {
+		t.Errorf("DELETE position: %d", code)
+	}
+	if strings.Join(v.positions, ",") != "42 dQw4w9WgXcQ 95.5,42  -1" {
+		t.Errorf("positions = %q", v.positions)
 	}
 
 	plain := New(&fakeEngine{}, Options{})

@@ -65,6 +65,59 @@ var (
 	}
 )
 
+// ytUserID is the signed-in Deezer user, "" when nobody is (a variable for tests).
+var ytUserID = func() string {
+	if c := curClient(); c != nil {
+		return c.UserID()
+	}
+	return ""
+}
+
+// ytPositions keeps the video positions of each Deezer user in
+// <config dir>/youtube-positions-<user id>.json, so the profiles of a Family
+// plan do not share them.
+var ytPositions struct {
+	mu sync.Mutex
+	by map[string]*ytvideo.Positions
+}
+
+func videoPositions() *ytvideo.Positions {
+	uid := ytUserID()
+	if uid == "" {
+		return nil
+	}
+	ytPositions.mu.Lock()
+	defer ytPositions.mu.Unlock()
+	if p := ytPositions.by[uid]; p != nil {
+		return p
+	}
+	path := ""
+	if dir, err := config.Dir(); err == nil {
+		path = filepath.Join(dir, "youtube-positions-"+uid+".json")
+	}
+	if ytPositions.by == nil {
+		ytPositions.by = map[string]*ytvideo.Positions{}
+	}
+	p := ytvideo.LoadPositions(path, nil)
+	ytPositions.by[uid] = p
+	return p
+}
+
+// SetEpisodeVideoPosition saves (sec >= 0) or clears (sec < 0) where the
+// owner is in an episode's video.
+func (e *webEngine) SetEpisodeVideoPosition(id, videoID string, sec float64) error {
+	p := videoPositions()
+	if p == nil {
+		return webapi.ErrNotLoggedIn
+	}
+	if sec < 0 {
+		p.Clear(id)
+		return nil
+	}
+	p.Set(id, videoID, sec)
+	return nil
+}
+
 // ytMetaMax bounds ytMetas.
 const ytMetaMax = 256
 
@@ -105,6 +158,11 @@ func ytEpisode(id string) (ytvideo.Episode, error) {
 func withEpisode(v webapi.EpisodeVideo) webapi.EpisodeVideo {
 	if v.VideoID == "" {
 		return v
+	}
+	if p := videoPositions(); p != nil {
+		if sec, ok := p.Get(v.EpisodeID, v.VideoID); ok {
+			v.ResumeSec = sec
+		}
 	}
 	if ep, err := episodeMeta(v.EpisodeID); err == nil {
 		v.Episode = &webapi.VideoEpisode{Title: ep.Title, Show: ep.PodcastName, ArtworkURL: ep.ArtworkURL, DurationMS: ep.DurationMS}

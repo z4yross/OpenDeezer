@@ -219,6 +219,8 @@ var (
 		"GET /api/podcasts/episodes/{id}/video",
 		"PUT /api/podcasts/episodes/{id}/video",
 		"DELETE /api/podcasts/episodes/{id}/video",
+		"PUT /api/podcasts/episodes/{id}/video-position",
+		"DELETE /api/podcasts/episodes/{id}/video-position",
 	}
 	// implicitHostRoutes: a loopback caller is the implicit host there without
 	// the client header (websession.Options.ImplicitHostExempt). Only the

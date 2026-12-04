@@ -29,7 +29,11 @@ func (v *videoEngine) SetEpisodeVideo(_ context.Context, id string, _ webapi.Epi
 	return webapi.EpisodeVideo{EpisodeID: id, Configured: true}, nil
 }
 func (v *videoEngine) ForgetEpisodeVideo(string) error { v.calls.Add(1); return nil }
-func (v *videoEngine) StartYouTubeSignIn() error        { v.calls.Add(1); return nil }
+func (v *videoEngine) StartYouTubeSignIn() error       { v.calls.Add(1); return nil }
+func (v *videoEngine) SetEpisodeVideoPosition(string, string, float64) error {
+	v.calls.Add(1)
+	return nil
+}
 
 var videoCalls = []call{
 	{method: "GET", path: "/api/podcasts/video"},
@@ -38,6 +42,8 @@ var videoCalls = []call{
 	{method: "GET", path: "/api/podcasts/episodes/123/video"},
 	{method: "PUT", path: "/api/podcasts/episodes/123/video", body: `{"useAudio":true}`},
 	{method: "DELETE", path: "/api/podcasts/episodes/123/video"},
+	{method: "PUT", path: "/api/podcasts/episodes/123/video-position", body: `{"videoId":"dQw4w9WgXcQ","positionSec":12}`},
+	{method: "DELETE", path: "/api/podcasts/episodes/123/video-position"},
 }
 
 // The search spends the owner's YouTube API key: the desktop UI only. A

@@ -28,6 +28,10 @@ type PodcastVideo interface {
 	SetEpisodeVideo(ctx context.Context, episodeID string, p EpisodeVideoPatch) (EpisodeVideo, error)
 	// ForgetEpisodeVideo drops what is remembered: the next GET searches again.
 	ForgetEpisodeVideo(episodeID string) error
+	// SetEpisodeVideoPosition saves where the owner is in the episode's video
+	// (seconds), for the signed-in Deezer user; a negative value clears it.
+	// It is the video's own position: Deezer's audio progress is not touched.
+	SetEpisodeVideoPosition(episodeID, videoID string, sec float64) error
 	// StartYouTubeSignIn opens the desktop app's "Sign in to YouTube" window
 	// (it returns at once; PodcastVideoStatus follows it). An engine without
 	// the window answers ErrNoSignInWindow.
@@ -82,6 +86,8 @@ type EpisodeVideo struct {
 	Source string `json:"source"`
 	// UseAudio: the owner chose Deezer's audio for this episode.
 	UseAudio bool `json:"useAudio"`
+	// ResumeSec is where the owner stopped in this video, 0 when nowhere.
+	ResumeSec float64 `json:"resumeSec"`
 	// Episode is what the UI shows while the video plays; absent without a
 	// video or when Deezer could not say.
 	Episode *VideoEpisode `json:"episode,omitempty"`
@@ -93,6 +99,12 @@ type VideoEpisode struct {
 	Show       string `json:"show"`
 	ArtworkURL string `json:"artworkUrl"`
 	DurationMS int64  `json:"durationMs"`
+}
+
+// VideoPosition is the body of PUT /api/podcasts/episodes/{id}/video-position.
+type VideoPosition struct {
+	VideoID     string   `json:"videoId"`
+	PositionSec *float64 `json:"positionSec"`
 }
 
 // EpisodeVideoPatch is the body of PUT /api/podcasts/episodes/{id}/video.
@@ -184,6 +196,35 @@ func (h *Handler) podcastVideoRoutes() {
 		}
 		return v.SetEpisodeVideo(r.Context(), id, p)
 	})
+	h.handle("PUT /api/podcasts/episodes/{id}/video-position", func(r *http.Request) (any, error) {
+		v, err := h.podcastVideo()
+		if err != nil {
+			return nil, err
+		}
+		id, err := pathID(r, "id")
+		if err != nil {
+			return nil, err
+		}
+		var p VideoPosition
+		if err := decode(r, &p); err != nil {
+			return nil, err
+		}
+		if p.PositionSec == nil || *p.PositionSec < 0 || *p.PositionSec > 7*24*3600 || !validVideoID(p.VideoID) {
+			return nil, BadRequestf("videoId and positionSec (0 or more) are required")
+		}
+		return nil, v.SetEpisodeVideoPosition(id, p.VideoID, *p.PositionSec)
+	})
+	h.handle("DELETE /api/podcasts/episodes/{id}/video-position", func(r *http.Request) (any, error) {
+		v, err := h.podcastVideo()
+		if err != nil {
+			return nil, err
+		}
+		id, err := pathID(r, "id")
+		if err != nil {
+			return nil, err
+		}
+		return nil, v.SetEpisodeVideoPosition(id, "", -1)
+	})
 	h.handle("DELETE /api/podcasts/episodes/{id}/video", func(r *http.Request) (any, error) {
 		v, err := h.podcastVideo()
 		if err != nil {
@@ -195,4 +236,17 @@ func (h *Handler) podcastVideoRoutes() {
 		}
 		return nil, v.ForgetEpisodeVideo(id)
 	})
+}
+
+// validVideoID: the shape of a YouTube video id.
+func validVideoID(id string) bool {
+	if len(id) != 11 {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
 }

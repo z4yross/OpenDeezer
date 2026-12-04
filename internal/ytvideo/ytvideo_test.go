@@ -246,3 +246,23 @@ func TestAPISearchAndErrorsNeverCarryTheKey(t *testing.T) {
 		t.Errorf("network err = %v", err)
 	}
 }
+
+func TestPositionsPerVideoAndPersisted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pos.json")
+	p := LoadPositions(path, nil)
+	if _, ok := p.Get("1", "aaaaaaaaaaa"); ok {
+		t.Fatal("empty store has a position")
+	}
+	p.Set("1", "aaaaaaaaaaa", 125.5)
+	if sec, ok := LoadPositions(path, nil).Get("1", "aaaaaaaaaaa"); !ok || sec != 125.5 {
+		t.Fatalf("persisted position = %v %v", sec, ok)
+	}
+	// Another video of the same episode does not resume there.
+	if _, ok := p.Get("1", "bbbbbbbbbbb"); ok {
+		t.Fatal("a position of another video was used")
+	}
+	p.Clear("1")
+	if _, ok := LoadPositions(path, nil).Get("1", "aaaaaaaaaaa"); ok {
+		t.Fatal("Clear kept the position")
+	}
+}

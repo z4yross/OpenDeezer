@@ -50,7 +50,12 @@ func withPodcastVideo(t *testing.T, yt *fakeYT) {
 	}
 	ytOnce, ytFinder = sync.Once{}, nil
 	ytMetas.m = nil
+	oldU := ytUserID
+	ytUserID = func() string { return "u1" }
+	ytPositions.by = nil
 	t.Cleanup(func() {
+		ytUserID = oldU
+		ytPositions.by = nil
 		config.SetBaseDir("")
 		ytMetas.m = nil
 		ytSearcher, ytMeta = oldS, oldM
@@ -96,6 +101,31 @@ func TestPodcastVideoFindsRemembersAndCorrects(t *testing.T) {
 	if yt.n != 1 {
 		t.Fatalf("searched %d times", yt.n)
 	}
+
+	// The video's position is saved per user and comes back with the match.
+	if err := e.SetEpisodeVideoPosition("7", match.VideoID, 321); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := e.EpisodeVideo(context.Background(), "7"); v.ResumeSec != 321 {
+		t.Fatalf("resumeSec = %v", v.ResumeSec)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "youtube-positions-u1.json")); err != nil {
+		t.Fatalf("positions file: %v", err)
+	}
+	ytUserID = func() string { return "u2" } // another Family profile
+	if v, _ := e.EpisodeVideo(context.Background(), "7"); v.ResumeSec != 0 {
+		t.Fatalf("another user resumes at %v", v.ResumeSec)
+	}
+	ytUserID = func() string { return "u1" }
+	e.SetEpisodeVideoPosition("7", "", -1)
+	if v, _ := e.EpisodeVideo(context.Background(), "7"); v.ResumeSec != 0 {
+		t.Fatalf("cleared position resumes at %v", v.ResumeSec)
+	}
+	ytUserID = func() string { return "" }
+	if err := e.SetEpisodeVideoPosition("7", match.VideoID, 1); err == nil {
+		t.Fatal("saved a position while signed out")
+	}
+	ytUserID = func() string { return "u1" }
 
 	link := "https://youtu.be/" + other.VideoID
 	v, err = e.SetEpisodeVideo(context.Background(), "7", webapi.EpisodeVideoPatch{Link: &link})
