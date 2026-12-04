@@ -48,6 +48,30 @@ interface IconProps {
   className?: string;
 }
 
+/** The round arrow with the number of seconds in it: back (counter-clockwise) or forward. */
+export function SkipIcon({ forward, seconds, size = 24 }: { forward: boolean; seconds: number; size?: number }) {
+  return (
+    <svg
+      className="icon"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={forward ? 'M20.5 12a8.5 8.5 0 1 1-2.7-6.2M18.5 2.5v3.8h-3.8' : 'M3.5 12a8.5 8.5 0 1 0 2.7-6.2M5.5 2.5v3.8h3.8'} />
+      <text x="12" y="15.4" textAnchor="middle" fontSize="8.6" fontWeight="700" fill="currentColor" stroke="none" fontFamily="inherit">
+        {seconds}
+      </text>
+    </svg>
+  );
+}
+
 export function Icon({ name, size = 20, filled = false, className }: IconProps) {
   const icon: { d: string; solid?: boolean; width?: number } = icons[name];
   const stroke = !icon.solid;

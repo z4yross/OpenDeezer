@@ -28,7 +28,9 @@ import { RemoteSignedOut } from './screens/RemoteSignedOut';
 import { Search } from './screens/Search';
 import { Settings } from './screens/Settings';
 import { TunedOut } from './screens/TunedOut';
-import { player, useCurrentTrack, usePlayer } from './state/player';
+import { getTrack } from './data/catalog';
+import { EPISODE_SKIP_S } from './data/format';
+import { player, skipBy, useCurrentTrack, usePlayer } from './state/player';
 import { useSession } from './state/session';
 import { applyPhoneFx } from './phoneFx';
 import { hideSplash, splashCanLeave } from './splash';
@@ -94,6 +96,12 @@ function isTyping(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable]') !== null;
 }
 
+/** J or L, or Shift with Left or Right. Called only when no other modifier is held. */
+function isEpisodeSkipKey(event: KeyboardEvent): boolean {
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') return event.shiftKey;
+  return !event.shiftKey && (event.key === 'j' || event.key === 'l');
+}
+
 function useGlobalKeys(route: Route, mobile: boolean): void {
   useEffect(() => {
     const back = () => goBack(parentOf(route, mobile));
@@ -118,6 +126,11 @@ function useGlobalKeys(route: Route, mobile: boolean): void {
         if (event.target instanceof HTMLElement && event.target.closest('button, a, [role="tab"], [role="switch"]')) return;
         event.preventDefault();
         player.toggle();
+      } else if (isEpisodeSkipKey(event) && getTrack(player.getState().currentId).kind === 'episode') {
+        // J and L (or Shift with an arrow), as in most players: a few seconds back or forward in an episode.
+        event.preventDefault();
+        const forward = event.key === 'l' || event.key === 'ArrowRight';
+        skipBy(forward ? EPISODE_SKIP_S : -EPISODE_SKIP_S);
       } else if (event.key === '/') {
         event.preventDefault();
         // The field is in the top bar on every screen; only Flow on a phone has none until Search opens.

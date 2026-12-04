@@ -1,11 +1,26 @@
 import type { CSSProperties } from 'react';
-import { formatClock, percent } from '../data/format';
-import { player, useDuration, usePlayer } from '../state/player';
-import { Icon } from './Icon';
+import { EPISODE_SKIP_S, formatClock, percent } from '../data/format';
+import { player, skipBy, useDuration, useIsEpisode, usePlayer } from '../state/player';
+import { Icon, SkipIcon } from './Icon';
 
 interface TransportProps {
   /** Diameter of the play button. Skip buttons scale with it. */
   size?: number;
+}
+
+/** Back or forward a few seconds in an episode. */
+export function SkipButton({ forward, size = 24 }: { forward: boolean; size?: number }) {
+  return (
+    <button
+      type="button"
+      className="icon-btn skip-btn"
+      aria-label={`${forward ? 'Forward' : 'Back'} ${EPISODE_SKIP_S} seconds`}
+      title={`${forward ? 'Forward' : 'Back'} ${EPISODE_SKIP_S} s (${forward ? 'L' : 'J'})`}
+      onClick={() => skipBy(forward ? EPISODE_SKIP_S : -EPISODE_SKIP_S)}
+    >
+      <SkipIcon forward={forward} seconds={EPISODE_SKIP_S} size={size} />
+    </button>
+  );
 }
 
 export function Transport({ size = 54 }: TransportProps) {
@@ -13,12 +28,18 @@ export function Transport({ size = 54 }: TransportProps) {
   const shuffle = usePlayer((s) => s.shuffle);
   const repeat = usePlayer((s) => s.repeat);
   const repeatMode = usePlayer((s) => s.repeatMode);
+  // Shuffle and repeat mean nothing in an episode: its ends hold the skips instead.
+  const episode = useIsEpisode();
   const skip = size >= 64 ? 30 : 26;
   return (
     <div className="transport" role="group" aria-label="Playback">
-      <button type="button" className={`icon-btn mode${shuffle ? ' is-on' : ''}`} aria-pressed={shuffle} aria-label="Shuffle" onClick={player.toggleShuffle}>
-        <Icon name="shuffle" />
-      </button>
+      {episode ? (
+        <SkipButton forward={false} size={skip - 2} />
+      ) : (
+        <button type="button" className={`icon-btn mode${shuffle ? ' is-on' : ''}`} aria-pressed={shuffle} aria-label="Shuffle" onClick={player.toggleShuffle}>
+          <Icon name="shuffle" />
+        </button>
+      )}
       <button type="button" className="icon-btn" aria-label="Previous track" onClick={player.prev}>
         <Icon name="prev" size={skip} />
       </button>
@@ -34,15 +55,19 @@ export function Transport({ size = 54 }: TransportProps) {
       <button type="button" className="icon-btn" aria-label="Next track" onClick={player.next}>
         <Icon name="next" size={skip} />
       </button>
-      <button
-        type="button"
-        className={`icon-btn mode${repeat ? ' is-on' : ''}`}
-        aria-pressed={repeat}
-        aria-label={repeatMode === 'all' ? 'Repeat the queue' : 'Repeat this track'}
-        onClick={player.toggleRepeat}
-      >
-        <Icon name="repeat" />
-      </button>
+      {episode ? (
+        <SkipButton forward size={skip - 2} />
+      ) : (
+        <button
+          type="button"
+          className={`icon-btn mode${repeat ? ' is-on' : ''}`}
+          aria-pressed={repeat}
+          aria-label={repeatMode === 'all' ? 'Repeat the queue' : 'Repeat this track'}
+          onClick={player.toggleRepeat}
+        >
+          <Icon name="repeat" />
+        </button>
+      )}
     </div>
   );
 }

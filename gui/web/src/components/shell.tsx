@@ -16,14 +16,14 @@ import { Link, goBack, navigate, useCanGoBack } from '../router';
 import type { Route } from '../router';
 import { mixes, useMixes } from '../state/mixes';
 import { useIsDevice } from '../state/session';
-import { player, useCurrentTrack, useDuration, useEqPreset, useOutput, usePlayer } from '../state/player';
+import { player, useCurrentTrack, useDuration, useEqPreset, useIsEpisode, useOutput, usePlayer } from '../state/player';
 import { KeepToggle } from './bits';
 import { Cover } from './Cover';
 import { Icon } from './Icon';
 import { Logo } from './Logo';
 import type { IconName } from './Icon';
 import type { PanelTab } from './panels';
-import { VolumeSlider } from './Transport';
+import { SkipButton, VolumeSlider } from './Transport';
 import { WindowControls } from './WindowChrome';
 
 /** Lets a screen open the now-playing panel (queue, lyrics...) where it is not always visible. */
@@ -337,6 +337,7 @@ export function MiniPlayer({ withQueue, queueOpen, onQueue }: { withQueue: boole
   const playing = usePlayer((s) => s.playing);
   const duration = useDuration();
   const pct = usePlayer((s) => percent(Math.floor(s.position), duration));
+  const episode = useIsEpisode();
   return (
     <section className="sheet mini-player" aria-label="Now playing" style={{ '--pct': pct } as CSSProperties}>
       <Cover id={track.cover} size={48} radius={12} />
@@ -352,12 +353,22 @@ export function MiniPlayer({ withQueue, queueOpen, onQueue }: { withQueue: boole
           {withNotes(artistOf(track).name, parts)}
         </small>
       </Link>
-      <KeepToggle track={track} />
+      {/* An episode is not kept like a song, and moves by seconds rather than by track. */}
+      {episode ? (
+        <>
+          <SkipButton forward={false} />
+          <SkipButton forward />
+        </>
+      ) : (
+        <KeepToggle track={track} />
+      )}
       {withQueue && (
         <>
-          <button type="button" className="icon-btn" aria-label="Next track" onClick={player.next}>
-            <Icon name="next" size={24} />
-          </button>
+          {!episode && (
+            <button type="button" className="icon-btn" aria-label="Next track" onClick={player.next}>
+              <Icon name="next" size={24} />
+            </button>
+          )}
           <button type="button" className={`icon-btn mode${queueOpen ? ' is-on' : ''}`} aria-pressed={queueOpen} aria-label="Queue, lyrics and sound" onClick={onQueue}>
             <Icon name="queue" />
           </button>
