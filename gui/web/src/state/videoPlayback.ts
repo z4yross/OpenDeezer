@@ -89,7 +89,7 @@ export const videoActive = (): boolean => video.active();
 
 // The engine's reports while they are held back: its audio must not play under the video.
 onHeldState((state) => {
-  if (video.active()) video.onEngineReport(state.state === 'playing');
+  if (video.active()) video.onEngineReport(state.state);
 });
 
 // Closing the window: the last few seconds since the periodic save (best effort).

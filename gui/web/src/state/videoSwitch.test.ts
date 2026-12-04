@@ -289,17 +289,17 @@ test('engine audio never plays under the video: stale reports get the pause agai
     await sw.start(ref);
     // Reports from before the pause took effect.
     clock.t = 200;
-    assert.equal(sw.onEngineReport(true), 'ignored', 'our pause is on its way');
+    assert.equal(sw.onEngineReport('playing'), 'ignored', 'our pause is on its way');
     clock.t = 1300;
-    assert.equal(sw.onEngineReport(true), 'paused-again');
+    assert.equal(sw.onEngineReport('playing'), 'paused-again');
     clock.t = 1500;
-    assert.equal(sw.onEngineReport(true), 'ignored', 'at most one pause a second');
+    assert.equal(sw.onEngineReport('playing'), 'ignored', 'at most one pause a second');
     clock.t = 1600;
-    assert.equal(sw.onEngineReport(false), 'ignored');
+    assert.equal(sw.onEngineReport('paused'), 'ignored');
     assert.equal(sw.current()?.episodeId, 'e1');
     // Paused for real; now a phone presses play.
     clock.t = 2000;
-    assert.equal(sw.onEngineReport(true), 'left');
+    assert.equal(sw.onEngineReport('playing'), 'left');
     assert.equal(sw.current(), null);
     assert.ok(log.includes('restore'));
     assert.ok(log.some((l) => l.startsWith('notify Playing on the computer again')));
@@ -316,7 +316,7 @@ test('an engine that keeps playing past the stale window means a play from elsew
     const { sw } = world({ e1: match() });
     await sw.start(ref);
     clock.t = 3500;
-    assert.equal(sw.onEngineReport(true), 'left');
+    assert.equal(sw.onEngineReport('playing'), 'left');
   } finally {
     engineWasPlaying = false;
   }
@@ -326,8 +326,34 @@ test('an engine that was paused already: any play report closes the video', asyn
   clock.t = 0;
   const { sw } = world({ e1: match() });
   await sw.start(ref);
-  assert.equal(sw.onEngineReport(false), 'ignored');
+  assert.equal(sw.onEngineReport('paused'), 'ignored');
   clock.t = 100;
-  assert.equal(sw.onEngineReport(true), 'left');
-  assert.equal(sw.onEngineReport(true), 'ignored', 'nothing to leave twice');
+  assert.equal(sw.onEngineReport('playing'), 'left');
+  assert.equal(sw.onEngineReport('playing'), 'ignored', 'nothing to leave twice');
+});
+
+test('a load under way counts as playing: it gets the pause while it lasts, and does not close the video', async () => {
+  engineWasPlaying = true; // the store shows a loading engine as playing
+  clock.t = 0;
+  try {
+    const { sw, log } = world({ e1: match() });
+    await sw.start(ref);
+    // The audio of the episode was still loading when "Watch the video" was pressed.
+    clock.t = 1200;
+    assert.equal(sw.onEngineReport('loading'), 'paused-again');
+    clock.t = 2500;
+    assert.equal(sw.onEngineReport('loading'), 'paused-again');
+    // A slow load: well past the stale window, still not a play from elsewhere.
+    clock.t = 6000;
+    assert.equal(sw.onEngineReport('loading'), 'paused-again');
+    clock.t = 6500;
+    assert.equal(sw.onEngineReport('paused'), 'ignored', 'the engine kept the pause for when the load ended');
+    assert.equal(sw.current()?.episodeId, 'e1');
+    // Quiet now: a new load from elsewhere is a play from elsewhere.
+    clock.t = 9000;
+    assert.equal(sw.onEngineReport('loading'), 'left');
+    assert.equal(log.filter((l) => l === 'pause engine').length, 3);
+  } finally {
+    engineWasPlaying = false;
+  }
 });

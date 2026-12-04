@@ -355,14 +355,19 @@ export function createVideoSwitch(deps: SwitchDeps) {
      * again; a play that came later (a joined phone, Connect, the media keys)
      * wins, and the video gives way to it.
      */
-    onEngineReport(playing: boolean): 'ignored' | 'paused-again' | 'left' {
+    onEngineReport(state: string): 'ignored' | 'paused-again' | 'left' {
       if (!view) return 'ignored';
       const at = deps.now();
+      // A track that loads is about to play: it counts as playing.
+      const playing = state === 'playing' || state === 'loading';
       if (engine === 'pausing') {
         if (!playing) {
           engine = 'quiet';
           return 'ignored';
         }
+        // Still loading what was there before the video: the engine keeps the
+        // pause for when the load ends, so the wait starts over.
+        if (state === 'loading') pausingSince = at;
         if (at - pausingSince < STALE_REPORT_MS) {
           if (at - pausedAgainAt >= 1000) {
             pausedAgainAt = at;
