@@ -194,6 +194,7 @@ func main() {
 		userData = filepath.Join(dir, "webview")
 		app.loginDir = filepath.Join(dir, "webview-login")
 	}
+	enableYouTubeSignIn(userData)
 	// A bad command line does not exit: the window opens and says so.
 	if err := app.parseFlags(os.Args[1:]); err != nil {
 		odlog.Error("desktop: command line: %v", err)

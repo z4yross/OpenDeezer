@@ -142,10 +142,104 @@ type Config struct {
 	// Logf receives diagnostics. They never contain the ARL, a page URL or
 	// anything typed into the page.
 	Logf func(format string, args ...any)
+	// Site, when set, makes the window a sign-in to another site in a
+	// profile that is kept (see Site); Dir is then unused and Run returns ""
+	// once the user is signed in.
+	Site *Site
 }
 
 func (c Config) logf(format string, args ...any) {
 	if c.Logf != nil {
 		c.Logf(format, args...)
 	}
+}
+
+// Site is a sign-in whose session stays in a web profile that is not the
+// window's own: the main window's, so that its pages are signed in too. No
+// cookie value is ever read: the window only looks at cookie names to know
+// when the user is signed in, then closes. Nothing is deleted afterwards.
+type Site struct {
+	// Profile is the WebView2 user data folder to use, as it is.
+	Profile string
+	// BrowserArgs must be the additional browser arguments the other users
+	// of Profile in this process were created with: WebView2 refuses a
+	// second environment on a folder with different options.
+	BrowserArgs string
+	// StartURL is the page the window opens.
+	StartURL string
+	// CookieURL is the URL whose cookie names are checked.
+	CookieURL string
+	// Allowed reports whether the window may navigate its top-level page to
+	// a URL.
+	Allowed func(raw string) bool
+	// SignedIn reports whether a cookie (name and domain) of CookieURL says
+	// the user is signed in.
+	SignedIn func(name, domain string) bool
+}
+
+// YouTube is the sign-in to YouTube (a Google account) for the embedded
+// players of the main window, which uses the WebView2 profile in profile
+// with browserArgs. Signed in, YouTube Premium applies to those players.
+func YouTube(profile, browserArgs string) *Site {
+	return &Site{
+		Profile: profile, BrowserArgs: browserArgs,
+		StartURL: "https://accounts.google.com/ServiceLogin?service=youtube&passive=true" +
+			"&continue=" + url.QueryEscape("https://www.youtube.com/signin?action_handle_signin=true&next=%2F"),
+		CookieURL: "https://www.youtube.com",
+		Allowed:   GoogleAllowed,
+		SignedIn: func(name, domain string) bool {
+			return name == "LOGIN_INFO" && youTubeHost(strings.TrimPrefix(domain, "."))
+		},
+	}
+}
+
+// GoogleAllowed reports whether the YouTube sign-in window may go to raw:
+// https pages of youtube.com and of Google's sign-in hosts (google.com and
+// its country domains, where the sign-in sets its cookies too).
+func GoogleAllowed(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" {
+		return false
+	}
+	if p := u.Port(); p != "" && p != "443" {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	return youTubeHost(host) || googleHost(host)
+}
+
+func youTubeHost(host string) bool {
+	return host == "youtube.com" || strings.HasSuffix(host, ".youtube.com")
+}
+
+// googleHost: google.com, google.<cc>, google.co.<cc>, google.com.<cc> and
+// their subdomains.
+func googleHost(host string) bool {
+	labels := strings.Split(host, ".")
+	for i, l := range labels {
+		if l != "google" {
+			continue
+		}
+		rest := labels[i+1:]
+		switch {
+		case len(rest) == 1:
+			return rest[0] == "com" || countryCode(rest[0])
+		case len(rest) == 2:
+			return (rest[0] == "co" || rest[0] == "com") && countryCode(rest[1])
+		}
+		return false
+	}
+	return false
+}
+
+func countryCode(s string) bool {
+	if len(s) != 2 {
+		return false
+	}
+	for _, r := range s {
+		if r < 'a' || r > 'z' {
+			return false
+		}
+	}
+	return true
 }
