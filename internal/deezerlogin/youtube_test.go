@@ -10,6 +10,7 @@ func TestGoogleAllowed(t *testing.T) {
 	for raw, want := range map[string]bool{
 		"https://accounts.google.com/ServiceLogin?x=1":        true,
 		"https://myaccount.google.com/":                       true,
+		"https://gds.google.com/web/recoveryoptions?x=1":      true,
 		"https://consent.youtube.com/m?continue=x":            true,
 		"https://www.google.com/":                             true,
 		"https://accounts.google.es/accounts/SetSID":          false,

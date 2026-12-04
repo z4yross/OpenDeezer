@@ -202,6 +202,7 @@ var googleHosts = map[string]bool{
 	"accounts.google.com":  true,
 	"myaccount.google.com": true,
 	"consent.google.com":   true,
+	"gds.google.com":       true, // "add recovery options" after the sign-in
 	"google.com":           true,
 	"www.google.com":       true,
 	"accounts.youtube.com": true,

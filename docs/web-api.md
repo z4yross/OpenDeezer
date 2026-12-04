@@ -614,7 +614,10 @@ EpisodeVideo = {"episodeId","configured":bool,"videoId":"" | "<11 chars>",
   before the pause: the pause is sent again (at most once a second). A
   later one is a play from elsewhere (a joined phone, Connect, the media
   keys): the video closes and the engine's playback shows again, with a
-  notice.
+  notice. A track still loading counts as playing; while the UI's pause is
+  pending, each such report gets the pause again and restarts the 3 s. The
+  engine keeps a pause that arrives while a track loads (`audio.Player`
+  used to drop it): the track then starts paused.
 - **Headers.** The UI's own pages keep `X-Frame-Options: DENY`,
   `Content-Security-Policy: frame-ancestors 'none'` and
   `Referrer-Policy: no-referrer`. None of these restrict what the page
@@ -641,7 +644,7 @@ EpisodeVideo = {"episodeId","configured":bool,"videoId":"" | "<11 chars>",
   the session stays in the profile, and the embedded players play with the
   account (no ads with Premium). Only https pages of these hosts may load in
   that window: `accounts.google.com`, `myaccount.google.com`,
-  `consent.google.com`, `google.com`, `www.google.com`,
+  `consent.google.com`, `gds.google.com` (recovery options after the sign-in), `google.com`, `www.google.com`,
   `accounts.youtube.com`, `consent.youtube.com`, `youtube.com`,
   `www.youtube.com`, `m.youtube.com`; any other is refused and logged
   (host only). Downloads are refused in it, as in the Deezer sign-in window. The Android app and a browser
