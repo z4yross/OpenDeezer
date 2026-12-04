@@ -284,6 +284,7 @@ var (
 		"GET /api/podcasts/popular",
 		"GET /api/podcasts/latest",
 		"GET /api/podcasts/progress",
+		"GET /api/podcasts/marks", // marking played or unplayed stays with the host
 		"GET /api/lyrics/{id}",
 		"GET /api/track/{id}",
 		"GET /api/album/{id}/header",

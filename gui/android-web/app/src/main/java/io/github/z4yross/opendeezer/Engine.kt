@@ -18,10 +18,15 @@ data class NowPlaying(
     val artworkUrl: String = "",
     val positionMs: Long = 0,
     val durationMs: Long = 0,
+    /** "episode" for a podcast episode, empty for a song. */
+    val kind: String = "",
     /** Another Connect device's player, while it holds the group's session. */
     val remote: RemotePlayback? = null,
 ) {
     val isPlaying: Boolean get() = state == "playing"
+
+    /** A podcast episode: the session offers skips of a few seconds. */
+    val isEpisode: Boolean get() = kind == "episode"
 
     /** Playing, or about to: the states that need the foreground service. */
     val isActive: Boolean get() = state == "playing" || state == "loading"
@@ -159,6 +164,7 @@ object Engine {
         artworkUrl = o.optString("artworkUrl"),
         positionMs = o.optLong("positionMs"),
         durationMs = o.optLong("durationMs"),
+        kind = o.optString("kind"),
     )
 
     /** Runs a transport command off the calling thread. */

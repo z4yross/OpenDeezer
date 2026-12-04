@@ -424,6 +424,8 @@ without asking anyone. Hosts, joined devices and `control` tokens may call it.
 | PUT / DELETE | `/api/library/tracks/{id}` | | like / unlike |
 | GET | `/api/library/podcasts` | | `{"podcasts":[Podcast]}` (followed shows; `episodeCount` is 0 here) |
 | PUT / DELETE | `/api/library/podcasts/{id}` | | follow / unfollow a show |
+| GET | `/api/podcasts/marks` | | `{"marks":[Mark]}`, where this machine stands in episodes, the most recent first (see Podcast marks) |
+| PUT / DELETE | `/api/podcasts/episodes/{id}/played` | | mark an episode played / unplayed on this machine (`204`); host only |
 | POST | `/api/playlists` | `{"title"}` | `{"id":"..."}` |
 | PATCH | `/api/playlists/{id}` | `{"title"}` | rename |
 | DELETE | `/api/playlists/{id}` | | delete |
@@ -474,12 +476,63 @@ The queries were checked against a live account; the two follow mutations
 were only checked against the schema. The 502 text and the log say which one
 fails if Deezer changes them.
 
-`progress` is read-only: playing an episode through this API neither resumes
-at `positionMs` nor updates it on Deezer. A client can resume by itself:
-play the episode, then `POST /api/player/seek` to `positionMs`. Writing the
+`progress` is read-only: playing an episode through this API does not update
+it on Deezer (the engine resumes from it, see Podcast marks). Writing the
 position back would use the GraphQL mutations `bookmarkPodcastEpisode`
 (`episodeId`, `offset` in seconds) and `markAsPlayedPodcastEpisode`
 (`episodeId`), which exist in the schema and are not called by the engine.
+
+**Podcast marks.** The engine keeps its own record of where this machine
+stands in podcast episodes, separate from Deezer's bookmarks and never
+written to the account (`<config dir>/podcast-marks-<user id>.json`, up to
+2000 episodes, the oldest dropped first):
+
+```
+Mark  {"episodeId","positionMs","durationMs","played":bool,"override":bool}
+```
+
+The file also keeps when each mark was written (to drop the oldest); the API
+does not show it.
+
+- While the engine's own player plays an episode it notes the position
+  every 5 seconds. A position is taken only when the sample before it saw
+  the same episode, the same play and a position a few seconds behind, so a
+  sample taken while one item replaces another (or right after a seek) is
+  skipped. It is written to disk after 30 s of progress, at once when the
+  episode becomes played, when playback pauses or stops, and when the app
+  goes to the background, shuts down or signs out. Another device's
+  playback, or a browser playing by itself, is not recorded.
+- An episode is **played** when what is left of it is at most 5% of its
+  length and never more than three minutes: a 30 s clip at 28.5 s, a 2 min
+  one at 1:54, an hour at 57 min, three hours at 2 h 57 min. One last seen
+  within 10 s of its end and gone at the next sample (it finished, or the
+  next item started; not when it is paused there) is played too. It stays
+  played when it is heard again, until it is marked unplayed.
+- `PUT /api/podcasts/episodes/{id}/played` marks it played and
+  `DELETE` unplayed (back to the start); both set `override`. Both are the
+  host's alone: a joined device or a token reads the marks but cannot change
+  them.
+
+A client merges a mark with Deezer's bookmark (`/api/podcasts/progress`) of
+the same episode: with `override` the mark wins; otherwise the episode is
+played when either says so, and the position is the further of the two. The
+web UI does this (`gui/web/src/data/format.ts`, `mergeEpisodeMark`).
+
+**Resume.** An episode started through the engine (`POST /api/player/play`
+with `episodeId`, a history replay, a shell) starts where it was left, as
+merged above, 5 s early for context. It starts from the beginning when it is
+played, marked unplayed, never started or left within its first 10 s.
+Deezer's bookmarks are read while the stream resolves (kept two minutes, and
+handed over by `GET /api/podcasts/progress`); if Deezer does not answer
+within 2.5 s, the mark of this machine alone decides. Deezer is not asked at
+all when that mark is played or was set by hand. The resume is a seek
+before the first sample. On an MP3 still downloading, a seek no longer waits
+for the whole file: it estimates the byte from the stream's bitrate (or its
+Xing/Info header), finds a frame boundary that the next two frames confirm,
+and waits only for the bytes there (`internal/audio/mp3seek.go`). It decodes
+and drops enough frames before the target to rebuild the bit reservoir (4 at
+128 kbps, 8 at 32 kbps, at most 32), so the first audio is clean. Once the
+download is complete, seeks use the exact frame index as before.
 
 #### Podcast episodes as YouTube videos
 
@@ -1444,13 +1497,13 @@ walks every registered route and checks both columns.
 | Allowed: state | `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/version`, `/api/settings` (without `downloadDir` and `audioDevice`) |
 | Allowed: transport | every `POST /api/player/*` (play, pause, resume, toggle, stop, next, prev, seek, volume, shuffle, repeat, sleep), `DELETE /api/player/sleep` |
 | Allowed: queue | `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more` |
-| Allowed: search and browse | `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/podcasts/popular`, `latest`, `progress`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`, `/api/tracks/{id}/album-facts` |
+| Allowed: search and browse | `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/podcasts/popular`, `latest`, `progress`, `marks`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`, `/api/tracks/{id}/album-facts` |
 | Allowed: library | `GET /api/library/tracks`, `track-ids`, `playlists`, `podcasts`; like and unlike (`PUT`/`DELETE /api/library/tracks/{id}`); follow and unfollow a show (`PUT`/`DELETE /api/library/podcasts/{id}`); add a track to a playlist (`PUT /api/playlists/{id}/tracks/{trackId}`) |
 | Allowed: play on this phone | `GET`/`HEAD /api/stream/{trackId}`, `POST /api/stream-url` |
 | Denied: account | `POST /api/auth/login`, `logout`, the sign-in window (`/api/auth/web-login`), Family profiles (`/api/auth/profiles`, `/api/auth/profile`) |
 | Denied: settings | `PATCH /api/settings` (quality, download folder, audio device, ...), `GET`/`PATCH /api/eq`, `GET /api/audio/devices` |
 | Denied: the computer | every `POST /api/downloads/*`, `GET /api/history`, `/api/history/stats` (the owner's listening log), `GET /api/update` |
-| Denied: lasting library changes | create, rename, delete a playlist (`POST /api/playlists`, `PATCH`/`DELETE /api/playlists/{id}`), remove a track from one (`DELETE /api/playlists/{id}/tracks/{trackId}`), the "not for me" list (`/api/blocklist`, every method), the versions preferences (`/api/versions`, `GET /api/tracks/{id}/versions`) |
+| Denied: lasting library changes | create, rename, delete a playlist (`POST /api/playlists`, `PATCH`/`DELETE /api/playlists/{id}`), remove a track from one (`DELETE /api/playlists/{id}/tracks/{trackId}`), the "not for me" list (`/api/blocklist`, every method), the versions preferences (`/api/versions`, `GET /api/tracks/{id}/versions`), marking a podcast episode played or unplayed (`PUT`/`DELETE /api/podcasts/episodes/{id}/played`) |
 | Denied: the door | everything under `/api/remote`: the link (its key), switching it on or off, a new link, the device list, LAN access, integration tokens |
 
 The borderline choices: likes, podcast follows and playlist additions are
@@ -1560,7 +1613,7 @@ Token {"id":"9f2c41d07ab35e18","label":"Home Assistant","scopes":["control","str
 
 | Scope | Reaches |
 | --- | --- |
-| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`, `/api/ambient`; `PATCH /api/ambient`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`, `/api/tracks/{id}/album-facts`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress` |
+| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`, `/api/ambient`; `PATCH /api/ambient`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`, `/api/tracks/{id}/album-facts`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress`, `/api/podcasts/marks` |
 | `stream` | `GET /api/session`, `GET /api/now-playing`, `GET`/`HEAD /api/stream/{trackId}`, `POST /api/stream-url`, `GET /api/track/{id}` |
 | neither, ever | `POST /api/auth/login`, `logout`, the sign-in window, `GET /api/auth/profiles`, `POST /api/auth/profile`; `PATCH /api/settings`, `/api/eq`, `/api/audio/devices`; library writes (likes, playlists); the "not for me" list (`/api/blocklist`, every route and method); history; downloads; `/api/update`; everything under `/api/remote`; `DELETE /api/session`; `POST /api/sync/join` (public, a token is not needed there) |
 

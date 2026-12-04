@@ -156,6 +156,8 @@ class PlaybackService : Service() {
                 override fun onSkipToNext() = transport("next")
                 override fun onSkipToPrevious() = transport("prev")
                 override fun onSeekTo(pos: Long) = transport("seek", pos)
+                override fun onRewind() = skip(-SKIP_MS)
+                override fun onFastForward() = skip(SKIP_MS)
                 override fun onStop() = Engine.command("stop")
             })
             isActive = true
@@ -249,6 +251,18 @@ class PlaybackService : Service() {
      * A transport button of the media session: for this device's player, or
      * for the other device's while the session shows it (remote-[name]).
      */
+    /**
+     * A few seconds back or forward in the episode the session shows, from
+     * its last known position. Songs move by track, not by seconds.
+     */
+    private fun skip(deltaMs: Long) {
+        val st = lastShown
+        if (!st.isEpisode) return
+        var to = (st.positionMs + deltaMs).coerceAtLeast(0L)
+        if (st.durationMs > 0) to = to.coerceAtMost((st.durationMs - 1000L).coerceAtLeast(0L))
+        transport("seek", to)
+    }
+
     private fun transport(name: String, arg: Long = 0) {
         if (remoteTarget()) {
             commandLock?.acquire(COMMAND_WAKE_MS)
@@ -405,7 +419,8 @@ class PlaybackService : Service() {
                     PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
                         PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_STOP or
                         PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-                        PlaybackStateCompat.ACTION_SEEK_TO,
+                        PlaybackStateCompat.ACTION_SEEK_TO or
+                        (if (st.isEpisode) PlaybackStateCompat.ACTION_REWIND or PlaybackStateCompat.ACTION_FAST_FORWARD else 0L),
                 )
                 .setState(playbackState, st.positionMs, if (st.isPlaying) 1f else 0f)
                 .build(),
@@ -413,7 +428,7 @@ class PlaybackService : Service() {
 
         // The notification changes with the track, the state and the artwork;
         // the position travels in the session state.
-        val key = "${st.id}|${st.state}|${st.durationMs}|${art != null}"
+        val key = "${st.id}|${st.state}|${st.durationMs}|${st.kind}|${art != null}"
         if (key != lastNotifKey) {
             lastNotifKey = key
             runCatching { NotificationManagerCompat.from(this).notify(NOTIF_ID, buildNotification(st)) }
@@ -535,7 +550,14 @@ class PlaybackService : Service() {
             .setContentIntent(contentIntent)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .addAction(action(android.R.drawable.ic_media_previous, R.string.action_previous, PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS))
+            // An episode: back and forward a few seconds around play, as podcast players do.
+            .addAction(
+                if (st.isEpisode) {
+                    action(android.R.drawable.ic_media_rew, R.string.action_rewind, PlaybackStateCompat.ACTION_REWIND)
+                } else {
+                    action(android.R.drawable.ic_media_previous, R.string.action_previous, PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS)
+                },
+            )
             .addAction(
                 if (st.isActive) {
                     action(android.R.drawable.ic_media_pause, R.string.action_pause, PlaybackStateCompat.ACTION_PAUSE)
@@ -543,7 +565,13 @@ class PlaybackService : Service() {
                     action(android.R.drawable.ic_media_play, R.string.action_play, PlaybackStateCompat.ACTION_PLAY)
                 },
             )
-            .addAction(action(android.R.drawable.ic_media_next, R.string.action_next, PlaybackStateCompat.ACTION_SKIP_TO_NEXT))
+            .addAction(
+                if (st.isEpisode) {
+                    action(android.R.drawable.ic_media_ff, R.string.action_forward, PlaybackStateCompat.ACTION_FAST_FORWARD)
+                } else {
+                    action(android.R.drawable.ic_media_next, R.string.action_next, PlaybackStateCompat.ACTION_SKIP_TO_NEXT)
+                },
+            )
             .setStyle(
                 androidx.media.app.NotificationCompat.MediaStyle()
                     .setMediaSession(session?.sessionToken)
@@ -570,6 +598,9 @@ class PlaybackService : Service() {
         private const val REMOTE_GRACE_MS = 5000L
         private const val PARK_SETTLE_MS = 1500L
         private const val COMMAND_WAKE_MS = 10_000L
+
+        /** How far the episode skips move (the web UI's EPISODE_SKIP_S). */
+        private const val SKIP_MS = 10_000L
 
         /**
          * The media session's controller while it carries another device's

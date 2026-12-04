@@ -38,6 +38,11 @@ func newStreamBuffer() *streamBuffer {
 	return b
 }
 
+// spillWindow is how many of the newest bytes a disk-spilled buffer also keeps
+// in memory; everything older is served from the spill file. A var so tests
+// can shrink it and exercise the spill path without 16MB fixtures.
+var spillWindow = 16 * 1024 * 1024
+
 func (b *streamBuffer) enableDiskSpill() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -54,21 +59,27 @@ func (b *streamBuffer) append(p []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.useDiskSpill {
-		if b.file != nil {
-			if _, err := b.file.Write(p); err != nil {
+		// WriteAt, never Write: Read serves spilled bytes with ReadAt, and the
+		// two must not share the file's implicit offset. With Write + Seek/Read
+		// every read moved the write cursor back to the reader's position, so
+		// later appends overwrote audio the decoder had not reached yet and the
+		// file ended up shorter than writePos; the decoder then hit EOF a few
+		// seconds into any episode bigger than the in-memory window (o127).
+		if b.file != nil && b.err == nil {
+			if _, err := b.file.WriteAt(p, b.writePos); err != nil {
 				b.err = err
 			}
 		}
 		b.writePos += int64(len(p))
 		b.buf = append(b.buf, p...)
 
-		// Cap the resident memory (in b.buf) to a window size of 16MB.
-		const maxInMemory = 16 * 1024 * 1024
-		if len(b.buf) > maxInMemory {
-			discard := len(b.buf) - maxInMemory
-			newBuf := make([]byte, maxInMemory)
-			copy(newBuf, b.buf[discard:])
-			b.buf = newBuf
+		// Bound the resident window (b.buf) to spillWindow bytes. Past the cap,
+		// keep only the newest half, trimmed in place, so sliding costs an
+		// amortised copy instead of a fresh 16MB allocation per chunk.
+		if len(b.buf) > spillWindow {
+			discard := len(b.buf) - spillWindow/2
+			n := copy(b.buf, b.buf[discard:])
+			b.buf = b.buf[:n]
 			b.inMemOffset += int64(discard)
 		}
 	} else {
@@ -186,6 +197,13 @@ func (b *streamBuffer) waitDone() {
 	b.mu.Unlock()
 }
 
+// complete reports whether the producer has delivered the whole stream.
+func (b *streamBuffer) complete() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.done
+}
+
 func (b *streamBuffer) Read(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -211,12 +229,26 @@ func (b *streamBuffer) Read(p []byte) (int, error) {
 		if b.file == nil {
 			return 0, io.ErrUnexpectedEOF
 		}
-		_, err := b.file.Seek(b.pos, io.SeekStart)
-		if err != nil {
-			return 0, err
+		// Spilled bytes: ReadAt at the reader's own offset (the file has no
+		// shared cursor to disturb), capped to what has been written and to the
+		// start of the in-memory window. A short file read is never reported as
+		// the end of the stream: that is decided by writePos/done above.
+		want := b.writePos - b.pos
+		if b.pos < b.inMemOffset && b.inMemOffset-b.pos < want {
+			want = b.inMemOffset - b.pos
 		}
-		n, err := b.file.Read(p)
+		if int64(len(p)) > want {
+			p = p[:want]
+		}
+		n, err := b.file.ReadAt(p, b.pos)
 		b.pos += int64(n)
+		if err == io.EOF {
+			if n > 0 {
+				err = nil
+			} else {
+				err = io.ErrUnexpectedEOF
+			}
+		}
 		return n, err
 	} else {
 		for int(b.pos) >= len(b.buf) && !b.done && !b.closed {

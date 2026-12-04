@@ -150,6 +150,8 @@ export interface DataSource {
   podcastShow(id: string, signal: AbortSignal): Load<PodcastShowView | null>;
   /** Follow or stop following a show. Rejects when it did not happen. */
   setPodcastFollowed(id: string, followed: boolean): Promise<void>;
+  /** Mark an episode played, or unplayed (back to the start), on this machine. Rejects when it did not happen. */
+  setEpisodePlayed(id: string, played: boolean): Promise<void>;
   history(signal: AbortSignal): Load<HistoryView>;
   lyrics(trackId: string, signal: AbortSignal): Load<LyricsView>;
   downloads(signal: AbortSignal): Load<DownloadsView>;

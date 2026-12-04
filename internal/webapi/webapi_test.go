@@ -116,6 +116,10 @@ func (f *fakeEngine) Podcast(id string) (any, error)      { return f.rec("Podcas
 func (f *fakeEngine) PopularPodcasts() (any, error)       { return f.rec("PopularPodcasts") }
 func (f *fakeEngine) LatestPodcastEpisodes() (any, error) { return f.rec("LatestPodcastEpisodes") }
 func (f *fakeEngine) PodcastProgress() (any, error)       { return f.rec("PodcastProgress") }
+func (f *fakeEngine) PodcastMarks() (any, error)          { return f.rec("PodcastMarks") }
+func (f *fakeEngine) SetEpisodePlayed(id string, played bool) error {
+	return f.act("SetEpisodePlayed", id, played)
+}
 func (f *fakeEngine) SetPodcastFollowed(id string, on bool) error {
 	return f.act("SetPodcastFollowed", id, on)
 }
@@ -683,6 +687,7 @@ func TestReadRoutes(t *testing.T) {
 		{"/api/podcasts/popular", "PopularPodcasts"},
 		{"/api/podcasts/latest", "LatestPodcastEpisodes"},
 		{"/api/podcasts/progress", "PodcastProgress"},
+		{"/api/podcasts/marks", "PodcastMarks"},
 		{"/api/history", "HistoryRecent 50"},
 		{"/api/history?limit=5", "HistoryRecent 5"},
 		{"/api/history/stats?days=30", "HistoryStats 30"},
@@ -728,6 +733,8 @@ func TestLibraryWrites(t *testing.T) {
 		{"DELETE", "/api/library/tracks/11", "", "SetFavorite 11 false"},
 		{"PUT", "/api/library/podcasts/642032", "", "SetPodcastFollowed 642032 true"},
 		{"DELETE", "/api/library/podcasts/642032", "", "SetPodcastFollowed 642032 false"},
+		{"PUT", "/api/podcasts/episodes/600202232/played", "", "SetEpisodePlayed 600202232 true"},
+		{"DELETE", "/api/podcasts/episodes/600202232/played", "", "SetEpisodePlayed 600202232 false"},
 		{"POST", "/api/playlists", `{"title":" Road trip "}`, "CreatePlaylist Road trip"},
 		{"PATCH", "/api/playlists/7", `{"title":"Renamed"}`, "RenamePlaylist 7 Renamed"},
 		{"DELETE", "/api/playlists/7", "", "DeletePlaylist 7"},

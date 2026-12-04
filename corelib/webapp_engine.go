@@ -84,6 +84,7 @@ func newWebServer(cfg webhost.Config) (*webhost.Server, *webEngine) {
 	startPreloader()
 	startEndless()
 	startResume()
+	startPodMarks()
 	startConnect()
 	return h, eng
 }

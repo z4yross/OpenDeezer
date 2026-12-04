@@ -430,6 +430,7 @@ func resumeStop() {
 // resumeFlush writes the session now. Shells call it when they may be killed
 // soon (window closed, app in the background).
 func resumeFlush() {
+	podMarksFlushAll() // where the episodes stand, too
 	resumeMu.Lock()
 	defer resumeMu.Unlock()
 	if resumeClosed {
@@ -441,6 +442,7 @@ func resumeFlush() {
 // resumeShutdown is the final flush of a clean shutdown. Call it before the
 // player is stopped; nothing is written afterwards.
 func resumeShutdown() {
+	podMarksFlushAll()
 	resumeMu.Lock()
 	defer resumeMu.Unlock()
 	if resumeClosed {
@@ -454,6 +456,7 @@ func resumeShutdown() {
 // profile switch): the owner's session is written one last time and the queue
 // then belongs to nobody, so the reset is not saved as that user's queue.
 func resumeRelease() {
+	podMarksFlushAll() // before the client changes: the marks are per user
 	resumeMu.Lock()
 	defer resumeMu.Unlock()
 	if resumeOwner != "" && !resumeClosed && routedRemote() == nil {

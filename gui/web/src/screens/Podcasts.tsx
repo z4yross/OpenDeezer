@@ -1,7 +1,7 @@
 /** Podcasts: the shows the account follows, their newest episodes, the chart, and the page of one show. */
-import { useState } from 'react';
+import { useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties } from 'react';
-import { plural } from '../data/format';
+import { episodeProgress, plural } from '../data/format';
 import type { PodcastShowView, PodcastsView } from '../data/source';
 import type { PodcastEpisode, PodcastShow } from '../data/types';
 import { errorText } from '../api/client';
@@ -10,10 +10,12 @@ import { useBreakpoint } from '../hooks';
 import { Link } from '../router';
 import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
+import { useDismiss } from '../components/NotForMe';
 import { AlbumSkeleton, PodcastsSkeleton } from '../components/Skeleton';
 import { Empty, Loaded } from '../components/states';
 import { notify } from '../state/notice';
 import { player, usePlayer } from '../state/player';
+import { useIsDevice } from '../state/session';
 import { NotFound } from './Album';
 
 /** Chart entries shown before "Show all". */
@@ -41,20 +43,136 @@ function ShowTiles({ shows }: { shows: PodcastShow[] }) {
   );
 }
 
+/**
+ * Episodes marked played or unplayed from a row's menu, and when. Kept past
+ * the page: the copy shown while a list loads again was fetched before the
+ * press, and the same episode can be on two lists. A mark only speaks for
+ * copies loaded before it; a copy loaded since carries the engine's own
+ * record, which has the mark and anything heard after it. An account change
+ * reloads the page (state/session.ts), which empties this.
+ */
+const markedPlayed = new Map<string, { played: boolean; at: number }>();
+const markListeners = new Set<() => void>();
+let markVersion = 0;
+
+function setMarked(id: string, played: boolean): void {
+  markedPlayed.set(id, { played, at: Date.now() });
+  markVersion++;
+  markListeners.forEach((listener) => listener());
+}
+
+/** The mark set by hand that is newer than this copy of the episode, if any. */
+function useMarked(episode: PodcastEpisode): boolean | undefined {
+  useSyncExternalStore(
+    (listener) => {
+      markListeners.add(listener);
+      return () => markListeners.delete(listener);
+    },
+    () => markVersion,
+  );
+  const mark = markedPlayed.get(episode.id);
+  return mark && (episode.loadedAt ?? 0) <= mark.at ? mark.played : undefined;
+}
+
+/** What the row says about where the listener is: "Played", "31 min left", or nothing. */
+function useEpisodeProgress(episode: PodcastEpisode): { label: string; fraction: number; played: boolean } | null {
+  const marked = useMarked(episode);
+  // While it plays, the row follows the player, a minute at a time.
+  const liveMinute = usePlayer((s) => (s.currentId === episode.id && s.position > 0 ? Math.floor(s.position / 60) : -1));
+  const played = marked ?? episode.played ?? false;
+  const durationMs = episode.durationMs ?? 0;
+  if (played) return { label: 'Played', fraction: 1, played: true };
+  if (liveMinute >= 0 && durationMs > 0) {
+    // At least a millisecond in: in its first minute the episode is started, not untouched.
+    const live = episodeProgress(durationMs, Math.max(1, liveMinute * 60_000), false);
+    if (live) return { ...live, played: live.fraction === 1 };
+  }
+  // Marked unplayed: back at the start, whatever was known before.
+  if (marked === false || episode.progressLabel === undefined) return null;
+  return { label: episode.progressLabel, fraction: episode.progress ?? 0, played: false };
+}
+
+/** The row's "more" button: mark the episode played or unplayed. The computer's alone: a joined device has none. */
+function EpisodeMenu({ episode, played }: { episode: PodcastEpisode; played: boolean }) {
+  return useIsDevice() ? null : <EpisodeMenuControl episode={episode} played={played} />;
+}
+
+function EpisodeMenuControl({ episode, played }: { episode: PodcastEpisode; played: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  const close = useRef(() => setOpen(false)).current;
+  useDismiss(open, close, [root]);
+  const label = `More options for ${episode.title}`;
+  const mark = (next: boolean) => {
+    setOpen(false);
+    setBusy(true);
+    source.setEpisodePlayed(episode.id, next).then(
+      () => {
+        setBusy(false);
+        setMarked(episode.id, next);
+      },
+      (error: unknown) => {
+        setBusy(false);
+        notify(`Marking ${episode.title} as ${next ? 'played' : 'unplayed'} did not work. ${errorText(error)}`);
+      },
+    );
+  };
+  return (
+    <div className="chip-pop episode-menu" ref={root}>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        disabled={busy}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Icon name="more" />
+      </button>
+      {open && (
+        <div className="sheet chip-menu" id={menuId} role="menu" aria-label={label}>
+          <button type="button" role="menuitem" onClick={() => mark(!played)}>
+            <b>{played ? 'Mark as unplayed' : 'Mark as played'}</b>
+            <small>{played ? 'It starts over from the beginning' : 'Shows it as heard to the end'}</small>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** One episode. The title plays it; with `showLink` the second line leads to its show. */
 function EpisodeRow({ episode, showLink = false }: { episode: PodcastEpisode; showLink?: boolean }) {
   const mobile = useBreakpoint() === 'mobile';
   const isCurrent = usePlayer((s) => s.currentId === episode.id);
   const playing = usePlayer((s) => s.currentId === episode.id && s.playing);
+  const at = useEpisodeProgress(episode);
+  const played = at?.played ?? false;
   const start = () =>
     isCurrent ? player.toggle() : player.play({ kind: 'episode', id: episode.id, label: episode.showTitle || 'Podcast', durationMs: episode.durationMs });
   // The progress column is dropped on a phone; what it says moves into the second line.
-  const facts = [episode.date, episode.length, mobile ? episode.progressLabel : undefined].filter(Boolean).join(' · ');
+  const facts = [episode.date, episode.length].filter(Boolean).join(' · ');
+  const status = at && (
+    <span className={`episode-status${played ? ' is-played' : ''}`}>
+      {played && <Icon name="check" size={14} />}
+      {at.label}
+    </span>
+  );
   return (
-    <div className={`row${isCurrent ? ' is-current' : ''}`}>
+    <div className={`row${isCurrent ? ' is-current' : ''}${played ? ' is-played' : ''}`}>
       <Cover id={episode.cover} size={56} radius={12} />
       <div className="row-text">
-        <button type="button" className="row-hit" aria-label={`${playing ? 'Pause' : 'Play'} ${episode.title}`} aria-current={isCurrent ? 'true' : undefined} onClick={start}>
+        <button
+          type="button"
+          className="row-hit"
+          aria-label={`${playing ? 'Pause' : 'Play'} ${episode.title}${at ? `, ${at.label}` : ''}`}
+          aria-current={isCurrent ? 'true' : undefined}
+          onClick={start}
+        >
           {episode.title}
         </button>
         <small>
@@ -72,15 +190,18 @@ function EpisodeRow({ episode, showLink = false }: { episode: PodcastEpisode; sh
           )}
           {facts}
         </small>
-      </div>
-      <div className="episode-progress">
-        {episode.progressLabel !== undefined && (
-          <>
-            {episode.progressLabel}
-            <div className="bar" style={{ '--pct': `${(episode.progress ?? 0) * 100}%` } as CSSProperties} />
-          </>
+        {mobile && at && (
+          <div className="episode-line">
+            {status}
+            {!played && <div className="bar" style={{ '--pct': `${at.fraction * 100}%` } as CSSProperties} />}
+          </div>
         )}
       </div>
+      <div className="episode-progress">
+        {status}
+        {at && !played && <div className="bar" style={{ '--pct': `${at.fraction * 100}%` } as CSSProperties} />}
+      </div>
+      <EpisodeMenu episode={episode} played={played} />
       <button type="button" className="round-play" style={{ width: 40, height: 40 }} tabIndex={-1} aria-hidden="true" onClick={start}>
         <Icon name={playing ? 'pause' : 'play'} size={20} />
       </button>

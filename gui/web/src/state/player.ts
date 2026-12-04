@@ -5,6 +5,7 @@
 import { useSyncExternalStore } from 'react';
 import { isMock } from '../api/config';
 import { getTrack } from '../data/catalog';
+import { skipTarget } from '../data/format';
 import type { EqPreset, OutputDevice, Track } from '../data/types';
 import { getOutputMode, getOutputNote, rememberedOutput, setOutputMode, subscribeOutput } from './output';
 import type { OutputMode } from './output';
@@ -130,6 +131,20 @@ export function useDuration(): number {
   const id = usePlayer((s) => s.currentId);
   const reported = usePlayer((s) => s.duration);
   return reported > 0 ? reported : getTrack(id).duration;
+}
+
+/** A podcast episode is loaded: the transport offers skips of a few seconds instead of shuffle and repeat. */
+export function useIsEpisode(): boolean {
+  const id = usePlayer((s) => s.currentId);
+  return id !== '' && getTrack(id).kind === 'episode';
+}
+
+/** Moves `seconds` back (negative) or forward in what plays, through the ordinary seek. */
+export function skipBy(seconds: number): void {
+  const s = store.get();
+  if (!s.currentId) return;
+  const duration = s.duration > 0 ? s.duration : getTrack(s.currentId).duration;
+  player.seek(skipTarget(s.position, seconds, duration));
 }
 
 export function useIsKept(id: string): boolean {

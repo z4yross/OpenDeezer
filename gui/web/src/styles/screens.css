@@ -1214,9 +1214,49 @@
 }
 
 .episodes .row {
-  grid-template-columns: 56px minmax(0, 1fr) 150px 44px;
+  grid-template-columns: 56px minmax(0, 1fr) 150px 32px 44px;
   gap: 16px;
   padding: 10px 6px;
+}
+
+/* A heard episode steps back: its title dims, a check says why. */
+.episodes .row.is-played .row-hit {
+  color: var(--text-dim);
+}
+
+.episode-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.episode-status.is-played {
+  color: var(--text-dim);
+}
+
+.episode-status .icon {
+  flex: none;
+}
+
+/* On a phone the progress column is gone: its status and a thin bar get a line of their own. */
+.episode-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 3px;
+  font-size: var(--fs-small);
+}
+
+.episode-line .bar {
+  flex: 0 1 110px;
+  height: 3px;
+  margin-top: 0;
+}
+
+.episode-menu .chip-menu {
+  min-width: 220px;
+  text-align: left;
 }
 
 .episodes .row-hit {
@@ -1569,11 +1609,6 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .episodes .row {
-    grid-template-columns: 56px minmax(0, 1fr) 44px;
-  }
-
-  .episode-progress,
   .download-size {
     display: none;
   }
@@ -1588,6 +1623,16 @@
 }
 
 /* ---------- mobile, as in the 390px sketches ---------- */
+
+/* The same breakpoint the row itself reads (Podcasts.tsx): its status moves into the second line. */
+.app[data-bp='mobile'] .episodes .row {
+  grid-template-columns: 56px minmax(0, 1fr) 28px 44px;
+  gap: 12px;
+}
+
+.app[data-bp='mobile'] .episode-progress {
+  display: none;
+}
 
 .app[data-bp='mobile'] h2 {
   font-size: var(--fs-h2);

@@ -39,14 +39,55 @@ export function formatDay(value: string): string {
 }
 
 /**
+ * When an episode counts as heard to the end: what is left is at most 5% of
+ * its length, and never more than three minutes (an outro, the credits, an
+ * ad). A 30 s clip is played at 28.5 s, an hour at 57 min, three hours at
+ * 2 h 57 min. The engine uses the same rule (internal/podmarks).
+ */
+export const LISTENED_FRACTION = 0.95;
+export const LISTENED_MAX_TAIL_MS = 180_000;
+
+export function isListened(durationMs: number, positionMs: number): boolean {
+  if (!(durationMs > 0) || !(positionMs > 0)) return false;
+  const tail = Math.min(durationMs * (1 - LISTENED_FRACTION), LISTENED_MAX_TAIL_MS);
+  return durationMs - positionMs <= tail + 1e-6;
+}
+
+/** Where a listener stands in an episode: a position in milliseconds and whether it was heard. */
+export interface EpisodeMark {
+  positionMs: number;
+  played: boolean;
+  /** Marked played or unplayed by hand on this machine: then it wins over Deezer's bookmark. */
+  override?: boolean;
+}
+
+/**
+ * Deezer's bookmark of an episode merged with the engine's own mark. A mark
+ * set by hand wins; otherwise the episode is played when either says so, and
+ * the position is the further of the two. Undefined when neither knows it.
+ */
+export function mergeEpisodeMark(deezer: EpisodeMark | undefined, local: EpisodeMark | undefined): EpisodeMark | undefined {
+  if (!local) return deezer && { positionMs: deezer.positionMs, played: deezer.played };
+  if (local.override || !deezer) return { positionMs: local.positionMs, played: local.played };
+  return { positionMs: Math.max(deezer.positionMs, local.positionMs), played: deezer.played || local.played };
+}
+
+/**
  * Where a listener is in an episode, as the row shows it. Nothing when the
  * episode was not started, or when its length is unknown and it is not played.
  */
 export function episodeProgress(durationMs: number, positionMs: number, played: boolean): { label: string; fraction: number } | null {
-  if (played) return { label: 'Played', fraction: 1 };
+  if (played || isListened(durationMs, positionMs)) return { label: 'Played', fraction: 1 };
   if (!(durationMs > 0) || !(positionMs > 0)) return null;
   const left = Math.max(0, durationMs - positionMs);
-  // Within the last half minute counts as heard to the end.
-  if (left < 30_000) return { label: 'Played', fraction: 1 };
   return { label: `${formatMinutes(Math.max(60, left / 1000))} left`, fraction: Math.min(1, positionMs / durationMs) };
+}
+
+/** How far the skip buttons of an episode move, in seconds. */
+export const EPISODE_SKIP_S = 10;
+
+/** Where a skip of `deltaSeconds` lands: never before the start, and short of the end so that it does not end the episode by itself. */
+export function skipTarget(position: number, deltaSeconds: number, duration: number): number {
+  const to = Math.max(0, position + deltaSeconds);
+  return duration > 0 ? Math.min(to, Math.max(0, duration - 1)) : to;
 }
