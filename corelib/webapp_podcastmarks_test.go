@@ -138,6 +138,47 @@ func TestPodMarksResumeMS(t *testing.T) {
 	}
 }
 
+// A local mark that is played, or set by hand, answers alone: the start
+// neither asks Deezer nor waits for it.
+func TestPodMarksResumeSkipsDeezerWhenTheMarkDecides(t *testing.T) {
+	config.SetBaseDir(t.TempDir())
+	t.Cleanup(func() { config.SetBaseDir("") })
+	prevUser, prevFetch := podMarksUserID, podBookmarksFetch
+	t.Cleanup(func() {
+		podMarksUserID, podBookmarksFetch = prevUser, prevFetch
+		podBookmarksMu.Lock()
+		podBookmarksUser, podBookmarks = "", nil
+		podBookmarksMu.Unlock()
+	})
+	podMarksUserID = func(*deezer.Client) string { return "779" }
+	asked := 0
+	podBookmarksFetch = func(*deezer.Client) ([]deezer.EpisodeProgress, error) {
+		asked++
+		time.Sleep(podBookmarksWait) // a slow Deezer
+		return nil, errors.New("slow")
+	}
+	c := &deezer.Client{}
+	st := podMarksStore(c)
+	_ = st.Record("20", 3_590_000, 3_600_000) // heard to the end here
+	_ = st.Record("21", 900_000, 3_600_000)
+	_ = st.SetPlayed("21", false) // unplayed by hand
+	_ = st.Record("22", 900_000, 3_600_000)
+	_ = st.SetPlayed("22", true) // played by hand
+
+	start := time.Now()
+	for _, id := range []string{"20", "21", "22"} {
+		if got := podMarksResumeMS(c, id, 3_600_000); got != 0 {
+			t.Errorf("resume %s: %d, want 0", id, got)
+		}
+	}
+	if asked != 0 {
+		t.Errorf("Deezer was asked %d times", asked)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("waited %v", d)
+	}
+}
+
 func TestPodBookmarkWaitIsBounded(t *testing.T) {
 	prevUser, prevFetch := podMarksUserID, podBookmarksFetch
 	release := make(chan struct{})

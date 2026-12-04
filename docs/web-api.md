@@ -524,11 +524,14 @@ merged above, 5 s early for context. It starts from the beginning when it is
 played, marked unplayed, never started or left within its first 10 s.
 Deezer's bookmarks are read while the stream resolves (kept two minutes, and
 handed over by `GET /api/podcasts/progress`); if Deezer does not answer
-within 2.5 s, the mark of this machine alone decides. The resume is a seek
+within 2.5 s, the mark of this machine alone decides. Deezer is not asked at
+all when that mark is played or was set by hand. The resume is a seek
 before the first sample. On an MP3 still downloading, a seek no longer waits
 for the whole file: it estimates the byte from the stream's bitrate (or its
 Xing/Info header), finds a frame boundary that the next two frames confirm,
-and waits only for the bytes there (`internal/audio/mp3seek.go`). Once the
+and waits only for the bytes there (`internal/audio/mp3seek.go`). It decodes
+and drops enough frames before the target to rebuild the bit reservoir (4 at
+128 kbps, 8 at 32 kbps, at most 32), so the first audio is clean. Once the
 download is complete, seeks use the exact frame index as before.
 
 ### History (machine-local listening log)

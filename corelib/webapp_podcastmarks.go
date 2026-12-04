@@ -258,8 +258,11 @@ func podMarksResumeMS(c *deezer.Client, id string, durationMS int64) int64 {
 			durationMS = m.DurationMS
 		}
 	}
+	// A mark set by hand, or one that says played, decides alone (the episode
+	// starts from the beginning either way when it is played): Deezer is not
+	// asked, and the start does not wait for it.
 	var dz *podmarks.Where
-	if local == nil || !local.Override {
+	if local == nil || (!local.Override && !local.Played) {
 		dz = podBookmark(c, id)
 	}
 	w, ok := podmarks.Merge(dz, local)
