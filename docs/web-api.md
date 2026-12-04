@@ -486,8 +486,12 @@ position back would use the GraphQL mutations `bookmarkPodcastEpisode`
 When a podcast episode has a matching video on YouTube, the web UI plays it
 with YouTube's embedded player instead of Deezer's audio. The engine finds
 the video with the YouTube Data API v3 and the owner's API key; the UI embeds
-`https://www.youtube.com/embed/<videoId>` and drives it with the IFrame
-Player API. Nothing is downloaded from YouTube.
+`https://www.youtube.com/embed/<videoId>` and drives it with postMessage
+(the widget protocol of the embed, `enablejsapi=1`). YouTube's IFrame API
+script is not loaded: no third-party script runs in the app's own page,
+which holds the host's rights over this API. Messages are taken only from
+the origin `https://www.youtube.com` and from that one iframe. Nothing is
+downloaded from YouTube.
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
@@ -551,13 +555,28 @@ EpisodeVideo = {"episodeId","configured":bool,"videoId":"" | "<11 chars>",
   route. If YouTube refuses to play the video (player errors 2, 5, 100, 101,
   150, 153), the UI plays Deezer's audio instead with a short notice; for
   100, 101 and 150 it also sets `useAudio`.
+- **No engine audio under the video.** The engine's reports are held back
+  while the video plays. One that says it plays within 3 s of the UI's
+  pause, before any report showed it paused, is taken for a report from
+  before the pause: the pause is sent again (at most once a second). A
+  later one is a play from elsewhere (a joined phone, Connect, the media
+  keys): the video closes and the engine's playback shows again, with a
+  notice.
 - **Headers.** The UI's own pages keep `X-Frame-Options: DENY`,
   `Content-Security-Policy: frame-ancestors 'none'` and
   `Referrer-Policy: no-referrer`. None of these restrict what the page
-  itself frames or loads, so the YouTube iframe and
-  `https://www.youtube.com/iframe_api` need no header change. The iframe is
-  given `referrerpolicy="strict-origin-when-cross-origin"`: YouTube refuses
-  an embed that arrives with no referrer (error 153).
+  itself frames, so the YouTube iframe needs no header change. The iframe is
+  given `referrerpolicy="strict-origin-when-cross-origin"` (YouTube refuses
+  an embed that arrives with no referrer, error 153) and
+  `sandbox="allow-scripts allow-same-origin allow-presentation"`: without
+  `allow-popups`, a link of the player cannot open a window of the app's
+  signed-in profile (the desktop window, through Wails, has no new-window
+  handler of its own). "Open on YouTube" opens the video in the system
+  browser instead. The UI sets no `script-src` policy: its `index.html` has
+  an inline start-up script, and the desktop and Android shells add scripts
+  of their own, so a policy would need per-build hashes and could not be
+  checked on every shell here; with no third-party script in the page, what
+  it would guard against is gone.
 - **YouTube Premium.** The embed is `youtube.com`, not
   `youtube-nocookie.com`, so it sees the Google session of the web profile it
   runs in. `POST /api/podcasts/video/youtube-sign-in` opens Google's sign-in
@@ -567,9 +586,12 @@ EpisodeVideo = {"episodeId","configured":bool,"videoId":"" | "<11 chars>",
   typed into Google's page; the window reads cookie names only, to see
   `LOGIN_INFO` on `youtube.com`, and closes. Nothing is deleted afterwards:
   the session stays in the profile, and the embedded players play with the
-  account (no ads with Premium). Only https pages of `youtube.com` and of
-  Google's sign-in hosts (`google.com`, `google.<cc>`, `google.co.<cc>`,
-  `google.com.<cc>`) may load in that window. The Android app and a browser
+  account (no ads with Premium). Only https pages of these hosts may load in
+  that window: `accounts.google.com`, `myaccount.google.com`,
+  `consent.google.com`, `google.com`, `www.google.com`,
+  `accounts.youtube.com`, `consent.youtube.com`, `youtube.com`,
+  `www.youtube.com`, `m.youtube.com`; any other is refused and logged
+  (host only). Downloads are refused in it, as in the Deezer sign-in window. The Android app and a browser
   have no such window: there the player is signed in only if that browser
   is, and ads may show.
 
