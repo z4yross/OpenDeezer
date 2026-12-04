@@ -8,6 +8,7 @@ import type { PanelTab } from './components/panels';
 import { Dock, MiniPlayer, MobileBar, MobileHeader, SEARCH_INPUT_ID, ShellContext, TopBar, parentOf } from './components/shell';
 import { InviteDialog } from './components/Invite';
 import { Notice } from './components/states';
+import { VideoStage } from './components/VideoStage';
 import { WindowChrome } from './components/WindowChrome';
 import { IDLE_INKS } from './cover/inks';
 import { useSettledInks } from './cover/sample';
@@ -312,6 +313,7 @@ export function App() {
       </div>
       <WindowChrome controls={bp === 'mobile'} />
       <InviteDialog />
+      <VideoStage />
       <Notice />
     </ShellContext.Provider>
   );
