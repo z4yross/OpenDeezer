@@ -123,6 +123,9 @@ function Frame({ videoId }: { videoId: string }) {
     iframe.title = 'YouTube video player';
     iframe.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
     iframe.allowFullscreen = true;
+    // No pop-ups: a link of the player (its logo, "Watch on YouTube") would open a window of the app's own,
+    // signed-in web profile with nothing to keep it in check. The episode bar opens YouTube in the system browser.
+    iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
     // The app's pages send no referrer; YouTube's embed needs the origin.
     iframe.referrerPolicy = 'strict-origin-when-cross-origin';
     iframe.src = embedUrl(videoId, window.location.origin);

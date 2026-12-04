@@ -8,6 +8,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { FormEvent } from 'react';
 import { errorText } from '../api/client';
+import { openExternal } from '../desktop/shell';
 import { notify } from '../state/notice';
 import { useCurrentTrack, usePlayer } from '../state/player';
 import { useIsDevice } from '../state/session';
@@ -63,6 +64,9 @@ export function EpisodeVideoBar() {
           </span>
           <button type="button" className="chip" onClick={() => void video.useAudio()}>
             Play Deezer's audio instead
+          </button>
+          <button type="button" className="chip" onClick={() => openExternal(`https://www.youtube.com/watch?v=${encodeURIComponent(view.videoId)}`)}>
+            Open on YouTube
           </button>
         </>
       ) : canOfferVideo(match) ? (
