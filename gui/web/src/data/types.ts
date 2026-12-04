@@ -177,6 +177,8 @@ export interface PodcastEpisode {
   progress?: number;
   /** Heard to the end, or marked played. */
   played?: boolean;
+  /** When this copy was loaded (ms since the epoch): a mark set by hand later is newer than what it says. */
+  loadedAt?: number;
 }
 
 export interface DownloadItem {

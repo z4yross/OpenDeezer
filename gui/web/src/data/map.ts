@@ -107,5 +107,6 @@ export function toEpisode(e: ApiEpisode, show?: PodcastShow, progress?: ApiEpiso
     progressLabel: at?.label,
     progress: at?.fraction,
     played: at?.fraction === 1,
+    loadedAt: Date.now(),
   };
 }

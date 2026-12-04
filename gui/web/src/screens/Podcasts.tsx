@@ -15,6 +15,7 @@ import { AlbumSkeleton, PodcastsSkeleton } from '../components/Skeleton';
 import { Empty, Loaded } from '../components/states';
 import { notify } from '../state/notice';
 import { player, usePlayer } from '../state/player';
+import { useIsDevice } from '../state/session';
 import { NotFound } from './Album';
 
 /** Chart entries shown before "Show all". */
@@ -43,21 +44,25 @@ function ShowTiles({ shows }: { shows: PodcastShow[] }) {
 }
 
 /**
- * Episodes marked played or unplayed from a row's menu while the page is open.
- * Kept past the page: the copy shown while a list loads again was fetched
- * before the press, and the same episode can be on two lists.
+ * Episodes marked played or unplayed from a row's menu, and when. Kept past
+ * the page: the copy shown while a list loads again was fetched before the
+ * press, and the same episode can be on two lists. A mark only speaks for
+ * copies loaded before it; a copy loaded since carries the engine's own
+ * record, which has the mark and anything heard after it. An account change
+ * reloads the page (state/session.ts), which empties this.
  */
-const markedPlayed = new Map<string, boolean>();
+const markedPlayed = new Map<string, { played: boolean; at: number }>();
 const markListeners = new Set<() => void>();
 let markVersion = 0;
 
 function setMarked(id: string, played: boolean): void {
-  markedPlayed.set(id, played);
+  markedPlayed.set(id, { played, at: Date.now() });
   markVersion++;
   markListeners.forEach((listener) => listener());
 }
 
-function useMarked(id: string): boolean | undefined {
+/** The mark set by hand that is newer than this copy of the episode, if any. */
+function useMarked(episode: PodcastEpisode): boolean | undefined {
   useSyncExternalStore(
     (listener) => {
       markListeners.add(listener);
@@ -65,12 +70,13 @@ function useMarked(id: string): boolean | undefined {
     },
     () => markVersion,
   );
-  return markedPlayed.get(id);
+  const mark = markedPlayed.get(episode.id);
+  return mark && (episode.loadedAt ?? 0) <= mark.at ? mark.played : undefined;
 }
 
 /** What the row says about where the listener is: "Played", "31 min left", or nothing. */
 function useEpisodeProgress(episode: PodcastEpisode): { label: string; fraction: number; played: boolean } | null {
-  const marked = useMarked(episode.id);
+  const marked = useMarked(episode);
   // While it plays, the row follows the player, a minute at a time.
   const liveMinute = usePlayer((s) => (s.currentId === episode.id && s.position > 0 ? Math.floor(s.position / 60) : -1));
   const played = marked ?? episode.played ?? false;
@@ -86,8 +92,12 @@ function useEpisodeProgress(episode: PodcastEpisode): { label: string; fraction:
   return { label: episode.progressLabel, fraction: episode.progress ?? 0, played: false };
 }
 
-/** The row's "more" button: mark the episode played or unplayed. */
+/** The row's "more" button: mark the episode played or unplayed. The computer's alone: a joined device has none. */
 function EpisodeMenu({ episode, played }: { episode: PodcastEpisode; played: boolean }) {
+  return useIsDevice() ? null : <EpisodeMenuControl episode={episode} played={played} />;
+}
+
+function EpisodeMenuControl({ episode, played }: { episode: PodcastEpisode; played: boolean }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);

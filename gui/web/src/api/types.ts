@@ -98,8 +98,6 @@ export interface ApiEpisodeMark {
   played: boolean;
   /** Marked played or unplayed by hand: wins over Deezer's bookmark. */
   override: boolean;
-  /** Unix milliseconds. */
-  updatedAt: number;
 }
 
 export interface ApiAccount {

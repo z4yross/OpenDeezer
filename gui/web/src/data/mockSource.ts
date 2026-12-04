@@ -90,7 +90,7 @@ podcastEpisodes.forEach((episode) =>
 function withProgress(episode: PodcastEpisode): PodcastEpisode {
   const where = podcastPositions[episode.id];
   const at = where ? episodeProgress(episode.durationMs ?? 0, where.positionMs, where.played) : null;
-  return { ...episode, progressLabel: at?.label, progress: at?.fraction, played: at?.fraction === 1 };
+  return { ...episode, progressLabel: at?.label, progress: at?.fraction, played: at?.fraction === 1, loadedAt: Date.now() };
 }
 
 export const mockSource: DataSource = {
