@@ -95,6 +95,9 @@ test('embed-blocked and missing videos fall back; other errors do not', () => {
   assert.equal(watchedToTheEnd(570, 600), true);
   assert.equal(watchedToTheEnd(560, 600), false);
   assert.equal(watchedToTheEnd(10, 0), false);
+  // Long episodes: at most 3 minutes left, not 5 %.
+  assert.equal(watchedToTheEnd(3 * 3600 - 180, 3 * 3600), true);
+  assert.equal(watchedToTheEnd(3 * 3600 - 181, 3 * 3600), false);
 });
 
 test('embedUrl uses youtube.com with the JS API and the page origin', () => {
@@ -152,7 +155,7 @@ test('transport drives the video while it plays', async () => {
   assert.equal(store.position, 42.25);
 });
 
-test('the episode is marked listened at the end or at 95 %, once, and never before', async () => {
+test('the episode is marked listened at the end or with 5 % (at most 3 min) left, once, and never before', async () => {
   const { sw, log } = world({ e1: match() });
   await sw.start(ref);
   const { c, at } = fakeController();

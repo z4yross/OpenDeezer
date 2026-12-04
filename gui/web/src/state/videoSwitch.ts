@@ -81,9 +81,12 @@ export function resumeAt(match: Pick<EpisodeVideo, 'resumeSec'>, duration: numbe
   return Math.max(0, saved - RESUME_BACK_SEC);
 }
 
-/** Watched enough to count as listened: the end, or 95 % of it. */
+/**
+ * Watched enough to count as listened: what is left is at most 5 % of the
+ * length, and at most 3 minutes (the rule of the listened marks, isListened).
+ */
 export function watchedToTheEnd(position: number, duration: number): boolean {
-  return duration > 0 && position >= duration * 0.95;
+  return duration > 0 && duration - position <= Math.min(duration * 0.05, 180);
 }
 
 /**

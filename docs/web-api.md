@@ -542,11 +542,11 @@ EpisodeVideo = {"episodeId","configured":bool,"videoId":"" | "<11 chars>",
   audio progress (neither is copied to the other): the UI saves it with
   `video-position` every 8 s of play, on pause and when the video closes,
   and `resumeSec` brings it back with the match; the video then starts 5 s
-  earlier (from the start when less than 10 s or 95 % of it was saved). The
+  earlier (from the start when less than 10 s was saved, or the end). The
   engine keeps positions per Deezer user in
   `youtube-positions-<user id>.json` in the config dir (at most 2000; a
   position saved for another video of the episode is not used). Watched to
-  the end (or 95 %), the position is forgotten and the UI marks the episode as played
+  the end (at most 5 % of it, and at most 3 minutes, left), the position is forgotten and the UI marks the episode as played
   with `PUT /api/podcasts/episodes/{id}/played` when the engine has that
   route. If YouTube refuses to play the video (player errors 2, 5, 100, 101,
   150, 153), the UI plays Deezer's audio instead with a short notice; for
