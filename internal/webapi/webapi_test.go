@@ -117,6 +117,7 @@ func (f *fakeEngine) PopularPodcasts() (any, error)       { return f.rec("Popula
 func (f *fakeEngine) LatestPodcastEpisodes() (any, error) { return f.rec("LatestPodcastEpisodes") }
 func (f *fakeEngine) PodcastProgress() (any, error)       { return f.rec("PodcastProgress") }
 func (f *fakeEngine) PodcastMarks() (any, error)          { return f.rec("PodcastMarks") }
+func (f *fakeEngine) PodcastNextUp() (any, error)         { return f.rec("PodcastNextUp") }
 func (f *fakeEngine) SetEpisodePlayed(id string, played bool) error {
 	return f.act("SetEpisodePlayed", id, played)
 }
@@ -688,6 +689,7 @@ func TestReadRoutes(t *testing.T) {
 		{"/api/podcasts/latest", "LatestPodcastEpisodes"},
 		{"/api/podcasts/progress", "PodcastProgress"},
 		{"/api/podcasts/marks", "PodcastMarks"},
+		{"/api/podcasts/next-up", "PodcastNextUp"},
 		{"/api/history", "HistoryRecent 50"},
 		{"/api/history?limit=5", "HistoryRecent 5"},
 		{"/api/history/stats?days=30", "HistoryStats 30"},

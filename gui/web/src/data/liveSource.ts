@@ -4,7 +4,7 @@
  * nothing here is made up to fill them.
  */
 import { ApiError, api } from '../api/client';
-import type { ApiEpisodeMark, ApiEpisodeProgress, ApiHistoryEntry, ApiHistoryStats } from '../api/types';
+import type { ApiEpisode, ApiEpisodeMark, ApiEpisodeProgress, ApiHistoryEntry, ApiHistoryStats } from '../api/types';
 import { player } from '../state/player';
 import { isDevice } from '../state/role';
 import { findAlbum, findPlaylist, putAlbum, putPlaylist, putTrack } from './catalog';
@@ -172,6 +172,8 @@ async function episodeWhere(signal: AbortSignal): Promise<EpisodeWhere> {
 
 const NOWHERE: EpisodeWhere = { progress: new Map(), marks: new Map() };
 
+const episode = (e: ApiEpisode, where: EpisodeWhere) => toEpisode(e, undefined, where.progress.get(e.id), where.marks.get(e.id));
+
 /* ---------- the source ---------- */
 
 export const liveSource: DataSource = {
@@ -303,6 +305,12 @@ export const liveSource: DataSource = {
       latest: latest && latest.filter((e) => e.title !== '').map((e) => toEpisode(e, undefined, where.progress.get(e.id), where.marks.get(e.id))),
       popular: popular && seen(popular.map(toShow)),
     };
+  },
+
+  async podcastNextUp(signal) {
+    // Slower than the rest of the screen (the engine reads each show's list), so it loads on its own.
+    const [next, where] = await Promise.all([optional(api.podcastNextUp(signal)), episodeWhere(signal)]);
+    return next && next.map((n) => ({ showId: n.podcastId, episode: episode(n.episode, where), state: n.state }));
   },
 
   async podcastShow(showId, signal) {

@@ -528,6 +528,7 @@ var apiRoutes = []struct {
 	{"GET", "/api/podcasts/latest", true, false},
 	{"GET", "/api/podcasts/progress", true, false},
 	{"GET", "/api/podcasts/marks", true, false},
+	{"GET", "/api/podcasts/next-up", true, false},
 	{"PUT", "/api/podcasts/episodes/1/played", false, false},
 	{"DELETE", "/api/podcasts/episodes/1/played", false, false},
 	{"PUT", "/api/library/tracks/1", false, false},

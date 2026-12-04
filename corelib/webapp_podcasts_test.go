@@ -23,6 +23,7 @@ func TestWebAPIPodcastRoutes(t *testing.T) {
 		{"GET", "/api/podcasts/latest"},
 		{"GET", "/api/podcasts/progress"},
 		{"GET", "/api/podcasts/marks"},
+		{"GET", "/api/podcasts/next-up"},
 		{"PUT", "/api/podcasts/episodes/1/played"},
 		{"DELETE", "/api/podcasts/episodes/1/played"},
 	} {

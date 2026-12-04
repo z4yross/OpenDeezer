@@ -48,9 +48,16 @@ func (c *Client) SearchPodcasts(query string) ([]Podcast, error) {
 // episodes. That is also empty for a show Deezer has disabled, the one case
 // seen so far: such a show has no episodes in any API.
 func (c *Client) PodcastEpisodes(podcastID string) ([]Episode, error) {
+	return c.PodcastEpisodesUntil(podcastID, maxTracks, nil)
+}
+
+// PodcastEpisodesUntil is PodcastEpisodes reading at most limit episodes,
+// newest first, and stopping after the page for which done (when not nil)
+// reports true. done sees every episode read so far.
+func (c *Client) PodcastEpisodesUntil(podcastID string, limit int, done func([]Episode) bool) ([]Episode, error) {
 	var out []Episode
 	total := 0
-	for index := 0; index < maxTracks; index += albumPageSize {
+	for index := 0; index < limit; index += albumPageSize {
 		b, err := c.restGet(fmt.Sprintf("/podcast/%s/episodes?limit=%d&index=%d", podcastID, albumPageSize, index))
 		if err != nil {
 			return nil, err
@@ -80,9 +87,12 @@ func (c *Client) PodcastEpisodes(podcastID string) ([]Episode, error) {
 				ReleaseDate: e.ReleaseDate, DurationMS: dur * 1000, ArtworkURL: e.PictureMedium,
 			})
 		}
-		if len(r.Data) < albumPageSize || r.Next == "" {
+		if len(r.Data) < albumPageSize || r.Next == "" || (done != nil && done(out)) {
 			break
 		}
+	}
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	if len(out) == 0 && total > 0 && c.LoggedIn() {
 		eps, err := c.podcastEpisodesPipe(podcastID)
@@ -90,6 +100,9 @@ func (c *Client) PodcastEpisodes(podcastID string) ([]Episode, error) {
 			// "Podcast does not exist" is Pipe's answer for a disabled show.
 			odlog.Debug("podcast %s: no episodes from the public API or from pipe", podcastID)
 			return []Episode{}, nil
+		}
+		if len(eps) > limit {
+			eps = eps[:limit]
 		}
 		return eps, nil
 	}

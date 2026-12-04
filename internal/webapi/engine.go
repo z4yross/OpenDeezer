@@ -499,7 +499,8 @@ type Engine interface {
 	// Podcast returns {"podcast":Podcast,"available":bool}, one show by id.
 	// PodcastMarks returns {"marks":[Mark]}, where this machine stands in
 	// episodes (internal/podmarks); SetEpisodePlayed marks one played or
-	// unplayed there, never on the Deezer account.
+	// unplayed there, never on the Deezer account. PodcastNextUp returns
+	// {"nextUp":[NextUp]}, the episode to go on with in each followed show.
 	FollowedPodcasts() (any, error)
 	Podcast(id string) (any, error)
 	SetPodcastFollowed(podcastID string, followed bool) error
@@ -508,6 +509,7 @@ type Engine interface {
 	PodcastProgress() (any, error)
 	PodcastMarks() (any, error)
 	SetEpisodePlayed(episodeID string, played bool) error
+	PodcastNextUp() (any, error)
 
 	// Local listening history.
 	HistoryRecent(limit int) (any, error)

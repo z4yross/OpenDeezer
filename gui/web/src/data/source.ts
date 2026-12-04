@@ -21,6 +21,7 @@ import type {
   SentStation,
   Track,
 } from './types';
+import type { NextUpState } from './nextUp';
 
 /** Demo data answers at once; the engine answers with a promise. */
 export type Load<T> = T | Promise<T>;
@@ -108,6 +109,13 @@ export interface PodcastsView {
   popular: PodcastShow[] | null;
 }
 
+/** The episode to go on with in one followed show. */
+export interface PodcastNextUp {
+  showId: string;
+  episode: PodcastEpisode;
+  state: NextUpState;
+}
+
 /** One show and its episodes. */
 export interface PodcastShowView {
   show: PodcastShow;
@@ -148,6 +156,8 @@ export interface DataSource {
   charts(tab: string, signal: AbortSignal): Load<ChartsView>;
   podcasts(signal: AbortSignal): Load<PodcastsView>;
   podcastShow(id: string, signal: AbortSignal): Load<PodcastShowView | null>;
+  /** For each followed show, the episode to go on with; null when that could not be loaded. */
+  podcastNextUp(signal: AbortSignal): Load<PodcastNextUp[] | null>;
   /** Follow or stop following a show. Rejects when it did not happen. */
   setPodcastFollowed(id: string, followed: boolean): Promise<void>;
   /** Mark an episode played, or unplayed (back to the start), on this machine. Rejects when it did not happen. */

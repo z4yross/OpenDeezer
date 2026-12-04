@@ -24,6 +24,7 @@ import type {
   ApiMix,
   ApiMixes,
   ApiPlayerState,
+  ApiPodcastNextUp,
   ApiPrivate,
   ApiSpotifyStatus,
   CreatedToken,
@@ -150,6 +151,8 @@ export const api = {
     list((await get<{ episodes: ApiEpisode[] | null }>('/podcasts/latest', signal)).episodes),
   podcastProgress: async (signal?: AbortSignal) =>
     list((await get<{ progress: ApiEpisodeProgress[] | null }>('/podcasts/progress', signal)).progress),
+  podcastNextUp: async (signal?: AbortSignal) =>
+    list((await get<{ nextUp: ApiPodcastNextUp[] | null }>('/podcasts/next-up', signal)).nextUp),
   podcastMarks: async (signal?: AbortSignal) =>
     list((await get<{ marks: ApiEpisodeMark[] | null }>('/podcasts/marks', signal)).marks),
   setEpisodePlayed: (episodeId: string, played: boolean) =>

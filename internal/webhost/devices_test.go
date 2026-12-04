@@ -73,6 +73,7 @@ var deviceMay = map[string]bool{
 	"GET /api/podcasts/latest":      true,
 	"GET /api/podcasts/progress":    true,
 	"GET /api/podcasts/marks":       true,
+	"GET /api/podcasts/next-up":     true,
 	"GET /api/lyrics/1":             true,
 	"GET /api/track/1":              true,
 	"GET /api/album/1/header":       true,

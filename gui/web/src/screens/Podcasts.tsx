@@ -1,7 +1,9 @@
 /** Podcasts: the shows the account follows, their newest episodes, the chart, and the page of one show. */
-import { useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties } from 'react';
 import { episodeProgress, plural } from '../data/format';
+import { nextUp, nextUpAction, nextUpNote } from '../data/nextUp';
+import type { NextUpState } from '../data/nextUp';
 import type { PodcastShowView, PodcastsView } from '../data/source';
 import type { PodcastEpisode, PodcastShow } from '../data/types';
 import { errorText } from '../api/client';
@@ -61,17 +63,41 @@ function setMarked(id: string, played: boolean): void {
   markListeners.forEach((listener) => listener());
 }
 
+const subscribeMarks = (listener: () => void) => {
+  markListeners.add(listener);
+  return () => {
+    markListeners.delete(listener);
+  };
+};
+
 /** The mark set by hand that is newer than this copy of the episode, if any. */
-function useMarked(episode: PodcastEpisode): boolean | undefined {
-  useSyncExternalStore(
-    (listener) => {
-      markListeners.add(listener);
-      return () => markListeners.delete(listener);
-    },
-    () => markVersion,
-  );
+function markedOf(episode: PodcastEpisode): boolean | undefined {
   const mark = markedPlayed.get(episode.id);
   return mark && (episode.loadedAt ?? 0) <= mark.at ? mark.played : undefined;
+}
+
+function useMarked(episode: PodcastEpisode): boolean | undefined {
+  useSyncExternalStore(subscribeMarks, () => markVersion);
+  return markedOf(episode);
+}
+
+/** The episodes with the marks set by hand since they were loaded: what next-up reads. */
+function useWithMarks(episodes: PodcastEpisode[]): PodcastEpisode[] {
+  const version = useSyncExternalStore(subscribeMarks, () => markVersion);
+  return useMemo(
+    () =>
+      episodes.map((episode) => {
+        const marked = markedOf(episode);
+        return marked === undefined ? episode : { ...episode, played: marked, progress: marked ? 1 : 0 };
+      }),
+    [episodes, version],
+  );
+}
+
+/** Starts an episode, or pauses and resumes it when it is the one loaded. */
+function playEpisode(episode: PodcastEpisode, label: string): void {
+  if (player.getState().currentId === episode.id) player.toggle();
+  else player.play({ kind: 'episode', id: episode.id, label, durationMs: episode.durationMs });
 }
 
 /** What the row says about where the listener is: "Played", "31 min left", or nothing. */
@@ -145,17 +171,20 @@ function EpisodeMenuControl({ episode, played }: { episode: PodcastEpisode; play
   );
 }
 
-/** One episode. The title plays it; with `showLink` the second line leads to its show. */
-function EpisodeRow({ episode, showLink = false }: { episode: PodcastEpisode; showLink?: boolean }) {
+/**
+ * One episode. The title plays it; with `showLink` the second line leads to
+ * its show. With `next` it is a followed show's next-up: the second line says
+ * why it is the one, and the play button names what it does.
+ */
+function EpisodeRow({ episode, showLink = false, next }: { episode: PodcastEpisode; showLink?: boolean; next?: NextUpState }) {
   const mobile = useBreakpoint() === 'mobile';
   const isCurrent = usePlayer((s) => s.currentId === episode.id);
   const playing = usePlayer((s) => s.currentId === episode.id && s.playing);
   const at = useEpisodeProgress(episode);
   const played = at?.played ?? false;
-  const start = () =>
-    isCurrent ? player.toggle() : player.play({ kind: 'episode', id: episode.id, label: episode.showTitle || 'Podcast', durationMs: episode.durationMs });
+  const start = () => playEpisode(episode, episode.showTitle || 'Podcast');
   // The progress column is dropped on a phone; what it says moves into the second line.
-  const facts = [episode.date, episode.length].filter(Boolean).join(' · ');
+  const facts = [next && nextUpNote(next), episode.date, episode.length].filter(Boolean).join(' · ');
   const status = at && (
     <span className={`episode-status${played ? ' is-played' : ''}`}>
       {played && <Icon name="check" size={14} />}
@@ -169,7 +198,7 @@ function EpisodeRow({ episode, showLink = false }: { episode: PodcastEpisode; sh
         <button
           type="button"
           className="row-hit"
-          aria-label={`${playing ? 'Pause' : 'Play'} ${episode.title}${at ? `, ${at.label}` : ''}`}
+          aria-label={`${playing ? 'Pause' : next ? nextUpAction(next) : 'Play'} ${episode.title}${at ? `, ${at.label}` : ''}`}
           aria-current={isCurrent ? 'true' : undefined}
           onClick={start}
         >
@@ -202,9 +231,16 @@ function EpisodeRow({ episode, showLink = false }: { episode: PodcastEpisode; sh
         {at && !played && <div className="bar" style={{ '--pct': `${at.fraction * 100}%` } as CSSProperties} />}
       </div>
       <EpisodeMenu episode={episode} played={played} />
-      <button type="button" className="round-play" style={{ width: 40, height: 40 }} tabIndex={-1} aria-hidden="true" onClick={start}>
-        <Icon name={playing ? 'pause' : 'play'} size={20} />
-      </button>
+      {next && !mobile ? (
+        <button type="button" className="pill is-primary next-up-play" tabIndex={-1} aria-hidden="true" onClick={start}>
+          <Icon name={playing ? 'pause' : 'play'} size={18} />
+          {playing ? 'Pause' : nextUpAction(next)}
+        </button>
+      ) : (
+        <button type="button" className="round-play" style={{ width: 40, height: 40 }} tabIndex={-1} aria-hidden="true" onClick={start}>
+          <Icon name={playing ? 'pause' : 'play'} size={20} />
+        </button>
+      )}
     </div>
   );
 }
@@ -222,6 +258,31 @@ function Overview() {
   );
 }
 
+/**
+ * The followed shows, each with the episode to go on with: the one left half
+ * heard, the next after the last one heard, the newest when nothing was heard,
+ * or the newest again while a new one is awaited. Until that is known (or when
+ * it cannot be), the shows are tiles; a show without a next-up stays a tile.
+ */
+function FollowedShows({ shows }: { shows: PodcastShow[] }) {
+  const next = useResource('podcasts:next-up', (signal) => source.podcastNextUp(signal));
+  const list = next.status === 'ready' ? next.data : null;
+  if (!list || list.length === 0) return <ShowTiles shows={shows} />;
+  const byShow = new Map(list.map((n) => [n.showId, n]));
+  const without = shows.filter((show) => !byShow.has(show.id));
+  return (
+    <>
+      <div className="episodes next-up">
+        {shows.map((show) => {
+          const n = byShow.get(show.id);
+          return n && <EpisodeRow key={show.id} episode={{ ...n.episode, showTitle: show.title, showId: show.id }} showLink next={n.state} />;
+        })}
+      </div>
+      {without.length > 0 && <ShowTiles shows={without} />}
+    </>
+  );
+}
+
 function OverviewLists({ view }: { view: PodcastsView }) {
   const [allPopular, setAllPopular] = useState(false);
   const { followed, latest, popular } = view;
@@ -235,7 +296,7 @@ function OverviewLists({ view }: { view: PodcastsView }) {
         ) : followed.length === 0 ? (
           <Empty>You follow no shows yet. Open one from Popular below, or find one with the search field, and press Follow.</Empty>
         ) : (
-          <ShowTiles shows={followed} />
+          <FollowedShows shows={followed} />
         )}
       </section>
 
@@ -302,7 +363,10 @@ function ShowPage({ view }: { view: PodcastShowView }) {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const followed = pressed ?? view.followed;
-  const latest = episodes[0];
+  // The primary action goes on with the show (data/nextUp.ts), not always its newest episode.
+  const pick = nextUp(useWithMarks(episodes));
+  const nextId = useId();
+  const nextPlaying = usePlayer((s) => pick !== null && s.currentId === pick.episode.id && s.playing);
   const about = show.description?.trim() ?? '';
   const long = about.length > ABOUT_FOLD;
 
@@ -326,11 +390,12 @@ function ShowPage({ view }: { view: PodcastShowView }) {
       <button
         type="button"
         className="pill is-primary"
-        disabled={!latest}
-        onClick={() => latest && player.play({ kind: 'episode', id: latest.id, label: show.title, durationMs: latest.durationMs })}
+        disabled={!pick}
+        aria-describedby={pick ? nextId : undefined}
+        onClick={() => pick && playEpisode(pick.episode, show.title)}
       >
-        <Icon name="play" size={18} />
-        Play latest
+        <Icon name={nextPlaying ? 'pause' : 'play'} size={18} />
+        {nextPlaying ? 'Pause' : pick ? nextUpAction(pick.state) : 'Play latest'}
       </button>
       {followed !== undefined && (
         <button type="button" className="pill" aria-pressed={followed} disabled={busy} onClick={() => setFollowed(!followed)}>
@@ -339,6 +404,17 @@ function ShowPage({ view }: { view: PodcastShowView }) {
         </button>
       )}
     </div>
+  );
+  // Which episode the primary button starts, and why that one.
+  const note = pick && (
+    <p className="next-up-note" id={nextId}>
+      {nextUpNote(pick.state)}
+      {pick.state !== 'waiting' && (
+        <>
+          : <b>{pick.episode.title}</b>
+        </>
+      )}
+    </p>
   );
 
   const description = about !== '' && (
@@ -360,10 +436,12 @@ function ShowPage({ view }: { view: PodcastShowView }) {
           <h1>{show.title}</h1>
           <div className="album-meta">{['Podcast', episodes.length > 0 ? plural(episodes.length, 'episode') : ''].filter(Boolean).join(' · ')}</div>
           {!mobile && actions}
+          {!mobile && note}
           {!mobile && description}
         </div>
       </div>
       {mobile && actions}
+      {mobile && note}
       {mobile && description}
       {episodes.length === 0 ? (
         <Empty>No episodes are available for this show right now.</Empty>
