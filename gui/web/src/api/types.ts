@@ -73,6 +73,8 @@ export interface ApiPodcast {
   episodeCount: number;
   /** Set (and only then sent) for a show Deezer has disabled: it has no episodes. */
   unavailable?: boolean;
+  /** Followers on Deezer; sent when Deezer gives it (search does). A popularity figure: ranks search results, never shown. */
+  nbFans?: number;
 }
 
 /** GET /api/podcast/{id}. */

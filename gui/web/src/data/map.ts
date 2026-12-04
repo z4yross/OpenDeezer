@@ -58,9 +58,9 @@ export function toAlbum(a: ApiAlbum): Album {
   });
 }
 
-/** `nbFans` is a popularity figure and is left behind on purpose. */
+/** `nbFans` is a popularity figure: kept as `fans` to rank search results, never shown. */
 export function toArtist(a: ApiArtist): Artist {
-  return putArtist({ id: a.id, name: a.name, cover: a.artworkUrl, closeTo: [] });
+  return putArtist({ id: a.id, name: a.name, cover: a.artworkUrl, closeTo: [], fans: a.nbFans > 0 ? a.nbFans : undefined });
 }
 
 export function toPlaylist(p: ApiPlaylist): Playlist {
@@ -84,6 +84,7 @@ export function toShow(p: ApiPodcast): PodcastShow {
     status: p.unavailable ? 'No longer on Deezer' : p.episodeCount > 0 ? plural(p.episodeCount, 'episode') : 'Podcast',
     link: `/podcasts/${encodeURIComponent(p.id)}`,
     description: p.description || undefined,
+    fans: p.nbFans && p.nbFans > 0 ? p.nbFans : undefined,
     ...(p.unavailable ? { unavailable: true } : {}),
   };
 }

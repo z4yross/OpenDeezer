@@ -53,6 +53,12 @@ func TestGoldenWireCompatibility(t *testing.T) {
 			wantKeys: []string{"artworkUrl", "id", "name", "nbFans"},
 		},
 		{
+			name:     "podcast with fans",
+			value:    FromPodcast(deezer.Podcast{ID: "podcast-2", Name: "Fan Cast", ArtworkURL: "https://img.example/p2.jpg", EpisodeCount: 3, Fans: 42}),
+			wantJSON: `{"id":"podcast-2","name":"Fan Cast","description":"","artworkUrl":"https://img.example/p2.jpg","episodeCount":3,"nbFans":42}`,
+			wantKeys: []string{"artworkUrl", "description", "episodeCount", "id", "name", "nbFans"},
+		},
+		{
 			name:     "podcast",
 			value:    FromPodcast(deezer.Podcast{ID: "podcast-1", Name: "Wire Cast", Description: "A show", ArtworkURL: "https://img.example/podcast.jpg", EpisodeCount: 7}),
 			wantJSON: `{"id":"podcast-1","name":"Wire Cast","description":"A show","artworkUrl":"https://img.example/podcast.jpg","episodeCount":7}`,

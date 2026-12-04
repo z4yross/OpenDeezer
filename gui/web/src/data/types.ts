@@ -23,6 +23,8 @@ export interface Artist {
   plays?: number;
   firstHeard?: string;
   closeTo: string[];
+  /** Deezer followers, when the engine says. Only ranks search results; never shown. */
+  fans?: number;
 }
 
 export interface Album {
@@ -158,6 +160,8 @@ export interface PodcastShow {
   description?: string;
   /** Deezer has disabled the show: it has no episodes any more. */
   unavailable?: boolean;
+  /** Deezer followers, when the list says (search does). Only ranks search results; never shown. */
+  fans?: number;
 }
 
 export interface PodcastEpisode {

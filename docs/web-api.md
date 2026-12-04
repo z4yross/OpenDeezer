@@ -210,7 +210,8 @@ Album    {"id","name","artists":[{"id","name"}],"artworkUrl"}
 Artist   {"id","name","artworkUrl","nbFans"}
 Playlist {"id","name","owner","trackCount","artworkUrl"}
 Podcast  {"id","name","description","artworkUrl","episodeCount",
-          "unavailable"}   // true for a show Deezer has disabled; omitted otherwise
+          "unavailable",  // true for a show Deezer has disabled; omitted otherwise
+          "nbFans"}       // Deezer followers when known (search); omitted otherwise; ranks search, never shown
 Episode  {"id","title","description","artworkUrl","durationMs","releaseDate","podcastName",
           "podcastId"}   // podcastId only where the source names the show (latest, progress)
 ```
@@ -340,7 +341,7 @@ WebLoginStatus {
 | GET | `/api/flow` | `{"tracks":[Track]}`, without what is on the [Not for me list](#not-for-me-list-blocklist) |
 | GET | `/api/charts` | `{"tracks","albums","artists","playlists"}` (global) |
 | GET | `/api/search?q=` | `{"tracks":[Track],"albums":[Album],"artists":[Artist],"playlists":[Playlist]}` |
-| GET | `/api/search/podcasts?q=` | `{"podcasts":[Podcast]}` |
+| GET | `/api/search/podcasts?q=` | `{"podcasts":[Podcast]}`; each show carries `nbFans` (Deezer followers, 0 or absent when unknown), used to rank search, never shown |
 | GET | `/api/album/{id}` | `{"tracks":[Track]}` |
 | GET | `/api/playlist/{id}` | `{"tracks":[Track]}` |
 | GET | `/api/artist/{id}` | `{"artist":Artist,"top":[Track],"albums":[Album],"related":[Artist]}` |
