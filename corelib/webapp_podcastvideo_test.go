@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/config"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezerlogin"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/webapi"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/ytvideo"
@@ -42,15 +43,17 @@ func withPodcastVideo(t *testing.T, yt *fakeYT) {
 	dir := t.TempDir()
 	config.SetBaseDir(dir)
 	t.Setenv("OPENDEEZER_YOUTUBE_API_KEY", "")
-	oldS, oldE := ytSearcher, ytEpisode
+	oldS, oldM := ytSearcher, ytMeta
 	ytSearcher = func(string) ytvideo.Searcher { return yt }
-	ytEpisode = func(string) (ytvideo.Episode, error) {
-		return ytvideo.Episode{Title: "Episode one", Show: "The Show", DurationSec: 1800}, nil
+	ytMeta = func(id string) (deezer.Episode, error) {
+		return deezer.Episode{ID: id, Title: "Episode one", PodcastName: "The Show", DurationMS: 1800000, ArtworkURL: "https://x/a.jpg"}, nil
 	}
 	ytOnce, ytFinder = sync.Once{}, nil
+	ytMetas.m = nil
 	t.Cleanup(func() {
 		config.SetBaseDir("")
-		ytSearcher, ytEpisode = oldS, oldE
+		ytMetas.m = nil
+		ytSearcher, ytMeta = oldS, oldM
 		ytOnce, ytFinder = sync.Once{}, nil
 	})
 }
@@ -85,7 +88,8 @@ func TestPodcastVideoFindsRemembersAndCorrects(t *testing.T) {
 		t.Fatalf("key file: %q %v", b, err)
 	}
 	v, err := e.EpisodeVideo(context.Background(), "7")
-	if err != nil || !v.Configured || v.VideoID != match.VideoID || !v.Confident || v.Source != "search" {
+	if err != nil || !v.Configured || v.VideoID != match.VideoID || !v.Confident || v.Source != "search" ||
+		v.Episode == nil || v.Episode.Title != "Episode one" || v.Episode.Show != "The Show" {
 		t.Fatalf("EpisodeVideo = %+v %v", v, err)
 	}
 	e.EpisodeVideo(context.Background(), "7")

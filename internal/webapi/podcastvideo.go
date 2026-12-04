@@ -82,6 +82,17 @@ type EpisodeVideo struct {
 	Source string `json:"source"`
 	// UseAudio: the owner chose Deezer's audio for this episode.
 	UseAudio bool `json:"useAudio"`
+	// Episode is what the UI shows while the video plays; absent without a
+	// video or when Deezer could not say.
+	Episode *VideoEpisode `json:"episode,omitempty"`
+}
+
+// VideoEpisode is the episode of an EpisodeVideo.
+type VideoEpisode struct {
+	Title      string `json:"title"`
+	Show       string `json:"show"`
+	ArtworkURL string `json:"artworkUrl"`
+	DurationMS int64  `json:"durationMs"`
 }
 
 // EpisodeVideoPatch is the body of PUT /api/podcasts/episodes/{id}/video.

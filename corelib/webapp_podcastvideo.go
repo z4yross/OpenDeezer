@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/config"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezerlogin"
 	odlog "github.com/Cycl0o0/OpenDeezer/v3/internal/log"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/webapi"
@@ -48,18 +49,68 @@ var (
 
 	// Variables so tests need no network and no Deezer session.
 	ytSearcher = func(key string) ytvideo.Searcher { return &ytvideo.API{Key: key} }
-	ytEpisode  = func(id string) (ytvideo.Episode, error) {
+	ytMeta     = func(id string) (deezer.Episode, error) {
 		c, err := session()
 		if err != nil {
-			return ytvideo.Episode{}, err
+			return deezer.Episode{}, err
 		}
-		ep, err := c.EpisodeMeta(id)
-		if err != nil {
-			return ytvideo.Episode{}, webapi.Upstreamf("deezer: the episode could not be read")
-		}
-		return ytvideo.Episode{Title: ep.Title, Show: ep.PodcastName, DurationSec: int(ep.DurationMS / 1000)}, nil
+		return c.EpisodeMeta(id)
+	}
+
+	// ytMetas keeps the episodes read for the answers (title, show, artwork),
+	// so a video that plays again costs no Deezer call.
+	ytMetas struct {
+		mu sync.Mutex
+		m  map[string]deezer.Episode
 	}
 )
+
+// ytMetaMax bounds ytMetas.
+const ytMetaMax = 256
+
+// episodeMeta reads an episode once per run.
+func episodeMeta(id string) (deezer.Episode, error) {
+	ytMetas.mu.Lock()
+	ep, ok := ytMetas.m[id]
+	ytMetas.mu.Unlock()
+	if ok {
+		return ep, nil
+	}
+	ep, err := ytMeta(id)
+	if err != nil {
+		if errors.Is(err, webapi.ErrNotLoggedIn) {
+			return deezer.Episode{}, err
+		}
+		return deezer.Episode{}, webapi.Upstreamf("deezer: the episode could not be read")
+	}
+	ytMetas.mu.Lock()
+	if ytMetas.m == nil || len(ytMetas.m) >= ytMetaMax {
+		ytMetas.m = map[string]deezer.Episode{}
+	}
+	ytMetas.m[id] = ep
+	ytMetas.mu.Unlock()
+	return ep, nil
+}
+
+func ytEpisode(id string) (ytvideo.Episode, error) {
+	ep, err := episodeMeta(id)
+	if err != nil {
+		return ytvideo.Episode{}, err
+	}
+	return ytvideo.Episode{Title: ep.Title, Show: ep.PodcastName, DurationSec: int(ep.DurationMS / 1000)}, nil
+}
+
+// withEpisode adds what the UI shows of the episode while its video plays.
+// The answer goes without it when Deezer cannot say.
+func withEpisode(v webapi.EpisodeVideo) webapi.EpisodeVideo {
+	if v.VideoID == "" {
+		return v
+	}
+	if ep, err := episodeMeta(v.EpisodeID); err == nil {
+		v.Episode = &webapi.VideoEpisode{Title: ep.Title, Show: ep.PodcastName, ArtworkURL: ep.ArtworkURL, DurationMS: ep.DurationMS}
+	}
+	return v
+}
 
 func podcastVideos() *ytvideo.Finder {
 	ytOnce.Do(func() {
@@ -168,7 +219,7 @@ func (e *webEngine) EpisodeVideo(ctx context.Context, id string) (webapi.Episode
 		}
 		return webapi.EpisodeVideo{}, ytErr(err)
 	}
-	return episodeVideo(id, true, en), nil
+	return withEpisode(episodeVideo(id, true, en)), nil
 }
 
 func (e *webEngine) SetEpisodeVideo(ctx context.Context, id string, p webapi.EpisodeVideoPatch) (webapi.EpisodeVideo, error) {
@@ -192,7 +243,7 @@ func (e *webEngine) SetEpisodeVideo(ctx context.Context, id string, p webapi.Epi
 			return webapi.EpisodeVideo{}, &webapi.StatusError{Code: 404, Err: errors.New("no video is known for this episode")}
 		}
 	}
-	return episodeVideo(id, true, en), nil
+	return withEpisode(episodeVideo(id, true, en)), nil
 }
 
 func (e *webEngine) ForgetEpisodeVideo(id string) error {
