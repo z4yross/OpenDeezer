@@ -17,6 +17,8 @@ export interface ApiTrack {
   explicit: boolean;
   /** The varied-Flow lane a queued row came from ("Techno"); absent otherwise. */
   lane?: string;
+  /** "episode" for a podcast episode (a show's queue); absent for a song. */
+  kind?: 'episode';
 }
 
 export interface ApiAlbum {
@@ -88,6 +90,15 @@ export interface ApiEpisodeProgress {
   episode: ApiEpisode;
   positionMs: number;
   played: boolean;
+}
+
+/** GET /api/podcasts/next-up: the episode to go on with in one followed show. */
+export interface ApiPodcastNextUp {
+  podcastId: string;
+  episode: ApiEpisode;
+  /** resume: half heard; next: after the last one heard; latest: nothing heard yet; waiting: all heard. */
+  state: 'resume' | 'next' | 'latest' | 'waiting';
+  positionMs: number;
 }
 
 /** Where this machine stands in an episode (GET /api/podcasts/marks), never written to Deezer. */

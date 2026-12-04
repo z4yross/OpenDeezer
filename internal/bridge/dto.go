@@ -27,6 +27,8 @@ type Track struct {
 	// NoLearn: the row came from a mix that does not learn (its play stays
 	// off the record). Kept with a saved queue.
 	NoLearn bool `json:"noLearn,omitempty"`
+	// Kind is "episode" for a podcast episode in the queue; absent for a song.
+	Kind string `json:"kind,omitempty"`
 }
 
 // Album is an album on the native JSON wire.
@@ -109,7 +111,16 @@ func FromTrack(track deezer.Track) Track {
 		Explicit:   track.Explicit,
 		Lane:       track.Lane,
 		NoLearn:    track.NoLearn,
+		Kind:       trackKind(track),
 	}
+}
+
+// trackKind is the wire Kind of a track: "episode" or "" (a song).
+func trackKind(t deezer.Track) string {
+	if t.Episode {
+		return "episode"
+	}
+	return ""
 }
 
 // FromTracks converts Deezer tracks to their native wire representation.

@@ -13,11 +13,13 @@ import {
   initialPosition,
   outputs,
   playlists,
+  podcastEpisodes,
   sleepTimer,
   stations,
   streamFormat,
   tracks,
 } from '../data/mock';
+import { oldestFirst } from '../data/nextUp';
 import { mockDelay } from '../api/config';
 import { demoBlocks } from './blocklist';
 import type { PlayerActions, PlayerState } from './store';
@@ -148,8 +150,14 @@ export const mockPlayer: PlayerActions = {
     else if (ref.kind === 'artist') ids = ref.shuffle ? shuffled(byArtist()) : byArtist();
     else if (ref.kind === 'artistMix') ids = byArtist().reverse();
     else if (ref.kind === 'trackMix') ids = [ref.id, ...flowQueue.filter((id) => id !== ref.id)];
-    else if (ref.kind === 'episode') ids = [ref.id];
-    mockPlayer.playQueue(ids, ref.index ?? 0, ref.label);
+    let start = ref.index ?? 0;
+    if (ref.kind === 'episode') {
+      // Like the engine: the show becomes the queue, oldest first, on the episode played.
+      const showId = podcastEpisodes.find((e) => e.id === ref.id)?.showId;
+      ids = showId ? oldestFirst(podcastEpisodes.filter((e) => e.showId === showId)).map((e) => e.id) : [ref.id];
+      start = Math.max(0, ids.indexOf(ref.id));
+    }
+    mockPlayer.playQueue(ids, start, ref.label);
     if (ids.length > 0) set({ endless: ref.kind === 'flow' || ref.kind === 'station' || ref.kind === 'mix' || ref.kind === 'artistMix' || ref.kind === 'trackMix' });
   },
 

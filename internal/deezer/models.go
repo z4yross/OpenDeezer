@@ -57,6 +57,9 @@ type Track struct {
 	// NoLearn: the track came from a varied Flow saved with learn off, so
 	// its play is not reported to Deezer nor recorded in the history.
 	NoLearn bool
+	// Episode: the row is a podcast episode (Episode.AsTrack). It streams
+	// through the episode resolver, not the music-track one.
+	Episode bool
 }
 
 // CreditedArtists returns every artist known for the track: Artists followed
@@ -181,6 +184,7 @@ func (e Episode) AsTrack() Track {
 		Artists:    []Artist{{Name: e.PodcastName}},
 		AlbumName:  e.PodcastName,
 		ArtworkURL: e.ArtworkURL,
+		Episode:    true,
 	}
 }
 

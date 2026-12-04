@@ -448,24 +448,29 @@ const min = (minutes: number): number => minutes * 60_000;
 
 /** Newest first within each show. */
 export const podcastEpisodes: PodcastEpisode[] = [
-  { id: 'ep-1', title: 'The last pressing plant in the valley', showTitle: 'Wax & Wire', showId: 'wax-and-wire', cover: 'c8', date: '28 Nov 2026', length: '48 min', durationMs: min(48) },
-  { id: 'ep-2', title: 'Why the bass sounds like that', showTitle: 'Low End Club', showId: 'low-end-club', cover: 'c5', date: '27 Nov 2026', length: '1 h 02 min', durationMs: min(62) },
-  { id: 'ep-3', title: 'A night with the house band', showTitle: 'Small Rooms', showId: 'small-rooms', cover: 'c3', date: '24 Nov 2026', length: '37 min', durationMs: min(37) },
-  { id: 'ep-4', title: 'Field recording in the rain', showTitle: 'Wax & Wire', showId: 'wax-and-wire', cover: 'c8', date: '14 Nov 2026', length: '52 min', durationMs: min(52) },
-  { id: 'ep-5', title: 'Cutting a lacquer by hand', showTitle: 'Wax & Wire', showId: 'wax-and-wire', cover: 'c8', date: '31 Oct 2026', length: '44 min', durationMs: min(44) },
-  { id: 'ep-6', title: 'Flatwounds, foam and the dead note', showTitle: 'Low End Club', showId: 'low-end-club', cover: 'c5', date: '13 Nov 2026', length: '55 min', durationMs: min(55) },
-  { id: 'ep-7', title: 'The sound engineer who never left', showTitle: 'Small Rooms', showId: 'small-rooms', cover: 'c3', date: '10 Nov 2026', length: '41 min', durationMs: min(41) },
-  { id: 'ep-8', title: 'Side A: a debut and its sleeve', showTitle: 'Liner Notes Radio', showId: 'liner-notes-radio', cover: 'c7', date: '20 Nov 2026', length: '33 min', durationMs: min(33) },
-  { id: 'ep-9', title: 'Bouncing down to one track', showTitle: 'Tape Hiss', showId: 'tape-hiss', cover: 'c9', date: '2 Sep 2026', length: '29 min', durationMs: min(29) },
-  { id: 'ep-10', title: 'A record for a rainy Sunday', showTitle: 'Slow Listening', showId: 'slow-listening', cover: 'c2', date: '29 Nov 2026', length: '1 h 12 min', durationMs: min(72) },
-  { id: 'ep-11', title: 'The demo that beat the single', showTitle: 'The B-Side Hour', showId: 'the-b-side-hour', cover: 'c4', date: '26 Nov 2026', length: '58 min', durationMs: min(58) },
-  { id: 'ep-12', title: 'Monday: three releases to hear', showTitle: 'Soundcheck Daily', showId: 'soundcheck-daily', cover: 'c6', date: '30 Nov 2026', length: '11 min', durationMs: min(11) },
+  { id: 'ep-1', title: 'The last pressing plant in the valley', showTitle: 'Wax & Wire', showId: 'wax-and-wire', cover: 'c8', date: '28 Nov 2026', released: '2026-11-28', length: '48 min', durationMs: min(48) },
+  { id: 'ep-2', title: 'Why the bass sounds like that', showTitle: 'Low End Club', showId: 'low-end-club', cover: 'c5', date: '27 Nov 2026', released: '2026-11-27', length: '1 h 02 min', durationMs: min(62) },
+  { id: 'ep-3', title: 'A night with the house band', showTitle: 'Small Rooms', showId: 'small-rooms', cover: 'c3', date: '24 Nov 2026', released: '2026-11-24', length: '37 min', durationMs: min(37) },
+  { id: 'ep-4', title: 'Field recording in the rain', showTitle: 'Wax & Wire', showId: 'wax-and-wire', cover: 'c8', date: '14 Nov 2026', released: '2026-11-14', length: '52 min', durationMs: min(52) },
+  { id: 'ep-5', title: 'Cutting a lacquer by hand', showTitle: 'Wax & Wire', showId: 'wax-and-wire', cover: 'c8', date: '31 Oct 2026', released: '2026-10-31', length: '44 min', durationMs: min(44) },
+  { id: 'ep-6', title: 'Flatwounds, foam and the dead note', showTitle: 'Low End Club', showId: 'low-end-club', cover: 'c5', date: '13 Nov 2026', released: '2026-11-13', length: '55 min', durationMs: min(55) },
+  { id: 'ep-7', title: 'The sound engineer who never left', showTitle: 'Small Rooms', showId: 'small-rooms', cover: 'c3', date: '10 Nov 2026', released: '2026-11-10', length: '41 min', durationMs: min(41) },
+  { id: 'ep-8', title: 'Side A: a debut and its sleeve', showTitle: 'Liner Notes Radio', showId: 'liner-notes-radio', cover: 'c7', date: '20 Nov 2026', released: '2026-11-20', length: '33 min', durationMs: min(33) },
+  { id: 'ep-9', title: 'Bouncing down to one track', showTitle: 'Tape Hiss', showId: 'tape-hiss', cover: 'c9', date: '2 Sep 2026', released: '2026-09-02', length: '29 min', durationMs: min(29) },
+  { id: 'ep-10', title: 'A record for a rainy Sunday', showTitle: 'Slow Listening', showId: 'slow-listening', cover: 'c2', date: '29 Nov 2026', released: '2026-11-29', length: '1 h 12 min', durationMs: min(72) },
+  { id: 'ep-11', title: 'The demo that beat the single', showTitle: 'The B-Side Hour', showId: 'the-b-side-hour', cover: 'c4', date: '26 Nov 2026', released: '2026-11-26', length: '58 min', durationMs: min(58) },
+  { id: 'ep-12', title: 'Monday: three releases to hear', showTitle: 'Soundcheck Daily', showId: 'soundcheck-daily', cover: 'c6', date: '30 Nov 2026', released: '2026-11-30', length: '11 min', durationMs: min(11) },
+  { id: 'ep-13', title: 'The four-track under the bed', showTitle: 'Tape Hiss', showId: 'tape-hiss', cover: 'c9', date: '5 Aug 2026', released: '2026-08-05', length: '31 min', durationMs: min(31) },
+  { id: 'ep-14', title: 'Picks, thumbs and the space between notes', showTitle: 'Low End Club', showId: 'low-end-club', cover: 'c5', date: '30 Oct 2026', released: '2026-10-30', length: '49 min', durationMs: min(49) },
 ];
 
 /**
  * Where the demo account stands in its episodes, as Deezer's bookmarks and the
  * engine's marks would say it (the demo merges nothing: one place). ep-6 is
  * within its last minute and ep-5 carries the played flag: both read "Played".
+ * Between them the followed shows show every next-up state: Wax & Wire and
+ * Small Rooms resume, Low End Club goes on with the next episode, Liner Notes
+ * Radio has nothing heard (latest) and Tape Hiss waits for a new episode.
  */
 export const podcastPositions: Record<string, { positionMs: number; played: boolean }> = {
   'ep-1': { positionMs: min(17), played: false },
@@ -473,6 +478,9 @@ export const podcastPositions: Record<string, { positionMs: number; played: bool
   'ep-5': { positionMs: 0, played: true },
   'ep-6': { positionMs: min(54.5), played: false },
   'ep-10': { positionMs: min(4), played: false },
+  'ep-9': { positionMs: 0, played: true },
+  'ep-13': { positionMs: 0, played: true },
+  'ep-14': { positionMs: 0, played: true },
 };
 
 /* ---------- downloads ---------- */

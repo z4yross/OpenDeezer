@@ -108,6 +108,7 @@ func setCurrentTrack(t deezer.Track) {
 // history recorder stamps Kind="episode". Native history screens then replay the
 // entry through DZPlayEpisode instead of the music-track resolver (DZPlay).
 func setCurrentEpisode(t deezer.Track) {
+	t.Episode = true
 	curMu.Lock()
 	curTrack = t
 	curKind = history.KindEpisode
@@ -764,6 +765,7 @@ func trackFromWire(w bridge.Track) deezer.Track {
 		t.Lane = w.Lane
 	}
 	t.NoLearn = w.NoLearn
+	t.Episode = w.Kind == "episode"
 	for _, a := range w.Artists {
 		t.Artists = append(t.Artists, deezer.Artist{ID: a.ID, Name: a.Name})
 	}
@@ -1021,20 +1023,12 @@ func playSuperseded(seq uint64) bool { return playSeq.Load() != seq }
 // recording it as the current track. Blocking (network round-trip); callers must
 // be off the realtime audio path.
 func enginePlayResolved(c *deezer.Client, p *audio.Player, t deezer.Track) bool {
-	plan, err := preparePlan(c, t.ID)
+	plan, startMS, err := engineResolve(c, t)
 	if err != nil {
 		engineTrackFailed(t) // no-op unless built with the `webapp` tag
 		return false
 	}
-	noteTrackTransition(p) // record the outgoing listen before the swap
-	if p.Play(plan, t.DurationMS) != nil {
-		engineTrackFailed(t) // no-op unless built with the `webapp` tag
-		return false
-	}
-	clearPreloadedTrack() // p.Play discarded any pending preload; drop its stash too
-	setCurrentTrack(t)
-	engineTrackStarted(t) // no-op unless built with the `webapp` tag
-	return true
+	return engineStartPlan(p, t, plan, startMS)
 }
 
 // enginePlayResolvedGuarded is enginePlayResolved for the ASYNC auto-advance
@@ -1044,7 +1038,7 @@ func enginePlayResolved(c *deezer.Client, p *audio.Player, t deezer.Track) bool 
 // at launch. Without the guard a slow auto-advance resolve could clobber the
 // track the user started while it was resolving. (B3)
 func enginePlayResolvedGuarded(c *deezer.Client, p *audio.Player, t deezer.Track, seq uint64) bool {
-	plan, err := preparePlan(c, t.ID)
+	plan, startMS, err := engineResolve(c, t)
 	if err != nil {
 		if !playSuperseded(seq) {
 			engineTrackFailed(t) // no-op unless built with the `webapp` tag
@@ -1054,13 +1048,47 @@ func enginePlayResolvedGuarded(c *deezer.Client, p *audio.Player, t deezer.Track
 	if playSuperseded(seq) {
 		return false // superseded by a newer play while we were resolving
 	}
+	return engineStartPlan(p, t, plan, startMS)
+}
+
+// engineResolve resolves the stream of a queue row. A podcast episode
+// (t.Episode) goes through the episode resolver and starts where it was left
+// (episodeResumeMS, looked up while the stream resolves, as DZPlayEpisode
+// does); a song goes through preparePlan and starts at 0.
+func engineResolve(c *deezer.Client, t deezer.Track) (*deezer.StreamPlan, int64, error) {
+	if !t.Episode {
+		plan, err := preparePlan(c, t.ID)
+		return plan, 0, err
+	}
+	resume := make(chan int64, 1)
+	go func() { resume <- episodeResumeMS(c, t.ID, t.DurationMS) }()
+	plan, err := c.PodcastEpisodeStream(t.ID)
+	if err != nil {
+		return nil, 0, err
+	}
+	return plan, <-resume, nil
+}
+
+// engineStartPlan starts a resolved plan for t on the player and records t as
+// the now-playing item (an episode with its media kind, so history and the
+// podcast marks see it as one), then seeks to startMS when it is past 0.
+func engineStartPlan(p *audio.Player, t deezer.Track, plan *deezer.StreamPlan, startMS int64) bool {
 	noteTrackTransition(p) // record the outgoing listen before the swap
 	if p.Play(plan, t.DurationMS) != nil {
 		engineTrackFailed(t) // no-op unless built with the `webapp` tag
 		return false
 	}
 	clearPreloadedTrack() // p.Play discarded any pending preload; drop its stash too
-	setCurrentTrack(t)
+	if t.Episode {
+		setCurrentEpisode(t)
+	} else {
+		setCurrentTrack(t)
+	}
+	// The decoder serves a seek requested before it produced anything first,
+	// so an episode starts at its saved position.
+	if startMS > 0 {
+		p.SeekMS(startMS)
+	}
 	engineTrackStarted(t) // no-op unless built with the `webapp` tag
 	return true
 }
@@ -1128,11 +1156,38 @@ func engineQueueAdvance(finishedID string) (deezer.Track, bool) {
 	if !ok || cur.ID == "" || cur.ID != finishedID {
 		return deezer.Track{}, false
 	}
+	from := engineQ.Index()
 	if !engineQ.AdvanceAuto() {
 		return deezer.Track{}, false
 	}
-	return engineQ.Current()
+	next, ok := engineQ.Current()
+	if !ok || !next.Episode || next.ID == finishedID {
+		return next, ok
+	}
+	// A show's queue keeps the episodes already heard (they can be picked by
+	// hand), but the auto-advance goes past them to the next one not heard.
+	// When every episode left has been heard, playback ends where it was.
+	for range engineQ.Len() {
+		if !next.Episode || !episodeHeard(next) {
+			return next, true
+		}
+		if !engineQ.AdvanceAuto() {
+			break
+		}
+		if next, ok = engineQ.Current(); !ok || next.ID == finishedID {
+			break
+		}
+	}
+	engineQ.AlignIndex(from)
+	return deezer.Track{}, false
 }
+
+// episodeHeard reports whether a queued podcast episode was heard to the end
+// (or marked played). The auto-advance skips such episodes. Called with
+// queueMu held, so it must not block on the network. The web build answers
+// from the podcast marks and Deezer's cached bookmarks
+// (webapp_podcastmarks.go); elsewhere nothing is known.
+var episodeHeard = func(deezer.Track) bool { return false }
 
 // engineAdvanceOnFinish is wired to the player's onFinish callback (DZInit) and
 // runs on the player's manage() goroutine when a track ends naturally. It

@@ -203,8 +203,9 @@ request, on both listeners:
 
 ```jsonc
 Track    {"id","name","durationMs","artists":[{"id","name"}],"artistLine","artistId","albumName","artworkUrl","explicit",
-          "lane","noLearn"} // the varied-Flow lane a queued row came from, and whether it stays
-                            // off the record; both omitted otherwise
+          "lane","noLearn",  // the varied-Flow lane a queued row came from, and whether it stays
+                             // off the record; both omitted otherwise
+          "kind"}            // "episode" for a podcast episode (a show's queue); omitted for a song
 Album    {"id","name","artists":[{"id","name"}],"artworkUrl"}
 Artist   {"id","name","artworkUrl","nbFans"}
 Playlist {"id","name","owner","trackCount","artworkUrl"}
@@ -425,6 +426,7 @@ without asking anyone. Hosts, joined devices and `control` tokens may call it.
 | GET | `/api/library/podcasts` | | `{"podcasts":[Podcast]}` (followed shows; `episodeCount` is 0 here) |
 | PUT / DELETE | `/api/library/podcasts/{id}` | | follow / unfollow a show |
 | GET | `/api/podcasts/marks` | | `{"marks":[Mark]}`, where this machine stands in episodes, the most recent first (see Podcast marks) |
+| GET | `/api/podcasts/next-up` | | `{"nextUp":[NextUp]}`, the episode to go on with in each followed show, in the followed order (see Next up) |
 | PUT / DELETE | `/api/podcasts/episodes/{id}/played` | | mark an episode played / unplayed on this machine (`204`); host only |
 | POST | `/api/playlists` | `{"title"}` | `{"id":"..."}` |
 | PATCH | `/api/playlists/{id}` | `{"title"}` | rename |
@@ -533,6 +535,40 @@ and waits only for the bytes there (`internal/audio/mp3seek.go`). It decodes
 and drops enough frames before the target to rebuild the bit reservoir (4 at
 128 kbps, 8 at 32 kbps, at most 32), so the first audio is clean. Once the
 download is complete, seeks use the exact frame index as before.
+
+**Podcast queue.** `POST /api/player/play` with `episodeId` replaces the
+queue with the episode's show: every episode, oldest first (by release date
+when each has one, else Deezer's list reversed), the cursor on the episode
+played, so `next` goes to the next newer episode and `prev` to the older one.
+Whatever was queued before goes, an endless Flow or mix included: the new
+queue has no `source`, so nothing refills it. The episode starts at once as
+a queue of one; the show's list is read afterwards and put around it, unless
+something else was played or queued meanwhile. A show longer than 500
+episodes keeps 500: up to 100 older than the one played and the rest newer.
+The rows are `Track`s with `"kind":"episode"` and stream through the episode
+resolver (resume included); they are never preloaded. When an episode ends,
+the auto-advance skips the next ones already heard (played or heard to the
+end, the mark of this machine and Deezer's bookmarks merged as above, without
+waiting for Deezer); they stay in the queue and `next` or a jump still plays
+them. When every episode left was heard, playback stops there.
+
+**Next up.** `GET /api/podcasts/next-up` names, for each followed show, the
+episode to go on with:
+
+```jsonc
+NextUp {"podcastId","episode":Episode,"state":"resume|next|latest|waiting","positionMs"}
+```
+
+Only the newest episode the listener touched (heard to the end, marked
+played, or begun) counts: when it is half heard, it is the one (`resume`,
+`positionMs` where it was left); when it was heard, the oldest episode newer
+than it not heard is (`next`); when there is none, the newest episode is
+(`waiting`: up to date, a new one is awaited). With nothing touched, the
+newest episode is (`latest`). An episode half heard before one heard later
+is taken as left behind. Each show's list is read newest first, 100 at a
+time, up to the page holding the newest episode touched (at most 500); a
+show without episodes, or whose list cannot be read, is left out. The web UI
+picks the same way on a show's page (`gui/web/src/data/nextUp.ts`).
 
 #### Podcast episodes as YouTube videos
 
@@ -705,7 +741,7 @@ PlayRequest {                  // exactly one source
   "mixTrackId": "…", "mixArtistId": "…", "flow": true,
   "mixId": "…",                // a saved varied Flow (see Varied Flow)
   "tracks": [Track, …],        // only "id" is required; send durationMs when known
-  "episodeId": "…", "durationMs": 0,   // podcast episode; does not touch the queue
+  "episodeId": "…", "durationMs": 0,   // podcast episode; its show becomes the queue (see Podcast queue)
   "index": 0                   // start position for tracks / album / playlist
 }
 
@@ -1616,7 +1652,7 @@ Token {"id":"9f2c41d07ab35e18","label":"Home Assistant","scopes":["control","str
 
 | Scope | Reaches |
 | --- | --- |
-| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`, `/api/ambient`; `PATCH /api/ambient`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`, `/api/tracks/{id}/album-facts`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress`, `/api/podcasts/marks` |
+| `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`, `/api/ambient`; `PATCH /api/ambient`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`, `/api/tracks/{id}/album-facts`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress`, `/api/podcasts/marks`, `/api/podcasts/next-up` |
 | `stream` | `GET /api/session`, `GET /api/now-playing`, `GET`/`HEAD /api/stream/{trackId}`, `POST /api/stream-url`, `GET /api/track/{id}` |
 | neither, ever | `POST /api/auth/login`, `logout`, the sign-in window, `GET /api/auth/profiles`, `POST /api/auth/profile`; `PATCH /api/settings`, `/api/eq`, `/api/audio/devices`; library writes (likes, playlists); the "not for me" list (`/api/blocklist`, every route and method); history; downloads; `/api/update`; everything under `/api/remote`; `DELETE /api/session`; `POST /api/sync/join` (public, a token is not needed there) |
 

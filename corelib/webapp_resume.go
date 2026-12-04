@@ -76,8 +76,9 @@ type resumeState struct {
 	Shuffle    bool           `json:"shuffle"`
 	Repeat     string         `json:"repeat"` // off | all | one
 
-	// Current is the now-playing item: usually the row at Index, but a podcast
-	// episode plays outside the queue. Kind is "track" or "episode".
+	// Current is the now-playing item: usually the row at Index (a podcast
+	// episode too, when its show is the queue; one started by a native shell
+	// plays outside it). Kind is "track" or "episode".
 	Current    *deezer.Track `json:"current,omitempty"`
 	Kind       string        `json:"kind,omitempty"`
 	PositionMS int64         `json:"positionMs"`
@@ -279,7 +280,7 @@ func resumeApply(st resumeState) bool {
 	if len(st.Tracks) > 0 {
 		engineQ.Set(st.Tracks, st.Index)
 		engineQ.SetSource(src)
-		if qc, ok := engineQ.Current(); ok && st.Current != nil && st.Kind != "episode" && qc.ID == st.Current.ID {
+		if qc, ok := engineQ.Current(); ok && st.Current != nil && (st.Kind != "episode" || qc.Episode) && qc.ID == st.Current.ID {
 			inQueue = true
 		}
 	}
@@ -421,7 +422,7 @@ func resumeStop() {
 	pendMu.Lock()
 	pending = &resumePending{
 		track: cur, kind: kind, pos: pos, seq: playSeq.Load(),
-		inQueue: kind != history.KindEpisode && ok && qc.ID == cur.ID,
+		inQueue: ok && (kind != history.KindEpisode || qc.Episode) && qc.ID == cur.ID,
 	}
 	pendMu.Unlock()
 	notifyControlState()

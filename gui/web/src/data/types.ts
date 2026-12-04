@@ -64,7 +64,7 @@ export interface Track {
   reasonShort?: string;
   /** The varied-Flow lane it came from ("Techno"). */
   lane?: string;
-  /** Podcast episodes play outside the queue. */
+  /** A podcast episode: playing one makes its show the queue, oldest first. */
   kind?: 'track' | 'episode';
 }
 
@@ -168,6 +168,8 @@ export interface PodcastEpisode {
   cover: CoverRef;
   /** "26 Dec 2023", when known. */
   date?: string;
+  /** The release date as the engine gives it ("2023-12-26 18:16:52"), for ordering; when known. */
+  released?: string;
   length: string;
   /** Milliseconds, when known. The engine wants it to start an episode. */
   durationMs?: number;
