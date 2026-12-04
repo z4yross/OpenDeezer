@@ -481,6 +481,98 @@ position back would use the GraphQL mutations `bookmarkPodcastEpisode`
 (`episodeId`, `offset` in seconds) and `markAsPlayedPodcastEpisode`
 (`episodeId`), which exist in the schema and are not called by the engine.
 
+#### Podcast episodes as YouTube videos
+
+When a podcast episode has a matching video on YouTube, the web UI plays it
+with YouTube's embedded player instead of Deezer's audio. The engine finds
+the video with the YouTube Data API v3 and the owner's API key; the UI embeds
+`https://www.youtube.com/embed/<videoId>` and drives it with the IFrame
+Player API. Nothing is downloaded from YouTube.
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/api/podcasts/video` | | `PodcastVideoStatus` |
+| PUT | `/api/podcasts/video` | `{"apiKey":"..."}` (`""` removes it) | `PodcastVideoStatus` |
+| POST | `/api/podcasts/video/youtube-sign-in` | | `PodcastVideoStatus`; opens the "Sign in to YouTube" window (Windows desktop app; elsewhere `404`) |
+| GET | `/api/podcasts/episodes/{id}/video` | | `EpisodeVideo` |
+| PUT | `/api/podcasts/episodes/{id}/video` | `{"link":"https://youtu.be/..."}` and/or `{"useAudio":true}` | `EpisodeVideo` |
+| DELETE | `/api/podcasts/episodes/{id}/video` | | forgets the episode's entry; the next `GET` searches again |
+| PUT | `/api/podcasts/episodes/{id}/video-position` | `{"videoId":"<11 chars>","positionSec":N}` | `{"ok":true}`; saves where the owner is in that video |
+| DELETE | `/api/podcasts/episodes/{id}/video-position` | | `{"ok":true}`; forgets it |
+
+```
+PodcastVideoStatus = {"configured":bool,"keyFromEnv":bool,
+  "signIn":{"available":bool,"open":bool,"last":""|"signed_in"|"closed"|"failed"}}
+EpisodeVideo = {"episodeId","configured":bool,"videoId":"" | "<11 chars>",
+  "title","channel","durationSec","confidence":0..1,"confident":bool,
+  "source":"search"|"link"|"none","useAudio":bool,"resumeSec":N,
+  "episode"?:{"title","show","artworkUrl","durationMs"}}
+```
+
+- **Who may call them.** The desktop UI only (`local_only`, like the Spotify
+  import): a joined device and an integration token get `403`, whatever
+  their scopes, so nobody else can spend the key's quota. A joined phone
+  plays episodes as Deezer's audio.
+- **The key.** `$OPENDEEZER_YOUTUBE_API_KEY`, else `youtube-api-key.txt` in
+  the config dir (written by `PUT`, mode 0600). There is no build default:
+  without a key `configured` is `false` and every episode plays as audio.
+  No answer and no log line carries the key; a refused key, a used-up quota
+  and a network failure are `502` with fixed text.
+- **Matching.** One search (`search.list`, 100 quota units) for
+  "show + episode title", then the details of up to 8 results
+  (`videos.list`, 1 unit). Each is scored: the episode title's words in the
+  video title (0.6), the show's words in the channel or title (0.25), the
+  length within two minutes (+0.15; more than ten minutes off -0.3), and an
+  episode number of the title missing from the video's (-0.2). Videos that
+  cannot be embedded, and live ones, score 0. At 0.5 a video matches; at
+  0.75 (`confident`) the UI plays it by default, below it the UI offers it.
+  With the default quota of 10 000 units a day, that is about 99 new
+  episodes a day.
+- **Cache.** `youtube-videos.json` in the config dir, per episode id: a match
+  is kept until it is replaced or forgotten, "no match" for seven days, at
+  most 2000 episodes. A failed search is not kept.
+- **Corrections.** `link` takes any YouTube link (`watch?v=`, `youtu.be/`,
+  `/embed/`, `/shorts/`, `/live/`) or a bare id; it is checked with
+  `videos.list` and refused (`400`) if the video cannot be embedded.
+  `useAudio` is the owner's choice for that episode ("Play Deezer's audio
+  instead").
+- **Playback.** While the video plays, the engine's player is paused and the
+  UI shows the video's state: play/pause, seek, ±10 s and the seek bar act on
+  YouTube's player. The video keeps its own position, apart from Deezer's
+  audio progress (neither is copied to the other): the UI saves it with
+  `video-position` every 8 s of play, on pause and when the video closes,
+  and `resumeSec` brings it back with the match; the video then starts 5 s
+  earlier (from the start when less than 10 s or 95 % of it was saved). The
+  engine keeps positions per Deezer user in
+  `youtube-positions-<user id>.json` in the config dir (at most 2000; a
+  position saved for another video of the episode is not used). Watched to
+  the end (or 95 %), the position is forgotten and the UI marks the episode as played
+  with `PUT /api/podcasts/episodes/{id}/played` when the engine has that
+  route. If YouTube refuses to play the video (player errors 2, 5, 100, 101,
+  150, 153), the UI plays Deezer's audio instead with a short notice; for
+  100, 101 and 150 it also sets `useAudio`.
+- **Headers.** The UI's own pages keep `X-Frame-Options: DENY`,
+  `Content-Security-Policy: frame-ancestors 'none'` and
+  `Referrer-Policy: no-referrer`. None of these restrict what the page
+  itself frames or loads, so the YouTube iframe and
+  `https://www.youtube.com/iframe_api` need no header change. The iframe is
+  given `referrerpolicy="strict-origin-when-cross-origin"`: YouTube refuses
+  an embed that arrives with no referrer (error 153).
+- **YouTube Premium.** The embed is `youtube.com`, not
+  `youtube-nocookie.com`, so it sees the Google session of the web profile it
+  runs in. `POST /api/podcasts/video/youtube-sign-in` opens Google's sign-in
+  page in a window of the desktop app that uses the main window's own
+  WebView2 profile (`%APPDATA%\opendeezer\webview`, with the main window's
+  browser arguments, which WebView2 requires to share it). The password is
+  typed into Google's page; the window reads cookie names only, to see
+  `LOGIN_INFO` on `youtube.com`, and closes. Nothing is deleted afterwards:
+  the session stays in the profile, and the embedded players play with the
+  account (no ads with Premium). Only https pages of `youtube.com` and of
+  Google's sign-in hosts (`google.com`, `google.<cc>`, `google.co.<cc>`,
+  `google.com.<cc>`) may load in that window. The Android app and a browser
+  have no such window: there the player is signed in only if that browser
+  is, and ads may show.
+
 ### History (machine-local listening log)
 
 | Method | Path | Response |
