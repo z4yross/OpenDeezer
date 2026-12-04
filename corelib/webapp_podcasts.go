@@ -71,8 +71,13 @@ func (e *webEngine) Podcast(id string) (any, error) {
 		return nil, err
 	}
 	// available is false for a show Deezer has disabled: it keeps its page
-	// but has no episodes in any API.
-	return map[string]any{"podcast": bridge.FromPodcast(p), "available": !p.Unavailable}, nil
+	// but has no episodes in any API. Such a show may have moved to a new
+	// feed under a new id: that show is named as "replacement" when found.
+	out := map[string]any{"podcast": bridge.FromPodcast(p), "available": !p.Unavailable}
+	if r := podcastReplacement(p, c.SearchPodcasts); r != nil {
+		out["replacement"] = bridge.FromPodcast(*r)
+	}
+	return out, nil
 }
 
 func (e *webEngine) SetPodcastFollowed(podcastID string, followed bool) error {

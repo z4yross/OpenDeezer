@@ -1333,6 +1333,16 @@
   color: var(--text);
 }
 
+/* A show Deezer disabled: the way to its new feed. Wraps even on a phone, where .album .actions does not. */
+.app .album .show-notice .actions {
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.show-notice .actions .pill {
+  margin-top: 0;
+}
+
 /* ---------- History ---------- */
 
 .day-line {

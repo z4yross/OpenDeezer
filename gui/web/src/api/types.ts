@@ -71,6 +71,17 @@ export interface ApiPodcast {
   description: string;
   artworkUrl: string;
   episodeCount: number;
+  /** Set (and only then sent) for a show Deezer has disabled: it has no episodes. */
+  unavailable?: boolean;
+}
+
+/** GET /api/podcast/{id}. */
+export interface ApiPodcastPage {
+  podcast: ApiPodcast;
+  /** False for a show Deezer has disabled. */
+  available: boolean;
+  /** For a disabled show: an available show of the same title, its likely new feed. */
+  replacement?: ApiPodcast;
 }
 
 export interface ApiEpisode {
