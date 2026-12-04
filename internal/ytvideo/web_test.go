@@ -221,6 +221,51 @@ func TestWebSearchCallerCancelIsNoFailure(t *testing.T) {
 	}
 }
 
+func TestWebSearchOtherNoticesAreNotNoResults(t *testing.T) {
+	notice := func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[{"itemSectionRenderer":{"contents":[{"backgroundPromoRenderer":{"title":{"runs":[{"text":"Something went wrong"}]}}}]}}]}}}}}`))
+	}
+	withWebStub(t, &webStub{innerTube: notice, page: notice})
+	if cs, err := (&Web{}).Search(context.Background(), "q"); !errors.Is(err, ErrLayout) {
+		t.Fatalf("Search = %+v %v, want ErrLayout", cs, err)
+	}
+}
+
+func TestWebSearchOwnDeadlineBacksOff(t *testing.T) {
+	release := make(chan struct{})
+	hang := func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}
+	withWebStub(t, &webStub{innerTube: hang, page: hang})
+	t.Cleanup(func() { close(release) }) // before the server closes
+	w := &Web{}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := w.Search(ctx, "q"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+	if w.failures != 1 || w.until.IsZero() {
+		t.Fatalf("a hanging YouTube started no backoff: %d %v", w.failures, w.until)
+	}
+	if _, err := w.Search(context.Background(), "q"); !errors.Is(err, ErrBackoff) {
+		t.Fatalf("searched during the backoff: %v", err)
+	}
+}
+
+func TestWebOEmbedRateLimitPausesSearches(t *testing.T) {
+	withWebStub(t, &webStub{oEmbed: status(http.StatusTooManyRequests), innerTube: serveFixture(t, "search_innertube.json")})
+	w := &Web{}
+	if _, err := w.Embeddable(context.Background(), "dQw4w9WgXcQ"); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := w.Search(context.Background(), "q"); !errors.Is(err, ErrBackoff) {
+		t.Fatalf("searched after an oEmbed 429: %v", err)
+	}
+}
+
 func TestWebSearchBoundsTheBody(t *testing.T) {
 	big := func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte(`{"x":"`))

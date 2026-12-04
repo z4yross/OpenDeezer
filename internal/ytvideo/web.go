@@ -41,6 +41,8 @@ const (
 	webMaxCandidates = 20
 	// searchVideosParam is the "Type: Video" filter of the search page.
 	searchVideosParam = "EgIQAQ=="
+	// noResultsText is the title of YouTube's empty-search notice in en-US.
+	noResultsText = "No results found"
 
 	webBackoffMin = 30 * time.Second
 	webBackoffMax = 30 * time.Minute
@@ -137,7 +139,9 @@ func (w *Web) Search(ctx context.Context, q string) ([]Candidate, error) {
 }
 
 // settle records how a search ended: a success clears the backoff, a
-// failure (not the caller giving up) extends it.
+// failure extends it. The caller giving up (context.Canceled: the UI left
+// the episode) is no failure; a deadline is, since the engine's own bound on
+// a search (ytSearchMax in corelib) running out means YouTube hung.
 func (w *Web) settle(ctx context.Context, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -145,9 +149,14 @@ func (w *Web) settle(ctx context.Context, err error) {
 		w.failures, w.until = 0, time.Time{}
 		return
 	}
-	if ctx.Err() != nil {
+	if errors.Is(ctx.Err(), context.Canceled) {
 		return
 	}
+	w.extendBackoff(err)
+}
+
+// extendBackoff counts one more failure and pauses the searches. w.mu is held.
+func (w *Web) extendBackoff(err error) {
 	w.failures++
 	d := webBackoffMin
 	for i := 1; i < w.failures && d < webBackoffMax; i++ {
@@ -266,9 +275,9 @@ func initialData(page []byte) (any, bool) {
 // parseSearch collects the videoRenderer objects of a search answer,
 // wherever they sit in it, so a moved shelf does not break the search. An
 // answer without any is a real "no results" only when it carries YouTube's
-// "No results found" (backgroundPromoRenderer); otherwise the layout is one
-// this code does not know, ErrLayout, which the Finder does not remember as
-// a no-match.
+// "No results found" (a backgroundPromoRenderer with that title); otherwise
+// it is a notice or a layout this code does not know, ErrLayout, which the
+// Finder does not remember as a no-match.
 func parseSearch(tree any) ([]Candidate, error) {
 	var out []Candidate
 	seen := map[string]bool{}
@@ -298,7 +307,12 @@ func parseSearch(tree any) ([]Candidate, error) {
 					}
 					continue
 				case "backgroundPromoRenderer":
-					empty = true
+					// The same renderer carries other notices ("Something
+					// went wrong"): only this text is an empty search. The
+					// requests pin Accept-Language to en-US.
+					if text(field(x, "title")) == noResultsText {
+						empty = true
+					}
 				}
 				walk(x, depth+1)
 			}
@@ -460,6 +474,10 @@ func (w *Web) oEmbed(ctx context.Context, id string) (c Candidate, found bool, e
 	case http.StatusNotFound, http.StatusBadRequest:
 		return Candidate{}, false, nil
 	case http.StatusTooManyRequests:
+		// YouTube is limiting this computer: the searches pause too.
+		w.mu.Lock()
+		w.extendBackoff(ErrRateLimited)
+		w.mu.Unlock()
 		return Candidate{}, false, ErrRateLimited
 	default:
 		return Candidate{}, false, ErrUpstream

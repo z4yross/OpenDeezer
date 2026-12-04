@@ -29,7 +29,9 @@ import (
 var _ webapi.PodcastVideo = (*webEngine)(nil)
 
 // ytSearchMax bounds one search (two Data API calls, or the web search, its
-// results page fallback and up to three oEmbed checks).
+// results page fallback and up to three oEmbed checks). When it runs out
+// (context.DeadlineExceeded) the keyless search counts it as a failure and
+// backs off; a request the UI dropped (context.Canceled) does not.
 const ytSearchMax = 20 * time.Second
 
 // youTubeSignInMax: how long the "Sign in to YouTube" window may stay open.

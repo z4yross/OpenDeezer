@@ -589,9 +589,12 @@ EpisodeVideo = {"episodeId","configured":bool,"videoId":"" | "<11 chars>",
   page); no cookie jar and never a Google session. Redirects are not
   followed. Each answer is capped at 6 MB and each request at 15 s. One
   search runs at a time, at least one second apart; after a failure searches
-  pause for 30 s, doubling up to 30 min (at least 10 min after a `429`),
-  and answer `502` meanwhile. An answer with no videos counts as "no
-  match" only when YouTube says "No results found"; any other layout is an
+  pause for 30 s, doubling up to 30 min (at least 10 min after a `429`,
+  from the search or from oEmbed), and answer `502` meanwhile. A search
+  that runs into the engine's 20 s bound counts as a failure; one the UI
+  dropped does not. An answer with no videos counts as "no match" only
+  when YouTube says "No results found" (the title of its empty-search
+  notice, in en-US); any other notice or layout is an
   error (not cached), so a change on YouTube's side does not mark episodes
   as having no video. The search cannot say whether a video may be
   embedded: before keeping the best match the engine asks oEmbed
