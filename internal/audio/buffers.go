@@ -197,6 +197,13 @@ func (b *streamBuffer) waitDone() {
 	b.mu.Unlock()
 }
 
+// complete reports whether the producer has delivered the whole stream.
+func (b *streamBuffer) complete() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.done
+}
+
 func (b *streamBuffer) Read(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

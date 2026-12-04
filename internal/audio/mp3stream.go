@@ -33,7 +33,8 @@ type mp3Stream struct {
 	sb       *streamBuffer
 	dec      *mp3.Decoder
 	rate     int
-	upgraded bool // dec was rebuilt seekable (post full-download); Seek works
+	upgraded bool       // dec was rebuilt seekable (post full-download); Seek works
+	lay      *mp3Layout // read by the first seek while downloading (mp3seek.go)
 }
 
 func newMP3Stream(sb *streamBuffer) (*mp3Stream, error) {
@@ -51,6 +52,13 @@ func (m *mp3Stream) SampleRate() int { return m.rate }
 func (m *mp3Stream) Read(p []byte) (int, error) { return m.dec.Read(p) }
 
 func (m *mp3Stream) Seek(off int64, whence int) (int64, error) {
+	if !m.upgraded && whence == io.SeekStart && !m.sb.complete() {
+		// Still downloading: estimate instead of waiting for every byte
+		// (mp3seek.go). Falls through to the exact path when it cannot.
+		if pos, ok := m.seekPartial(off); ok {
+			return pos, nil
+		}
+	}
 	if !m.upgraded {
 		// Building go-mp3's frame index needs the whole stream; block until the
 		// download completes (graceful degradation to the pre-progressive path).
