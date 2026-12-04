@@ -11,6 +11,7 @@ import { Icon } from '../components/Icon';
 import { SearchSkeleton } from '../components/Skeleton';
 import { ErrorState } from '../components/states';
 import { player } from '../state/player';
+import { podcastsFirst, topResult } from '../data/topResult';
 
 const scopes = [
   { id: 'all', label: 'Everything' },
@@ -91,7 +92,11 @@ export function Search({ route }: { route: Route }) {
 
 function Results({ found, scope, query }: { found: SearchView; scope: Scope; query: string }) {
   const show = (s: Scope) => scope === 'all' || scope === s;
-  const topArtist = found.artists[0];
+  const top = scope === 'all' ? topResult(found, query) : null;
+  const topArtist = top?.kind === 'artist' ? top.artist : undefined;
+  const topPodcast = top?.kind === 'podcast' ? top.podcast : undefined;
+  // "Everything" usually leaves artists to the big card; when a show took it, they get a row of their own.
+  const artistsRow = scope === 'artists' || (scope === 'all' && topPodcast !== undefined);
   const trackLimit = scope === 'all' ? 4 : undefined;
   // What the chosen tab would list.
   const visible =
@@ -102,6 +107,63 @@ function Results({ found, scope, query }: { found: SearchView; scope: Scope; que
     (show('podcasts') ? found.podcasts.length : 0);
   const nothing = Object.values(found).every((list) => list.length === 0);
 
+  // A show that matches strongly is likely what was looked for: its section goes above albums and playlists.
+  const podcastsUp = scope === 'all' && podcastsFirst(found.podcasts, query);
+  const albumsAndPlaylists =
+    (show('albums') || show('playlists')) && (show('albums') ? found.albums.length : 0) + (show('playlists') ? found.playlists.length : 0) > 0 && (
+      <>
+        <h2 className="search-section">{scope === 'albums' ? 'Albums' : scope === 'playlists' ? 'Playlists' : 'Albums and playlists'}</h2>
+        <div className="tile-grid">
+          {show('albums') &&
+            found.albums.map((album) => (
+              <Link key={album.id} to={`/album/${album.id}`} className="tile-link">
+                <Cover id={album.cover} radius={14} />
+                <b>{album.title}</b>
+                <small>{album.year !== undefined ? `Album · ${album.year}` : ['Album', album.artistName].filter(Boolean).join(' · ')}</small>
+              </Link>
+            ))}
+          {show('playlists') &&
+            found.playlists.map((playlist) =>
+              playlist.link ? (
+                <Link key={playlist.id} to={playlist.link} className="tile-link">
+                  <Cover id={playlist.cover} radius={14} />
+                  <b>{playlist.title}</b>
+                  <small>{playlist.note}</small>
+                </Link>
+              ) : (
+                <button
+                  key={playlist.id}
+                  type="button"
+                  className="tile-link"
+                  onClick={() => player.play({ kind: 'playlist', id: playlist.id, label: playlist.title })}
+                  aria-label={`Play ${playlist.title}`}
+                >
+                  <Cover id={playlist.cover} radius={14} />
+                  <b>{playlist.title}</b>
+                  <small>{playlist.note}</small>
+                </button>
+              ),
+            )}
+        </div>
+      </>
+    );
+  const podcasts =
+    show('podcasts') && found.podcasts.length > 0 && (
+      <>
+        <h2 className="search-section">Podcasts</h2>
+        <div className="tile-grid">
+          {/* "Everything" shows one row of shows; the Podcasts tab has them all. */}
+          {found.podcasts.slice(0, scope === 'all' ? 6 : undefined).map((podcast) => (
+            <Link key={podcast.id} to={podcast.link} className="tile-link">
+              <Cover id={podcast.cover} radius={14} />
+              <b>{podcast.title}</b>
+              <small>{podcast.status}</small>
+            </Link>
+          ))}
+        </div>
+      </>
+    );
+
   return (
     <>
       {nothing ? (
@@ -109,8 +171,25 @@ function Results({ found, scope, query }: { found: SearchView; scope: Scope; que
       ) : (
         visible === 0 && <p className="search-none">No {scope} match “{query}”.</p>
       )}
-      <div className={`search-cols${scope === 'all' && topArtist ? '' : ' is-single'}`}>
-        {scope === 'all' && topArtist && (
+      <div className={`search-cols${top ? '' : ' is-single'}`}>
+        {topPodcast && (
+          <div className="top-result">
+            <Link to={topPodcast.link} aria-label={`Open podcast ${topPodcast.title}`}>
+              <Cover id={topPodcast.cover} size={132} radius={18} />
+            </Link>
+            <Link to={topPodcast.link} className="top-result-name">
+              {topPodcast.title}
+            </Link>
+            <small>Podcast{topPodcast.status !== 'Podcast' && ` · ${topPodcast.status}`}</small>
+            <div className="actions">
+              <Link to={topPodcast.link} className="pill is-primary">
+                <Icon name="mic" size={18} />
+                Episodes
+              </Link>
+            </div>
+          </div>
+        )}
+        {topArtist && (
           <div className="top-result">
             <Link to={`/artist/${topArtist.id}`} aria-label={`Open artist ${topArtist.name}`}>
               <Cover id={topArtist.cover} size={132} radius="50%" />
@@ -145,11 +224,11 @@ function Results({ found, scope, query }: { found: SearchView; scope: Scope; que
           </div>
         )}
       </div>
-      {show('artists') && scope !== 'all' && found.artists.length > 0 && (
+      {artistsRow && found.artists.length > 0 && (
         <>
-          <h2>Artists</h2>
+          <h2 className={scope === 'all' ? 'search-section' : undefined}>Artists</h2>
           <div className="tile-grid">
-            {found.artists.map((artist) => (
+            {found.artists.slice(0, scope === 'all' ? 6 : undefined).map((artist) => (
               <Link key={artist.id} to={`/artist/${artist.id}`} className="tile-link">
                 <Cover id={artist.cover} radius="50%" />
                 <b>{artist.name}</b>
@@ -159,58 +238,9 @@ function Results({ found, scope, query }: { found: SearchView; scope: Scope; que
           </div>
         </>
       )}
-      {(show('albums') || show('playlists')) && (show('albums') ? found.albums.length : 0) + (show('playlists') ? found.playlists.length : 0) > 0 && (
-        <>
-          <h2 className="search-section">{scope === 'albums' ? 'Albums' : scope === 'playlists' ? 'Playlists' : 'Albums and playlists'}</h2>
-          <div className="tile-grid">
-            {show('albums') &&
-              found.albums.map((album) => (
-                <Link key={album.id} to={`/album/${album.id}`} className="tile-link">
-                  <Cover id={album.cover} radius={14} />
-                  <b>{album.title}</b>
-                  <small>{album.year !== undefined ? `Album · ${album.year}` : ['Album', album.artistName].filter(Boolean).join(' · ')}</small>
-                </Link>
-              ))}
-            {show('playlists') &&
-              found.playlists.map((playlist) =>
-                playlist.link ? (
-                  <Link key={playlist.id} to={playlist.link} className="tile-link">
-                    <Cover id={playlist.cover} radius={14} />
-                    <b>{playlist.title}</b>
-                    <small>{playlist.note}</small>
-                  </Link>
-                ) : (
-                  <button
-                    key={playlist.id}
-                    type="button"
-                    className="tile-link"
-                    onClick={() => player.play({ kind: 'playlist', id: playlist.id, label: playlist.title })}
-                    aria-label={`Play ${playlist.title}`}
-                  >
-                    <Cover id={playlist.cover} radius={14} />
-                    <b>{playlist.title}</b>
-                    <small>{playlist.note}</small>
-                  </button>
-                ),
-              )}
-          </div>
-        </>
-      )}
-      {show('podcasts') && found.podcasts.length > 0 && (
-        <>
-          <h2 className="search-section">Podcasts</h2>
-          <div className="tile-grid">
-            {/* "Everything" shows one row of shows; the Podcasts tab has them all. */}
-            {found.podcasts.slice(0, scope === 'all' ? 6 : undefined).map((podcast) => (
-              <Link key={podcast.id} to={podcast.link} className="tile-link">
-                <Cover id={podcast.cover} radius={14} />
-                <b>{podcast.title}</b>
-                <small>{podcast.status}</small>
-              </Link>
-            ))}
-          </div>
-        </>
-      )}
+      {podcastsUp && podcasts}
+      {albumsAndPlaylists}
+      {!podcastsUp && podcasts}
     </>
   );
 }
