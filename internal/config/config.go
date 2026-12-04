@@ -589,14 +589,33 @@ func SaveQuality(q int) error {
 	return writeFile("quality.txt", string(rune('0'+q)))
 }
 
+// podcastVideosOffFile marks the podcast episode videos as turned off.
+const podcastVideosOffFile = "youtube-videos-off.txt"
+
+// LoadPodcastVideosOff reports whether the owner turned the podcast episode
+// videos off. They are on by default: no key is needed.
+func LoadPodcastVideosOff() bool {
+	return strings.TrimSpace(readFile(podcastVideosOffFile)) == "1"
+}
+
+// SavePodcastVideosOff turns the podcast episode videos off (true) or on.
+func SavePodcastVideosOff(off bool) error {
+	v := "0"
+	if off {
+		v = "1"
+	}
+	return writeFile(podcastVideosOffFile, v)
+}
+
 // youTubeKeyFile holds the YouTube Data API key (see LoadYouTubeAPIKey).
 const youTubeKeyFile = "youtube-api-key.txt"
 
-// LoadYouTubeAPIKey returns the YouTube Data API v3 key used to find the
-// video of a podcast episode, from $OPENDEEZER_YOUTUBE_API_KEY, else
+// LoadYouTubeAPIKey returns the optional YouTube Data API v3 key used to find
+// the video of a podcast episode, from $OPENDEEZER_YOUTUBE_API_KEY, else
 // youtube-api-key.txt in the config dir. There is no build default: without a
-// key the episode videos are off. The key belongs to the owner's Google Cloud
-// project; it is never logged and never sent to a browser.
+// key the engine searches YouTube's web search anonymously (ytvideo.Web). The
+// key belongs to the owner's Google Cloud project; it is never logged and
+// never sent to a browser.
 func LoadYouTubeAPIKey() string {
 	if v := strings.TrimSpace(os.Getenv("OPENDEEZER_YOUTUBE_API_KEY")); v != "" {
 		return v

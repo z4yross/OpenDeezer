@@ -3,11 +3,13 @@
 package main
 
 // Podcast episodes as YouTube videos (/api/podcasts/video,
-// /api/podcasts/episodes/{id}/video): the engine searches YouTube with the
-// owner's Data API key (config.LoadYouTubeAPIKey) for the video of an
-// episode and remembers the answer in <config dir>/youtube-videos.json. The
-// web UI then embeds YouTube's own player; nothing is downloaded from
-// YouTube. The key is used here only and never answered.
+// /api/podcasts/episodes/{id}/video): the engine searches YouTube for the
+// video of an episode and remembers the answer in
+// <config dir>/youtube-videos.json. It searches without a key by default
+// (ytvideo.Web: YouTube's own web search, anonymously), or with the owner's
+// optional Data API key (config.LoadYouTubeAPIKey) when one is set. The web
+// UI then embeds YouTube's own player; nothing is downloaded from YouTube.
+// The key is used here only and never answered.
 
 import (
 	"context"
@@ -26,7 +28,8 @@ import (
 
 var _ webapi.PodcastVideo = (*webEngine)(nil)
 
-// ytSearchMax bounds one search (two Data API calls).
+// ytSearchMax bounds one search (two Data API calls, or the web search, its
+// results page fallback and up to three oEmbed checks).
 const ytSearchMax = 20 * time.Second
 
 // youTubeSignInMax: how long the "Sign in to YouTube" window may stay open.
@@ -47,8 +50,12 @@ var (
 	ytOnce   sync.Once
 	ytFinder *ytvideo.Finder
 
+	// ytWeb is the keyless searcher. One for the process, so its pacing and
+	// backoff hold across searches.
+	ytWeb = &ytvideo.Web{}
+
 	// Variables so tests need no network and no Deezer session.
-	ytSearcher = func(key string) ytvideo.Searcher { return &ytvideo.API{Key: key} }
+	ytSearcher = ytSearcherDefault
 	ytMeta     = func(id string) (deezer.Episode, error) {
 		c, err := session()
 		if err != nil {
@@ -64,6 +71,15 @@ var (
 		m  map[string]deezer.Episode
 	}
 )
+
+// ytSearcherDefault searches with the Data API when a key is set, keyless
+// otherwise.
+func ytSearcherDefault(key string) ytvideo.Searcher {
+	if key == "" {
+		return ytWeb
+	}
+	return &ytvideo.API{Key: key}
+}
 
 // ytUserID is the signed-in Deezer user, "" when nobody is (a variable for tests).
 var ytUserID = func() string {
@@ -185,8 +201,15 @@ func (e *webEngine) PodcastVideoStatus() webapi.PodcastVideoStatus {
 	ytSign.mu.Lock()
 	sign := webapi.YouTubeSignIn{Available: youTubeSignIn != nil, Open: ytSign.open, Last: ytSign.last}
 	ytSign.mu.Unlock()
+	hasKey := config.LoadYouTubeAPIKey() != ""
+	search := "web"
+	if hasKey {
+		search = "api"
+	}
 	return webapi.PodcastVideoStatus{
-		Configured: config.LoadYouTubeAPIKey() != "",
+		Configured: !config.LoadPodcastVideosOff(),
+		HasKey:     hasKey,
+		Search:     search,
 		KeyFromEnv: config.YouTubeAPIKeyFromEnv(),
 		SignIn:     sign,
 	}
@@ -231,6 +254,10 @@ func (e *webEngine) SetYouTubeAPIKey(key string) error {
 	return config.SaveYouTubeAPIKey(key)
 }
 
+func (e *webEngine) SetPodcastVideosEnabled(on bool) error {
+	return config.SavePodcastVideosOff(!on)
+}
+
 func episodeVideo(id string, configured bool, en ytvideo.Entry) webapi.EpisodeVideo {
 	v := webapi.EpisodeVideo{EpisodeID: id, Configured: configured, Source: en.Source, UseAudio: en.UseAudio}
 	if v.Source == "" {
@@ -244,11 +271,18 @@ func episodeVideo(id string, configured bool, en ytvideo.Entry) webapi.EpisodeVi
 	return v
 }
 
-// ytErr turns a failure of the Data API into fixed, client-safe text.
+// errVideosOff answers a change while the episode videos are turned off.
+var errVideosOff = webapi.BadRequestf("episode videos are turned off")
+
+// ytErr turns a failure of a YouTube search into fixed, client-safe text.
 func ytErr(err error) error {
 	switch {
 	case errors.Is(err, ytvideo.ErrNoKey):
 		return webapi.BadRequestf("no YouTube API key is set")
+	case errors.Is(err, ytvideo.ErrRateLimited), errors.Is(err, ytvideo.ErrBackoff):
+		return webapi.Upstreamf("youtube: searches are paused for a few minutes")
+	case errors.Is(err, ytvideo.ErrLayout):
+		return webapi.Upstreamf("youtube: the search answer could not be read")
 	case errors.Is(err, ytvideo.ErrKeyInvalid):
 		return webapi.Upstreamf("youtube: the API key was refused")
 	case errors.Is(err, ytvideo.ErrQuota):
@@ -264,15 +298,17 @@ func ytErr(err error) error {
 }
 
 func (e *webEngine) EpisodeVideo(ctx context.Context, id string) (webapi.EpisodeVideo, error) {
-	key := config.LoadYouTubeAPIKey()
-	if key == "" {
+	if config.LoadPodcastVideosOff() {
 		return episodeVideo(id, false, ytvideo.Entry{}), nil
 	}
+	key := config.LoadYouTubeAPIKey()
 	ctx, cancel := context.WithTimeout(ctx, ytSearchMax)
 	defer cancel()
 	en, err := podcastVideos().Find(ctx, id, ytSearcher(key), func() (ytvideo.Episode, error) { return ytEpisode(id) })
 	if err != nil {
-		if errors.Is(err, ytvideo.ErrKeyInvalid) || errors.Is(err, ytvideo.ErrQuota) {
+		switch {
+		case errors.Is(err, ytvideo.ErrKeyInvalid), errors.Is(err, ytvideo.ErrQuota),
+			errors.Is(err, ytvideo.ErrLayout), errors.Is(err, ytvideo.ErrRateLimited):
 			odlog.Warn("podcast video: %v", err) // fixed text, never the key
 		}
 		return webapi.EpisodeVideo{}, ytErr(err)
@@ -281,10 +317,10 @@ func (e *webEngine) EpisodeVideo(ctx context.Context, id string) (webapi.Episode
 }
 
 func (e *webEngine) SetEpisodeVideo(ctx context.Context, id string, p webapi.EpisodeVideoPatch) (webapi.EpisodeVideo, error) {
-	key := config.LoadYouTubeAPIKey()
-	if key == "" {
-		return webapi.EpisodeVideo{}, ytErr(ytvideo.ErrNoKey)
+	if config.LoadPodcastVideosOff() {
+		return webapi.EpisodeVideo{}, errVideosOff
 	}
+	key := config.LoadYouTubeAPIKey()
 	f := podcastVideos()
 	var en ytvideo.Entry
 	if p.Link != nil {

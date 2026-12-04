@@ -537,8 +537,10 @@ download is complete, seeks use the exact frame index as before.
 #### Podcast episodes as YouTube videos
 
 When a podcast episode has a matching video on YouTube, the web UI plays it
-with YouTube's embedded player instead of Deezer's audio. The engine finds
-the video with the YouTube Data API v3 and the owner's API key; the UI embeds
+with YouTube's embedded player instead of Deezer's audio. It is on by default
+and needs no key: the engine finds the video with YouTube's own web search,
+anonymously, or with the YouTube Data API v3 when the owner set an optional
+API key. The UI embeds
 `https://www.youtube.com/embed/<videoId>` and drives it with postMessage
 (the widget protocol of the embed, `enablejsapi=1`). YouTube's IFrame API
 script is not loaded: no third-party script runs in the app's own page,
@@ -549,7 +551,7 @@ downloaded from YouTube.
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | GET | `/api/podcasts/video` | | `PodcastVideoStatus` |
-| PUT | `/api/podcasts/video` | `{"apiKey":"..."}` (`""` removes it) | `PodcastVideoStatus` |
+| PUT | `/api/podcasts/video` | `{"enabled":bool}` and/or `{"apiKey":"..."}` (`""` removes the key) | `PodcastVideoStatus` |
 | POST | `/api/podcasts/video/youtube-sign-in` | | `PodcastVideoStatus`; opens the "Sign in to YouTube" window (Windows desktop app; elsewhere `404`) |
 | GET | `/api/podcasts/episodes/{id}/video` | | `EpisodeVideo` |
 | PUT | `/api/podcasts/episodes/{id}/video` | `{"link":"https://youtu.be/..."}` and/or `{"useAudio":true}` | `EpisodeVideo` |
@@ -558,7 +560,8 @@ downloaded from YouTube.
 | DELETE | `/api/podcasts/episodes/{id}/video-position` | | `{"ok":true}`; forgets it |
 
 ```
-PodcastVideoStatus = {"configured":bool,"keyFromEnv":bool,
+PodcastVideoStatus = {"configured":bool,"hasKey":bool,"search":"web"|"api",
+  "keyFromEnv":bool,
   "signIn":{"available":bool,"open":bool,"last":""|"signed_in"|"closed"|"failed"}}
 EpisodeVideo = {"episodeId","configured":bool,"videoId":"" | "<11 chars>",
   "title","channel","durationSec","confidence":0..1,"confident":bool,
@@ -568,29 +571,59 @@ EpisodeVideo = {"episodeId","configured":bool,"videoId":"" | "<11 chars>",
 
 - **Who may call them.** The desktop UI only (`local_only`, like the Spotify
   import): a joined device and an integration token get `403`, whatever
-  their scopes, so nobody else can spend the key's quota. A joined phone
-  plays episodes as Deezer's audio.
-- **The key.** `$OPENDEEZER_YOUTUBE_API_KEY`, else `youtube-api-key.txt` in
-  the config dir (written by `PUT`, mode 0600). There is no build default:
-  without a key `configured` is `false` and every episode plays as audio.
-  No answer and no log line carries the key; a refused key, a used-up quota
-  and a network failure are `502` with fixed text.
-- **Matching.** One search (`search.list`, 100 quota units) for
+  their scopes, so nobody else can make the engine search YouTube or spend
+  the key's quota. A joined phone plays episodes as Deezer's audio.
+- **On and off.** `configured` is `true` unless the owner turned the videos
+  off (`{"enabled":false}`, kept as `youtube-videos-off.txt` in the config
+  dir). While off, every episode plays as audio, `GET .../video` answers
+  `configured:false` without searching and `PUT .../video` is `400`.
+- **Keyless search (the default, `search:"web"`).** The engine asks
+  YouTube's InnerTube search (`POST https://www.youtube.com/youtubei/v1/search`
+  with the public `WEB` client context and the "Videos" filter), the
+  endpoint youtube.com itself calls; if that fails it reads the
+  `ytInitialData` JSON of `https://www.youtube.com/results?search_query=...`.
+  From each `videoRenderer` it takes the id, title, channel, length
+  (`lengthText`) and the live/upcoming badges. The requests are anonymous:
+  a desktop browser User-Agent, `Accept-Language`, and only the consent
+  cookies `SOCS=CAI; CONSENT=YES+` (so EU users get results, not the consent
+  page); no cookie jar and never a Google session. Redirects are not
+  followed. Each answer is capped at 6 MB and each request at 15 s. One
+  search runs at a time, at least one second apart; after a failure searches
+  pause for 30 s, doubling up to 30 min (at least 10 min after a `429`),
+  and answer `502` meanwhile. An answer with no videos counts as "no
+  match" only when YouTube says "No results found"; any other layout is an
+  error (not cached), so a change on YouTube's side does not mark episodes
+  as having no video. The search cannot say whether a video may be
+  embedded: before keeping the best match the engine asks oEmbed
+  (`https://www.youtube.com/oembed?url=...`; `401`/`403` means not
+  embeddable) and moves on to the next candidate, up to three times. If
+  oEmbed does not answer the match is kept, and the player's fallback
+  (below) catches a refused embed.
+- **The optional key (`search:"api"`).** `$OPENDEEZER_YOUTUBE_API_KEY`, else
+  `youtube-api-key.txt` in the config dir (written by `PUT`, mode 0600).
+  There is no build default. With a key the engine uses the Data API
+  instead of the web search. No answer and no log line carries the key; a
+  refused key, a used-up quota and a network failure are `502` with fixed
+  text.
+- **Matching.** With a key: one search (`search.list`, 100 quota units) for
   "show + episode title", then the details of up to 8 results
-  (`videos.list`, 1 unit). Each is scored: the episode title's words in the
+  (`videos.list`, 1 unit). Without one: the web search's first 20 results.
+  Each is scored the same way: the episode title's words in the
   video title (0.6), the show's words in the channel or title (0.25), the
   length within two minutes (+0.15; more than ten minutes off -0.3), and an
   episode number of the title missing from the video's (-0.2). Videos that
   cannot be embedded, and live ones, score 0. At 0.5 a video matches; at
   0.75 (`confident`) the UI plays it by default, below it the UI offers it.
-  With the default quota of 10 000 units a day, that is about 99 new
-  episodes a day.
+  With a key and the default quota of 10 000 units a day, that is about 99
+  new episodes a day.
 - **Cache.** `youtube-videos.json` in the config dir, per episode id: a match
   is kept until it is replaced or forgotten, "no match" for seven days, at
   most 2000 episodes. A failed search is not kept.
 - **Corrections.** `link` takes any YouTube link (`watch?v=`, `youtu.be/`,
   `/embed/`, `/shorts/`, `/live/`) or a bare id; it is checked with
-  `videos.list` and refused (`400`) if the video cannot be embedded.
+  `videos.list` (with a key) or oEmbed (without one; the length is then
+  unknown, `durationSec` 0) and refused (`400`) if the video cannot be
+  embedded.
   `useAudio` is the owner's choice for that episode ("Play Deezer's audio
   instead").
 - **Playback.** While the video plays, the engine's player is paused and the
@@ -649,7 +682,12 @@ EpisodeVideo = {"episodeId","configured":bool,"videoId":"" | "<11 chars>",
   `www.youtube.com`, `m.youtube.com`; any other is refused and logged
   (host only). Downloads are refused in it, as in the Deezer sign-in window. The Android app and a browser
   have no such window: there the player is signed in only if that browser
-  is, and ads may show.
+  is, and ads may show. In Settings › Account the "YouTube Premium" row,
+  with its "Sign in to YouTube" button, shows whether or not a key is set
+  and says "Signed in to YouTube" or "Not signed in" (from `signIn.last`;
+  the engine cannot tell whether the session is still valid). This
+  sign-in is the player's, in the web profile: the engine's own searches
+  never carry it.
 
 ### History (machine-local listening log)
 
