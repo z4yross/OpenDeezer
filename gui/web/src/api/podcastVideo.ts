@@ -72,6 +72,25 @@ export const videoApi = {
     return http.request<EpisodeVideo>(`/podcasts/episodes/${id(episodeId)}/video`, { method: 'PUT', body: { link } });
   },
 
+  /** Where the owner is in the episode's video; the engine keeps it per Deezer user. Failures are ignored. */
+  savePosition: async (episodeId: string, videoId: string, positionSec: number): Promise<void> => {
+    if (isMock) {
+      demoChoices.set(episodeId, { ...demoChoices.get(episodeId), resumeSec: positionSec });
+      return;
+    }
+    await http
+      .send(`/podcasts/episodes/${id(episodeId)}/video-position`, { method: 'PUT', body: { videoId, positionSec } })
+      .catch(() => undefined);
+  },
+
+  clearPosition: async (episodeId: string): Promise<void> => {
+    if (isMock) {
+      demoChoices.set(episodeId, { ...demoChoices.get(episodeId), resumeSec: 0 });
+      return;
+    }
+    await http.send(`/podcasts/episodes/${id(episodeId)}/video-position`, { method: 'DELETE' }).catch(() => undefined);
+  },
+
   /**
    * Mark the episode as listened. The route belongs to the listened marks
    * (PUT /api/podcasts/episodes/{id}/played); an engine without them

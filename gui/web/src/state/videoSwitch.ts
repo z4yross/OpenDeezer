@@ -21,6 +21,8 @@ export interface EpisodeVideo {
   source: 'search' | 'link' | 'none';
   /** The owner picked Deezer's audio for this episode. */
   useAudio: boolean;
+  /** Where the owner stopped in this video (seconds); 0 when nowhere. Deezer's audio position is another matter. */
+  resumeSec?: number;
   episode?: { title: string; show: string; artworkUrl: string; durationMs: number };
 }
 
@@ -64,6 +66,19 @@ export function fallbackNotice(code: number): string {
   if (code === 101 || code === 150) return "The channel does not let this video play outside YouTube. Playing Deezer's audio instead.";
   if (code === 100) return "The video is gone from YouTube. Playing Deezer's audio instead.";
   return "YouTube could not play the video. Playing Deezer's audio instead.";
+}
+
+/** How far back from the saved spot a video resumes, so the listener finds the thread again. */
+export const RESUME_BACK_SEC = 5;
+/** The video's position is saved when it moved this much since the last save, and on pause and close. */
+export const SAVE_EVERY_SEC = 8;
+
+/** Where a video starts: a few seconds before the saved spot; the start when there is none or it was near the end. */
+export function resumeAt(match: Pick<EpisodeVideo, 'resumeSec'>, duration: number): number {
+  const saved = match.resumeSec ?? 0;
+  if (saved < RESUME_BACK_SEC * 2) return 0;
+  if (duration > 0 && watchedToTheEnd(saved, duration)) return 0;
+  return Math.max(0, saved - RESUME_BACK_SEC);
 }
 
 /** Watched enough to count as listened: the end, or 95 % of it. */
@@ -178,8 +193,12 @@ export interface SwitchDeps {
   /** Register the episode so the now-playing screens can show it. */
   showEpisode(ref: VideoRef, match: EpisodeVideo): void;
   notify(text: string): void;
-  /** Mark the episode as listened. Never partial progress. */
+  /** Mark the episode as listened. */
   markPlayed(episodeId: string): void;
+  /** Save where the owner is in the video (its own position, not Deezer's). */
+  savePosition(episodeId: string, videoId: string, sec: number): void;
+  /** Forget it (watched to the end). */
+  clearPosition(episodeId: string): void;
 }
 
 export type VideoSwitch = ReturnType<typeof createVideoSwitch>;
@@ -188,6 +207,10 @@ export function createVideoSwitch(deps: SwitchDeps) {
   let view: VideoView | null = null;
   let controller: VideoController | null = null;
   let marked = false;
+  /** Where the next attached player starts, 0 for the start. */
+  let startAt = 0;
+  /** The last position saved for the playing video. */
+  let savedAt = -1;
   /** Bumped by every start: a match that arrives after the listener moved on is dropped. */
   let seq = 0;
   const matches = new Map<string, EpisodeVideo>();
@@ -205,18 +228,33 @@ export function createVideoSwitch(deps: SwitchDeps) {
       controller?.play();
       return;
     }
-    if (!view) deps.quietEngine();
+    if (view) save();
+    else deps.quietEngine();
     controller = null;
     marked = false;
     view = { episodeId: ref.id, videoId: match.videoId, ref, match };
     deps.showEpisode(ref, match);
-    const duration = match.episode?.durationMs ? match.episode.durationMs / 1000 : match.durationSec || (ref.durationMs ?? 0) / 1000;
-    deps.patch({ currentId: ref.id, source: ref.label, playing: true, status: 'loading', position: 0, duration });
+    const duration = match.durationSec || (match.episode?.durationMs ? match.episode.durationMs / 1000 : (ref.durationMs ?? 0) / 1000);
+    startAt = resumeAt(match, duration);
+    savedAt = startAt;
+    deps.patch({ currentId: ref.id, source: ref.label, playing: true, status: 'loading', position: startAt, duration });
     emit();
+  }
+
+  /** Save the video's position now (pause, close, a new video), unless it was watched to the end. */
+  function save(position = controller ? controller.time() : deps.state().position): void {
+    if (!view || marked || !controller) return;
+    const sec = Math.floor(position);
+    if (sec === savedAt) return;
+    savedAt = sec;
+    deps.savePosition(view.episodeId, view.videoId, sec);
+    const m = matches.get(view.episodeId);
+    if (m) matches.set(view.episodeId, { ...m, resumeSec: sec });
   }
 
   function leave(): void {
     if (!view) return;
+    save();
     controller?.pause();
     controller = null;
     view = null;
@@ -228,6 +266,10 @@ export function createVideoSwitch(deps: SwitchDeps) {
     if (marked || !view) return;
     marked = true;
     deps.markPlayed(view.episodeId);
+    // Watched: the next time starts from the beginning.
+    deps.clearPosition(view.episodeId);
+    const m = matches.get(view.episodeId);
+    if (m) matches.set(view.episodeId, { ...m, resumeSec: 0 });
   }
 
   async function ensure(episodeId: string): Promise<EpisodeVideo | null> {
@@ -279,6 +321,9 @@ export function createVideoSwitch(deps: SwitchDeps) {
     /** Leave the video; the engine's own state shows again. */
     leave,
 
+    /** Save the video's position now (the window is closing). */
+    flush: (): void => save(),
+
     /** "Play the audio instead": remembered for the episode. */
     async useAudio(): Promise<void> {
       if (!view) return;
@@ -309,6 +354,8 @@ export function createVideoSwitch(deps: SwitchDeps) {
           view = { ...view, videoId: match.videoId, match };
           controller = null;
           marked = false;
+          startAt = 0;
+          savedAt = -1;
           deps.patch({ playing: true, status: 'loading', position: 0 });
           emit();
         } else {
@@ -323,6 +370,11 @@ export function createVideoSwitch(deps: SwitchDeps) {
 
     attach(c: VideoController | null): void {
       controller = c;
+      if (c && startAt > 0) {
+        c.seek(startAt);
+        deps.patch({ position: startAt });
+        startAt = 0;
+      }
     },
 
     toggle(): void {
@@ -331,6 +383,7 @@ export function createVideoSwitch(deps: SwitchDeps) {
       if (s.playing) {
         controller?.pause();
         deps.patch({ playing: false, status: 'paused' });
+        save();
         return;
       }
       if (s.duration > 0 && s.position >= s.duration - 0.5) controller?.seek(0);
@@ -351,6 +404,7 @@ export function createVideoSwitch(deps: SwitchDeps) {
       const position = Math.round(controller.time() * 4) / 4;
       deps.patch({ position });
       if (watchedToTheEnd(position, deps.state().duration)) markOnce();
+      else if (Math.abs(position - savedAt) >= SAVE_EVERY_SEC) save(position);
     },
 
     setVolume(volume: number): void {
@@ -363,7 +417,10 @@ export function createVideoSwitch(deps: SwitchDeps) {
       if (!view) return;
       const d = duration > 0 ? { duration } : {};
       if (state === 'playing') deps.patch({ playing: true, status: 'playing', position: time, ...d });
-      else if (state === 'paused') deps.patch({ playing: false, status: 'paused', position: time, ...d });
+      else if (state === 'paused') {
+        deps.patch({ playing: false, status: 'paused', position: time, ...d });
+        save(time);
+      }
       else if (state === 'buffering') deps.patch({ status: 'loading', ...d });
       else {
         deps.patch({ playing: false, status: 'stopped', position: duration > 0 ? duration : time, ...d });
@@ -376,6 +433,7 @@ export function createVideoSwitch(deps: SwitchDeps) {
       if (!view || !fallsBackToAudio(code)) return;
       const { ref, episodeId } = view;
       seq++;
+      controller = null; // nothing to save from a player that failed
       leave();
       deps.notify(fallbackNotice(code));
       deps.playAudio(ref);

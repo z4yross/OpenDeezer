@@ -5,9 +5,10 @@
  * While an episode plays as its video the engine is paused and its reports
  * are held back (like the browser output, state/playerLocal.ts), so the
  * store shows the video: the transport, the seek bar and the ±10 s buttons
- * all reach YouTube's player through `videoPlayer`. Nothing of the video's
- * position goes back to the engine or to Deezer; only a video watched to the
- * end marks the episode as listened.
+ * all reach YouTube's player through `videoPlayer`. The video keeps its own
+ * position (saved on the computer, per Deezer user) and resumes a few seconds
+ * before it; Deezer's audio progress is never written from it. A video
+ * watched to the end marks the episode as listened.
  */
 import { useSyncExternalStore } from 'react';
 import { api } from '../api/client';
@@ -48,7 +49,11 @@ export const video = createVideoSwitch({
     setEngineMuted(true);
   },
   restoreEngine: () => {
-    if (isMock) store.set({ playing: false, status: 'paused' });
+    // The demo player has no reports to bring back: it shows its queue's track again.
+    if (isMock) {
+      const { queue, index } = store.get();
+      store.set({ currentId: queue[index] ?? '', playing: false, status: 'paused' });
+    }
     else setEngineMuted(false);
   },
   playAudio: (ref) => audioBackend().play(episodeRef(ref)),
@@ -70,9 +75,14 @@ export const video = createVideoSwitch({
   },
   notify,
   markPlayed: (id) => void videoApi.markPlayed(id),
+  savePosition: (id, videoId, sec) => void videoApi.savePosition(id, videoId, sec),
+  clearPosition: (id) => void videoApi.clearPosition(id),
 });
 
 export const videoActive = (): boolean => video.active();
+
+// Closing the window: the last few seconds since the periodic save (best effort).
+if (typeof window !== 'undefined') window.addEventListener('pagehide', () => video.flush());
 
 /** The episode playing as its video, or null. */
 export const useVideo = (): VideoView | null => useSyncExternalStore(video.subscribe, video.current);

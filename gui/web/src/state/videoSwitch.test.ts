@@ -5,6 +5,7 @@ import {
   createVideoSwitch,
   embedUrl,
   fallsBackToAudio,
+  resumeAt,
   startMode,
   watchedToTheEnd,
 } from './videoSwitch.ts';
@@ -53,6 +54,8 @@ function world(matches: Record<string, EpisodeVideo | null>, allowed = true) {
     showEpisode: (r) => log.push(`show ${r.id}`),
     notify: (t) => log.push(`notify ${t}`),
     markPlayed: (id) => log.push(`played ${id}`),
+    savePosition: (id, videoId, sec) => log.push(`save ${id} ${videoId} ${sec}`),
+    clearPosition: (id) => log.push(`clear ${id}`),
   };
   return { log, store, choices, sw: createVideoSwitch(deps) };
 }
@@ -210,4 +213,59 @@ test('a start that is superseded while its match loads does nothing', async () =
   assert.equal(sw.current(), null);
   assert.ok(!log.includes('audio e1'));
   assert.ok(!log.includes('quiet'));
+});
+
+test('resumeAt goes back a few seconds, and starts over when nothing or the end was saved', () => {
+  assert.equal(resumeAt({ resumeSec: 300 }, 600), 295);
+  assert.equal(resumeAt({}, 600), 0);
+  assert.equal(resumeAt({ resumeSec: 6 }, 600), 0);
+  assert.equal(resumeAt({ resumeSec: 590 }, 600), 0);
+  assert.equal(resumeAt({ resumeSec: 300 }, 0), 295);
+});
+
+test('the video resumes where it was left and saves its own position while it plays, on pause and on close', async () => {
+  const { sw, log, store } = world({ e1: match({ resumeSec: 200 }) });
+  await sw.start(ref);
+  assert.equal(store.position, 195);
+  const { c, calls, at } = fakeController();
+  sw.attach(c);
+  assert.deepEqual(calls, ['seek 195']);
+  sw.onState('playing', 195, 600);
+  at(199);
+  sw.tick();
+  assert.ok(!log.some((l) => l.startsWith('save')), 'saved before it moved enough');
+  at(204);
+  sw.tick();
+  at(206);
+  sw.onState('paused', 206, 600);
+  at(230);
+  sw.leave();
+  assert.deepEqual(
+    log.filter((l) => l.startsWith('save')),
+    ['save e1 aaaaaaaaaaa 204', 'save e1 aaaaaaaaaaa 206', 'save e1 aaaaaaaaaaa 230'],
+  );
+  // Played again in the same session: from the last save, without asking the engine.
+  await sw.start(ref);
+  assert.equal(store.position, 225);
+  assert.equal(log.filter((l) => l.startsWith('lookup')).length, 1);
+  // Nothing of the video goes to Deezer's audio.
+  assert.ok(!log.some((l) => l.startsWith('audio')));
+});
+
+test('a video watched to the end forgets its position and saves no more', async () => {
+  const { sw, log } = world({ e1: match({ resumeSec: 100 }) });
+  await sw.start(ref);
+  const { c, at } = fakeController();
+  sw.attach(c);
+  at(580);
+  sw.tick();
+  at(599);
+  sw.onState('paused', 599, 600);
+  sw.leave();
+  assert.deepEqual(
+    log.filter((l) => /^(save|clear|played)/.test(l)),
+    ['played e1', 'clear e1'],
+  );
+  await sw.start(ref);
+  assert.equal(sw.current()?.episodeId, 'e1');
 });
