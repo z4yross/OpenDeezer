@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -120,6 +121,10 @@ func (f *fakeEngine) PodcastMarks() (any, error)          { return f.rec("Podcas
 func (f *fakeEngine) SetEpisodePlayed(id string, played bool) error {
 	return f.act("SetEpisodePlayed", id, played)
 }
+
+func (f *fakeEngine) PodcastNextUp(context.Context) (any, error) {
+	return f.rec("PodcastNextUp")
+}
 func (f *fakeEngine) SetPodcastFollowed(id string, on bool) error {
 	return f.act("SetPodcastFollowed", id, on)
 }
@@ -183,6 +188,13 @@ func (f *fakeEngine) QueueRemove(i int) error  { return f.act("QueueRemove", i) 
 func (f *fakeEngine) QueueMove(a, b int) error { return f.act("QueueMove", a, b) }
 func (f *fakeEngine) QueueJump(i int) error    { return f.act("QueueJump", i) }
 func (f *fakeEngine) QueueClear() error        { return f.act("QueueClear") }
+func (f *fakeEngine) QueueStep(to string) (QueueStepResult, error) {
+	if err := f.act("QueueStep", to); err != nil {
+		return QueueStepResult{}, err
+	}
+	return QueueStepResult{Moved: true, Index: 1, Track: json.RawMessage(`{"id":"9"}`)}, nil
+}
+
 func (f *fakeEngine) QueueMore() (QueueMoreResult, error) {
 	if err := f.act("QueueMore"); err != nil {
 		return QueueMoreResult{}, err
@@ -688,6 +700,7 @@ func TestReadRoutes(t *testing.T) {
 		{"/api/podcasts/latest", "LatestPodcastEpisodes"},
 		{"/api/podcasts/progress", "PodcastProgress"},
 		{"/api/podcasts/marks", "PodcastMarks"},
+		{"/api/podcasts/next-up", "PodcastNextUp"},
 		{"/api/history", "HistoryRecent 50"},
 		{"/api/history?limit=5", "HistoryRecent 5"},
 		{"/api/history/stats?days=30", "HistoryStats 30"},

@@ -13,11 +13,16 @@ import {
   initialPosition,
   outputs,
   playlists,
+  podcastEpisodes,
+  podcastPositions,
   sleepTimer,
   stations,
   streamFormat,
   tracks,
 } from '../data/mock';
+import { isListened } from '../data/format';
+import { oldestFirst, stepIndex } from '../data/nextUp';
+import type { QueueRow, StepTo } from './videoSwitch';
 import { mockDelay } from '../api/config';
 import { demoBlocks } from './blocklist';
 import type { PlayerActions, PlayerState } from './store';
@@ -77,6 +82,37 @@ export function startMockPlayer(): void {
     sleep: sleepTimer,
     settings: { quality: 2, qualities: [1, 2], gapless: true, replayGain: false, crossfade: 4, crossfadeMax: 10, downloadDir: 'D:\\Music\\OpenDeezer' },
   });
+}
+
+/** The demo show of an episode, oldest first (just the episode when it has no show). */
+function showQueue(episodeId: string): string[] {
+  const showId = podcastEpisodes.find((e) => e.id === episodeId)?.showId;
+  return showId ? oldestFirst(podcastEpisodes.filter((e) => e.showId === showId)).map((e) => e.id) : [episodeId];
+}
+
+/**
+ * The demo's side of an episode that plays as its video: its show becomes
+ * the queue, on it, and nothing plays (the video shows itself).
+ */
+export function mockQueueEpisode(episodeId: string): void {
+  const { queue, index } = store.get();
+  if (queue[index] === episodeId) return;
+  const ids = showQueue(episodeId);
+  store.set({ queue: ids, index: Math.max(0, ids.indexOf(episodeId)), endless: false });
+}
+
+/** The demo's POST /api/queue/step: the cursor moves, nothing plays. The row it lands on, or null. */
+export function mockQueueStep(to: StepTo): QueueRow | null {
+  const { queue, index } = store.get();
+  const heard = queue.map((id) => {
+    const at = podcastPositions[id];
+    return !!at && (at.played || isListened(getTrack(id).duration * 1000, at.positionMs));
+  });
+  const next = stepIndex(heard, index, to);
+  if (next < 0) return null;
+  store.set({ index: next });
+  const track = getTrack(queue[next]);
+  return { id: track.id, episode: track.kind === 'episode', label: track.artistName, durationMs: track.duration * 1000 };
 }
 
 export const mockPlayer: PlayerActions = {
@@ -148,8 +184,13 @@ export const mockPlayer: PlayerActions = {
     else if (ref.kind === 'artist') ids = ref.shuffle ? shuffled(byArtist()) : byArtist();
     else if (ref.kind === 'artistMix') ids = byArtist().reverse();
     else if (ref.kind === 'trackMix') ids = [ref.id, ...flowQueue.filter((id) => id !== ref.id)];
-    else if (ref.kind === 'episode') ids = [ref.id];
-    mockPlayer.playQueue(ids, ref.index ?? 0, ref.label);
+    let start = ref.index ?? 0;
+    if (ref.kind === 'episode') {
+      // Like the engine: the show becomes the queue, oldest first, on the episode played.
+      ids = showQueue(ref.id);
+      start = Math.max(0, ids.indexOf(ref.id));
+    }
+    mockPlayer.playQueue(ids, start, ref.label);
     if (ids.length > 0) set({ endless: ref.kind === 'flow' || ref.kind === 'station' || ref.kind === 'mix' || ref.kind === 'artistMix' || ref.kind === 'trackMix' });
   },
 

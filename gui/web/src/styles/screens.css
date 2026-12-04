@@ -1287,6 +1287,29 @@
   margin-bottom: 16px;
 }
 
+/* Under the show's primary button: which episode it starts, and why that one. */
+.next-up-note {
+  margin: -6px 0 16px;
+  max-width: 68ch;
+  color: var(--text-dim);
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+}
+
+.next-up-note b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* A followed show's next-up: its button names what it does, so the last column fits a pill. */
+.episodes.next-up .row {
+  grid-template-columns: 56px minmax(0, 1fr) 150px 32px 136px;
+}
+
+.next-up-play {
+  justify-self: end;
+}
+
 .podcast-about {
   max-width: 68ch;
   color: var(--text-dim);

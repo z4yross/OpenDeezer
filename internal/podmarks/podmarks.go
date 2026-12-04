@@ -147,6 +147,18 @@ type Store struct {
 	marks map[string]Mark
 	dirty bool // a change is not on disk yet
 	now   func() time.Time
+	// standing counts changes to where an episode stands (new, played,
+	// marked by hand, begun), not a position moving on: see StandingVersion.
+	standing uint64
+}
+
+// StandingVersion changes whenever an episode becomes known, played or
+// unplayed, or begun: what a next-up pick (NextUp) depends on. A position
+// that only moves on leaves it.
+func (s *Store) StandingVersion() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.standing
 }
 
 type fileState struct {
@@ -261,6 +273,10 @@ func (s *Store) Flush() error {
 // putLocked stores m; with save it is written now, otherwise later. A failed
 // write keeps the change in memory and is retried with the next one.
 func (s *Store) putLocked(m Mark, save bool) error {
+	old, had := s.marks[m.EpisodeID]
+	if !had || old.Played != m.Played || old.Override != m.Override || (old.PositionMS > 0) != (m.PositionMS > 0) {
+		s.standing++
+	}
 	s.marks[m.EpisodeID] = m
 	s.trimLocked()
 	s.dirty = true

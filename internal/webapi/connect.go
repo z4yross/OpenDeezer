@@ -321,6 +321,9 @@ func ValidatePlay(req PlayRequest) error {
 	if req.Index < 0 {
 		return BadRequestf("index must be >= 0")
 	}
+	if err := req.checkQueueOnly(); err != nil {
+		return err
+	}
 	for name, id := range req.ids() {
 		if id != "" && !validID(id) {
 			return BadRequestf("invalid %s", name)

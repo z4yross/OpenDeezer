@@ -12,7 +12,7 @@ import {
   startMode,
   watchedToTheEnd,
 } from './videoSwitch.ts';
-import type { EpisodeVideo, PodcastVideoStatus, SwitchDeps, VideoController, VideoPatch, VideoRef } from './videoSwitch.ts';
+import type { EpisodeVideo, PodcastVideoStatus, QueueRow, StepTo, SwitchDeps, VideoController, VideoPatch, VideoRef } from './videoSwitch.ts';
 
 const match = (over: Partial<EpisodeVideo> = {}): EpisodeVideo => ({
   episodeId: 'e1',
@@ -33,11 +33,19 @@ const ref: VideoRef = { id: 'e1', label: 'Show', durationMs: 600_000 };
 const clock = { t: 0 };
 let engineWasPlaying = false;
 
-function world(matches: Record<string, EpisodeVideo | null>, allowed = true) {
+function world(matches: Record<string, EpisodeVideo | null>, allowed = true, rows: Partial<Record<StepTo, QueueRow | null>> = {}) {
   const log: string[] = [];
+  /** What the queue saw: loads and steps (kept apart from `log`). */
+  const queueLog: string[] = [];
   const store = { playing: false, position: 0, duration: 0, currentId: '', status: 'stopped' };
   const choices: Record<string, boolean> = {};
   const deps: SwitchDeps = {
+    queueEpisode: (r) => queueLog.push(`queue ${r.id}`),
+    step: async (to) => {
+      queueLog.push(`step ${to}`);
+      return rows[to] ?? null;
+    },
+    playRow: (row) => queueLog.push(`row ${row.id}`),
     allowed: () => allowed,
     lookup: async (id) => {
       log.push(`lookup ${id}`);
@@ -68,7 +76,7 @@ function world(matches: Record<string, EpisodeVideo | null>, allowed = true) {
     savePosition: (id, videoId, sec) => log.push(`save ${id} ${videoId} ${sec}`),
     clearPosition: (id) => log.push(`clear ${id}`),
   };
-  return { log, store, choices, sw: createVideoSwitch(deps) };
+  return { log, queueLog, store, choices, sw: createVideoSwitch(deps) };
 }
 
 function fakeController() {
@@ -386,4 +394,70 @@ test('the YouTube Premium line says whether the app is signed in', () => {
   assert.match(signInLine(videoStatus({ signIn: { available: false, open: false, last: '' } })), /only possible in the Windows app/);
   // It does not depend on a key.
   assert.equal(signInLine(videoStatus({ hasKey: true })), signInLine(videoStatus()));
+});
+
+const row = (id: string, episode = true): QueueRow => ({ id, episode, label: 'Show', durationMs: 600_000 });
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+test('an episode that plays as its video still loads its show as the queue', async () => {
+  const { sw, queueLog } = world({ e1: match() });
+  await sw.start(ref);
+  assert.deepEqual(queueLog, ['queue e1']);
+  // Audio needs no load of its own: the engine's play does it.
+  const audio = world({ e1: match({ useAudio: true }) });
+  await audio.sw.start(ref);
+  assert.deepEqual(audio.queueLog, []);
+});
+
+test('at the end of a video the queue goes on past heard episodes: a video plays as video', async () => {
+  const e2 = match({ episodeId: 'e2', videoId: 'ccccccccccc' });
+  const { sw, log, queueLog } = world({ e1: match(), e2 }, true, { 'next-unheard': row('e2') });
+  await sw.start(ref);
+  sw.attach(fakeController().c);
+  sw.onState('ended', 600, 600);
+  sw.onState('ended', 600, 600); // YouTube may say it twice: one step
+  await settle();
+  await settle();
+  assert.deepEqual(queueLog, ['queue e1', 'step next-unheard', 'queue e2']);
+  assert.ok(log.includes('played e1'));
+  assert.equal(sw.current()?.episodeId, 'e2');
+  assert.equal(sw.current()?.videoId, 'ccccccccccc');
+});
+
+test('at the end of a video the next episode without a video plays as Deezer audio', async () => {
+  const { sw, log } = world({ e1: match(), e2: null }, true, { 'next-unheard': row('e2') });
+  await sw.start(ref);
+  sw.onState('ended', 600, 600);
+  await settle();
+  await settle();
+  assert.equal(sw.current(), null);
+  assert.ok(log.includes('audio e2'));
+});
+
+test('at the end of a video with nothing left to hear, the video stays where it ended', async () => {
+  const { sw, log } = world({ e1: match() });
+  await sw.start(ref);
+  sw.onState('ended', 600, 600);
+  await settle();
+  assert.equal(sw.current()?.episodeId, 'e1');
+  assert.ok(!log.some((l) => l.startsWith('audio')));
+});
+
+test('next and previous during a video move through the queue; a late previous restarts the video', async () => {
+  const e0 = match({ episodeId: 'e0', videoId: 'ddddddddddd' });
+  const { sw, store, queueLog } = world({ e1: match(), e0 }, true, { prev: row('e0'), next: row('s1', false) });
+  await sw.start(ref);
+  const { c, calls } = fakeController();
+  sw.attach(c);
+  store.position = 120;
+  assert.equal(await sw.prev(), true);
+  assert.deepEqual(calls.slice(-1), ['seek 0']);
+  assert.equal(sw.current()?.episodeId, 'e1');
+  store.position = 2;
+  await sw.prev();
+  assert.equal(sw.current()?.episodeId, 'e0');
+  // A song in the queue plays on the engine and the video goes.
+  await sw.next();
+  assert.equal(sw.current(), null);
+  assert.deepEqual(queueLog, ['queue e1', 'step prev', 'queue e0', 'step next', 'row s1']);
 });

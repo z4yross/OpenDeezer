@@ -67,7 +67,10 @@ var (
 	podBookmarksFetch = func(c *deezer.Client) ([]deezer.EpisodeProgress, error) { return c.PodcastProgress() }
 )
 
-func init() { episodeResumeMS = podMarksResumeMS }
+func init() {
+	episodeResumeMS = podMarksResumeMS
+	episodeHeard = podMarksHeard
+}
 
 // podMark is a mark as the API shows it: when it was written stays on disk.
 type podMark struct {
@@ -270,6 +273,36 @@ func podMarksResumeMS(c *deezer.Client, id string, durationMS int64) int64 {
 		return 0
 	}
 	return podmarks.StartMS(w, durationMS)
+}
+
+// podMarksHeard is episodeHeard: whether a queued episode was heard to the
+// end or marked played, the mark of this machine and Deezer's bookmark merged
+// as for resuming. It never waits for Deezer: only bookmarks already read
+// (podRememberBookmarks) count.
+func podMarksHeard(t deezer.Track) bool {
+	c := curClient()
+	if c == nil || !podmarks.ValidID(t.ID) {
+		return false
+	}
+	dur := t.DurationMS
+	var local *podmarks.Where
+	if m, ok := podMarksStore(c).Get(t.ID); ok {
+		local = &podmarks.Where{PositionMS: m.PositionMS, Played: m.Played, Override: m.Override}
+		if dur <= 0 {
+			dur = m.DurationMS
+		}
+	}
+	var dz *podmarks.Where
+	user := podMarksUserID(c)
+	podBookmarksMu.Lock()
+	if podBookmarksUser == user {
+		if w, ok := podBookmarks[t.ID]; ok {
+			dz = &w
+		}
+	}
+	podBookmarksMu.Unlock()
+	w, ok := podmarks.Merge(dz, local)
+	return ok && (w.Played || podmarks.Listened(w.PositionMS, dur))
 }
 
 // podBookmark is Deezer's bookmark of one episode, nil when there is none or

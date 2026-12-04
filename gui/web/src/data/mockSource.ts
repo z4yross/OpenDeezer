@@ -25,6 +25,7 @@ import {
   tracks,
 } from './mock';
 import { episodeProgress, plural } from './format';
+import { nextUp } from './nextUp';
 import type { AlbumView, DataSource } from './source';
 import type { Album, KeepCard, PodcastEpisode } from './types';
 
@@ -201,6 +202,14 @@ export const mockSource: DataSource = {
     const episodes = podcastEpisodes.filter((episode) => episode.showId === id).map(withProgress);
     return { show: { ...show, status: plural(episodes.length, 'episode') }, followed: followedShows.has(id), episodes };
   },
+
+  podcastNextUp: () =>
+    podcastShows
+      .filter((show) => followedShows.has(show.id))
+      .flatMap((show) => {
+        const pick = nextUp(podcastEpisodes.filter((episode) => episode.showId === show.id).map(withProgress));
+        return pick ? [{ showId: show.id, episode: pick.episode, state: pick.state }] : [];
+      }),
 
   async setPodcastFollowed(id, followed) {
     if (followed) followedShows.add(id);

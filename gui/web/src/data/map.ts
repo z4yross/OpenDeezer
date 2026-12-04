@@ -7,8 +7,9 @@ import type { Album, Artist, Playlist, PodcastEpisode, PodcastShow, Track } from
 /** Tracks as the engine sent them, to hand back unchanged when queueing. */
 const wire = new Map<string, ApiTrack>();
 
-export function toTrack(t: ApiTrack, kind: 'track' | 'episode' = 'track'): Track {
-  if (kind === 'track') wire.set(t.id, t);
+export function toTrack(t: ApiTrack, kind: 'track' | 'episode' = t.kind === 'episode' ? 'episode' : 'track'): Track {
+  // A queued episode row says so itself (a show's queue); handed back as it came, it keeps saying so.
+  if (kind === 'track' || t.kind === 'episode') wire.set(t.id, t);
   const lead = t.artists?.[0];
   return putTrack({
     id: t.id,
@@ -41,6 +42,7 @@ export function wireTrack(id: string): ApiTrack {
     albumName: t.albumTitle,
     artworkUrl: t.cover,
     explicit: false,
+    ...(t.kind === 'episode' ? { kind: 'episode' as const } : {}),
   };
 }
 
@@ -102,6 +104,7 @@ export function toEpisode(e: ApiEpisode, show?: PodcastShow, progress?: ApiEpiso
     showId: e.podcastId || show?.id || undefined,
     cover: e.artworkUrl || show?.cover || '',
     date: formatDay(e.releaseDate ?? '') || undefined,
+    released: e.releaseDate || undefined,
     length: durationMs > 0 ? formatMinutes(durationMs / 1000) : '',
     durationMs: durationMs > 0 ? durationMs : undefined,
     progressLabel: at?.label,

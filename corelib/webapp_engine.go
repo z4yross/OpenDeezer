@@ -649,10 +649,12 @@ func (e *webEngine) Play(req webapi.PlayRequest) error {
 		return webapi.ErrNotLoggedIn
 	}
 	if req.EpisodeID != "" {
-		started := withC(req.EpisodeID, func(cs *C.char) C.int {
-			return DZPlayEpisode(cs, C.longlong(req.DurationMS))
-		})
-		if started != 1 {
+		// The show becomes the queue (webapp_podcastqueue.go).
+		if req.QueueOnly { // the episode plays as its video: no audio here
+			engineQueueEpisode(c, req.EpisodeID, req.DurationMS)
+			return nil
+		}
+		if !enginePlayEpisode(c, p, req.EpisodeID, req.DurationMS) {
 			return webapi.Upstreamf("could not start the episode")
 		}
 		return nil
@@ -878,6 +880,20 @@ func (e *webEngine) QueueJump(index int) error {
 		return webapi.Upstreamf("could not start track %s", t.ID)
 	}
 	return nil
+}
+
+// QueueStep moves the queue cursor without playing (webapp_podcastqueue.go).
+func (e *webEngine) QueueStep(to string) (webapi.QueueStepResult, error) {
+	t, index, moved := engineQueueStep(to)
+	res := webapi.QueueStepResult{Moved: moved, Index: index, Track: json.RawMessage("null")}
+	if t.ID != "" {
+		b, err := json.Marshal(bridge.FromTrack(t))
+		if err != nil {
+			return res, err
+		}
+		res.Track = b
+	}
+	return res, nil
 }
 
 // QueueMore asks the queue's endless source for its next batch now (see
@@ -1106,7 +1122,9 @@ func engineTrackStarted(t deezer.Track) {
 	// (webapp_private.go); likes are separate and still go out. The decision
 	// is taken now and kept for the track's history entry.
 	private := stampPrivate(t)
-	if c := curClient(); c != nil && t.ID != "" && !private {
+	// An episode is no track for Deezer's listen log (DZPlayEpisode reports
+	// none either).
+	if c := curClient(); c != nil && t.ID != "" && !private && !t.Episode {
 		go reportPlay(c, t.ID) // best-effort, off the play path (like DZPlay)
 	}
 	kickPreload()
@@ -1161,7 +1179,7 @@ func preloadCandidate() (deezer.Track, bool) {
 		return deezer.Track{}, false
 	}
 	next, ok := engineQ.PeekNext()
-	if !ok || next.ID == "" {
+	if !ok || next.ID == "" || next.Episode { // an episode is never preloaded either
 		return deezer.Track{}, false
 	}
 	return next, true

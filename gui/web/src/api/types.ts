@@ -17,6 +17,8 @@ export interface ApiTrack {
   explicit: boolean;
   /** The varied-Flow lane a queued row came from ("Techno"); absent otherwise. */
   lane?: string;
+  /** "episode" for a podcast episode (a show's queue); absent for a song. */
+  kind?: 'episode';
 }
 
 export interface ApiAlbum {
@@ -88,6 +90,15 @@ export interface ApiEpisodeProgress {
   episode: ApiEpisode;
   positionMs: number;
   played: boolean;
+}
+
+/** GET /api/podcasts/next-up: the episode to go on with in one followed show. */
+export interface ApiPodcastNextUp {
+  podcastId: string;
+  episode: ApiEpisode;
+  /** resume: half heard; next: after the last one heard; latest: nothing heard yet; waiting: all heard. */
+  state: 'resume' | 'next' | 'latest' | 'waiting';
+  positionMs: number;
 }
 
 /** Where this machine stands in an episode (GET /api/podcasts/marks), never written to Deezer. */
@@ -205,6 +216,16 @@ export interface ApiQueueMore {
   queue: ApiQueue;
 }
 
+/** Where POST /api/queue/step moves the cursor: next-unheard goes past podcast episodes already heard. */
+export type QueueStepTo = 'next' | 'prev' | 'next-unheard';
+
+/** POST /api/queue/step: the cursor moved (or not) and nothing plays. */
+export interface ApiQueueStep {
+  moved: boolean;
+  index: number;
+  track: ApiTrack | null;
+}
+
 /** GET /api/state: everything the event stream carries, in one document. */
 export interface ApiSnapshot {
   auth: AuthStatus;
@@ -228,6 +249,8 @@ export interface PlayRequest {
   episodeId?: string;
   durationMs?: number;
   index?: number;
+  /** With episodeId: load the show as the queue, on the episode, and play nothing (it plays as its video). */
+  queueOnly?: boolean;
 }
 
 export interface ApiHome {
