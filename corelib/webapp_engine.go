@@ -650,6 +650,10 @@ func (e *webEngine) Play(req webapi.PlayRequest) error {
 	}
 	if req.EpisodeID != "" {
 		// The show becomes the queue (webapp_podcastqueue.go).
+		if req.QueueOnly { // the episode plays as its video: no audio here
+			engineQueueEpisode(c, req.EpisodeID, req.DurationMS)
+			return nil
+		}
 		if !enginePlayEpisode(c, p, req.EpisodeID, req.DurationMS) {
 			return webapi.Upstreamf("could not start the episode")
 		}
@@ -876,6 +880,20 @@ func (e *webEngine) QueueJump(index int) error {
 		return webapi.Upstreamf("could not start track %s", t.ID)
 	}
 	return nil
+}
+
+// QueueStep moves the queue cursor without playing (webapp_podcastqueue.go).
+func (e *webEngine) QueueStep(to string) (webapi.QueueStepResult, error) {
+	t, index, moved := engineQueueStep(to)
+	res := webapi.QueueStepResult{Moved: moved, Index: index, Track: json.RawMessage("null")}
+	if t.ID != "" {
+		b, err := json.Marshal(bridge.FromTrack(t))
+		if err != nil {
+			return res, err
+		}
+		res.Track = b
+	}
+	return res, nil
 }
 
 // QueueMore asks the queue's endless source for its next batch now (see

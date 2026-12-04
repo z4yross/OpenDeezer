@@ -61,6 +61,19 @@ export function oldestFirst<T extends NextUpEpisode>(episodes: readonly T[]): T[
   return list.sort((a, b) => (a.released! < b.released! ? -1 : a.released! > b.released! ? 1 : 0));
 }
 
+/**
+ * Where the queue's cursor goes from `index` (no repeat, no shuffle): the
+ * next or previous row, or for next-unheard the next row that is not an
+ * episode already heard. -1 when it cannot move. The engine does the same
+ * for POST /api/queue/step; the demo player uses this.
+ */
+export function stepIndex(heard: readonly boolean[], index: number, to: 'next' | 'prev' | 'next-unheard'): number {
+  if (to === 'prev') return index > 0 ? index - 1 : -1;
+  if (to === 'next') return index + 1 < heard.length ? index + 1 : -1;
+  for (let i = index + 1; i < heard.length; i++) if (!heard[i]) return i;
+  return -1;
+}
+
 /** What the primary button of a next-up says. */
 export function nextUpAction(state: NextUpState): string {
   switch (state) {

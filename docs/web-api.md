@@ -552,6 +552,21 @@ end, the mark of this machine and Deezer's bookmarks merged as above, without
 waiting for Deezer); they stay in the queue and `next` or a jump still plays
 them. When every episode left was heard, playback stops there.
 
+When the episode is already the queue's current row (the web UI stepped onto
+it), it plays there and the queue stays. With `"queueOnly": true` the show
+becomes the queue the same way but nothing plays: the web UI sends it when
+the episode plays as its YouTube video (see below), so the engine's audio
+stays paused and the queue is still the show. While the video plays, the
+web UI moves through that queue with `POST /api/queue/step`
+(`{"to":"next"|"prev"|"next-unheard"}`, answers
+`{"moved":bool,"index":N,"track":Track|null}`): the cursor moves and nothing
+plays; the UI then starts the row it landed on, an episode as its video when
+it has one (else `POST /api/player/play` with its `episodeId`, which plays
+the row in place), a song through the engine. At the end of a video it asks
+for `next-unheard`, which skips heard episodes as the auto-advance does and
+does not move when every episode left was heard. A video keeps its own
+position; Deezer's resume position is not touched.
+
 **Next up.** `GET /api/podcasts/next-up` names, for each followed show, the
 episode to go on with:
 
@@ -783,6 +798,7 @@ PlayRequest {                  // exactly one source
   "mixId": "…",                // a saved varied Flow (see Varied Flow)
   "tracks": [Track, …],        // only "id" is required; send durationMs when known
   "episodeId": "…", "durationMs": 0,   // podcast episode; its show becomes the queue (see Podcast queue)
+  "queueOnly": true,           // with episodeId only: load the show's queue, play nothing
   "index": 0                   // start position for tracks / album / playlist
 }
 
@@ -878,6 +894,7 @@ three are already filtered by the Not for me list; after the list changes,
 | POST | `/api/queue/move` | `{"from","to"}` | Reorder; the cursor follows |
 | POST | `/api/queue/jump` | `{"index"}` | Play that row |
 | POST | `/api/queue/more` | | Ask the endless source for its next batch now; answers `QueueMore`, not the bare queue |
+| POST | `/api/queue/step` | `{"to":"next"\|"prev"\|"next-unheard"}` | Move the cursor without playing; answers `{"moved","index","track"}` (see Podcast queue). Host only |
 
 **`POST /api/queue/more`** is for a queue view scrolled near its end. It runs
 the engine's own refill once, without waiting for the queue to be low, and

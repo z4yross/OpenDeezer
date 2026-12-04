@@ -41,12 +41,14 @@ import type {
   ApiPodcast,
   ApiQueue,
   ApiQueueMore,
+  ApiQueueStep,
   ApiSearch,
   ApiSettings,
   ApiSnapshot,
   ApiTrack,
   AuthStatus,
   PlayRequest,
+  QueueStepTo,
   Profile,
   RepeatMode,
   WebLoginStatus,
@@ -203,6 +205,8 @@ export const api = {
   queue: (signal?: AbortSignal) => get<ApiQueue>('/queue', signal),
   /** The next batch of an endless queue (Flow, a mix), now. Answers once the engine has fetched it. */
   queueMore: () => post<ApiQueueMore>('/queue/more'),
+  /** Move the cursor without playing anything (an episode's video goes on with the next row). */
+  queueStep: (to: QueueStepTo) => post<ApiQueueStep>('/queue/step', { to }),
 
   /* the "Not for me" list (docs/web-api.md); every change answers with the list */
   blocklist: (signal?: AbortSignal) => get<BlockChange>('/blocklist', signal),

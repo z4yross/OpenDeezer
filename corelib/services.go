@@ -1156,25 +1156,36 @@ func engineQueueAdvance(finishedID string) (deezer.Track, bool) {
 	if !ok || cur.ID == "" || cur.ID != finishedID {
 		return deezer.Track{}, false
 	}
-	from := engineQ.Index()
-	if !engineQ.AdvanceAuto() {
+	return advancePastHeardLocked(engineQ.AdvanceAuto)
+}
+
+// advancePastHeardLocked moves the cursor with advance and, when it lands on
+// a podcast episode already heard, on past it to the next one not heard. A
+// show's queue keeps the episodes already heard (they can be picked by
+// hand), but going on from one goes past them. When every episode left has
+// been heard, the cursor goes back where it was and ok is false. A move that
+// lands on the row it left (repeat-one) is kept. queueMu must be held.
+func advancePastHeardLocked(advance func() bool) (deezer.Track, bool) {
+	cur, ok := engineQ.Current()
+	if !ok {
+		return deezer.Track{}, false
+	}
+	from, fromID := engineQ.Index(), cur.ID
+	if !advance() {
 		return deezer.Track{}, false
 	}
 	next, ok := engineQ.Current()
-	if !ok || !next.Episode || next.ID == finishedID {
+	if !ok || !next.Episode || next.ID == fromID {
 		return next, ok
 	}
-	// A show's queue keeps the episodes already heard (they can be picked by
-	// hand), but the auto-advance goes past them to the next one not heard.
-	// When every episode left has been heard, playback ends where it was.
 	for range engineQ.Len() {
 		if !next.Episode || !episodeHeard(next) {
 			return next, true
 		}
-		if !engineQ.AdvanceAuto() {
+		if !engineQ.Next() {
 			break
 		}
-		if next, ok = engineQ.Current(); !ok || next.ID == finishedID {
+		if next, ok = engineQ.Current(); !ok || next.ID == fromID {
 			break
 		}
 	}

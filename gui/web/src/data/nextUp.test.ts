@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { nextUp, nextUpAction, oldestFirst } from './nextUp.ts';
+import { nextUp, nextUpAction, oldestFirst, stepIndex } from './nextUp.ts';
 
 interface Ep {
   id: string;
@@ -52,6 +52,16 @@ test('oldestFirst is the queue order of a show', () => {
   const ids = (l: Ep[]) => l.map((e) => e.id).join(' ');
   assert.equal(ids(oldestFirst([fresh('3'), fresh('2'), fresh('1')])), '1 2 3');
   assert.equal(ids(oldestFirst([fresh('b', '2026-02-01'), fresh('c', '2026-03-01'), fresh('a', '2026-01-01')])), 'a b c');
+});
+
+test('stepIndex moves through a queue, next-unheard past episodes already heard', () => {
+  const heard = [false, true, true, false, true];
+  assert.equal(stepIndex(heard, 0, 'next'), 1);
+  assert.equal(stepIndex(heard, 0, 'next-unheard'), 3);
+  assert.equal(stepIndex(heard, 3, 'next-unheard'), -1);
+  assert.equal(stepIndex(heard, 4, 'next'), -1);
+  assert.equal(stepIndex(heard, 3, 'prev'), 2);
+  assert.equal(stepIndex(heard, 0, 'prev'), -1);
 });
 
 test('nextUpAction names the primary button', () => {

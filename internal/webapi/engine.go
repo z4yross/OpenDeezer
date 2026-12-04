@@ -136,6 +136,33 @@ type PlayRequest struct {
 	Tracks     json.RawMessage `json:"tracks"` // array of wire tracks
 	Index      int             `json:"index"`
 	DurationMS int64           `json:"durationMs"` // episodes: known duration
+	// QueueOnly (with EpisodeID only): load the episode's show as the queue,
+	// the cursor on it, without starting the engine's audio. The web UI sends
+	// it when the episode plays as its YouTube video.
+	QueueOnly bool `json:"queueOnly,omitempty"`
+}
+
+// checkQueueOnly rejects queueOnly with anything but an episode.
+func (p PlayRequest) checkQueueOnly() error {
+	if p.QueueOnly && p.EpisodeID == "" {
+		return BadRequestf("queueOnly needs episodeId")
+	}
+	return nil
+}
+
+// Where POST /api/queue/step moves the cursor.
+const (
+	StepNext        = "next"         // the next row
+	StepPrev        = "prev"         // the previous row (as the prev button)
+	StepNextUnheard = "next-unheard" // the next row, past episodes already heard
+)
+
+// QueueStepResult is the body of POST /api/queue/step. Moved is false when
+// there was nowhere to go; Index and Track are then the cursor as it is.
+type QueueStepResult struct {
+	Moved bool            `json:"moved"`
+	Index int             `json:"index"`
+	Track json.RawMessage `json:"track"` // Track, or null
 }
 
 // ids returns the id-valued sources by JSON name.
@@ -551,6 +578,10 @@ type Engine interface {
 	// through the engine's one refill path, and waits for it. A request that
 	// adds nothing is not an error: the result carries the reason.
 	QueueMore() (QueueMoreResult, error)
+	// QueueStep moves the queue cursor (StepNext, StepPrev, StepNextUnheard)
+	// without playing anything: the web UI then starts the row itself, as a
+	// podcast episode's video or through the engine.
+	QueueStep(to string) (QueueStepResult, error)
 
 	// Blocklist: the local "not for me" list applied to Flow and the mixes
 	// (see BlockEntry). Every method needs a session. Kinds and ids arrive

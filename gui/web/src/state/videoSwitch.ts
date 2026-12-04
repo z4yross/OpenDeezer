@@ -189,8 +189,34 @@ export interface VideoPatch {
   volume?: number;
 }
 
+/** A row of the queue the video goes on to. */
+export interface QueueRow {
+  id: string;
+  /** A podcast episode (it may play as its video); a song otherwise. */
+  episode: boolean;
+  /** Shown as the source (the show). */
+  label: string;
+  durationMs?: number;
+}
+
+/** Where the queue's cursor moves: next-unheard goes past episodes already heard. */
+export type StepTo = 'next' | 'prev' | 'next-unheard';
+
+/** A "previous" this late into a video starts it over instead (as most players do). */
+export const PREV_RESTARTS_AFTER_SEC = 5;
+
 /** Everything the switch does to the world, so it can be tested on its own. */
 export interface SwitchDeps {
+  /**
+   * The episode's show becomes the queue, the cursor on the episode, and the
+   * engine plays nothing (the video does). Nothing changes when the queue's
+   * row is that episode already.
+   */
+  queueEpisode(ref: VideoRef): void;
+  /** Move the queue's cursor without playing: the row it lands on, null when it did not move. */
+  step(to: StepTo): Promise<QueueRow | null>;
+  /** Play a row that is not an episode (a song), on the engine. */
+  playRow(row: QueueRow): void;
   /** Video may play here: the computer's own window, its own output, no other device in control. */
   allowed(): boolean;
   /** The engine's match; null when it has none or cannot say. */
@@ -230,6 +256,8 @@ export function createVideoSwitch(deps: SwitchDeps) {
   let view: VideoView | null = null;
   let controller: VideoController | null = null;
   let marked = false;
+  /** The video reached its end and the queue went on (once per video). */
+  let ended = false;
   /** Where the next attached player starts, 0 for the start. */
   let startAt = 0;
   /** The last position saved for the playing video. */
@@ -267,8 +295,11 @@ export function createVideoSwitch(deps: SwitchDeps) {
     } else engine = 'quiet';
     controller = null;
     marked = false;
+    ended = false;
     view = { episodeId: ref.id, videoId: match.videoId, ref, match };
     deps.showEpisode(ref, match);
+    // The engine still holds the show's queue: next, previous and the end of the video go through it.
+    deps.queueEpisode(ref);
     const duration = match.durationSec || (match.episode?.durationMs ? match.episode.durationMs / 1000 : (ref.durationMs ?? 0) / 1000);
     startAt = resumeAt(match, duration);
     savedAt = startAt;
@@ -314,6 +345,43 @@ export function createVideoSwitch(deps: SwitchDeps) {
     return m ? remember(m) : null;
   }
 
+  async function start(ref: VideoRef): Promise<EpisodeMode> {
+    const token = ++seq;
+    if (!deps.allowed()) {
+      leave();
+      deps.playAudio(ref);
+      return 'audio';
+    }
+    const match = await ensure(ref.id);
+    if (token !== seq) return 'audio';
+    if (match && startMode(match) === 'video') {
+      enter(ref, match);
+      return 'video';
+    }
+    leave();
+    deps.playAudio(ref);
+    return 'audio';
+  }
+
+  /**
+   * Move through the queue from the video: the row the cursor lands on plays,
+   * an episode as its video when it has one (else Deezer's audio), a song on
+   * the engine. False when the cursor did not move (the end of the queue, or
+   * every episode left was heard): the video stays where it is.
+   */
+  async function goOn(to: StepTo): Promise<boolean> {
+    const token = ++seq;
+    const row = await deps.step(to).catch(() => null);
+    if (token !== seq || !row) return false;
+    if (!row.episode) {
+      leave();
+      deps.playRow(row);
+      return true;
+    }
+    await start({ id: row.id, label: row.label, durationMs: row.durationMs });
+    return true;
+  }
+
   return {
     subscribe(listener: () => void): () => void {
       listeners.add(listener);
@@ -335,22 +403,19 @@ export function createVideoSwitch(deps: SwitchDeps) {
     },
 
     /** Start an episode: its video when it has one to play, Deezer's audio otherwise. */
-    async start(ref: VideoRef): Promise<EpisodeMode> {
-      const token = ++seq;
-      if (!deps.allowed()) {
-        leave();
-        deps.playAudio(ref);
-        return 'audio';
+    start,
+
+    /** "Next" while the video plays: the queue's next row, as its video or as audio. */
+    next: (): Promise<boolean> => goOn('next'),
+
+    /** "Previous" while the video plays: the start of the video when it is under way, else the queue's previous row. */
+    prev(): Promise<boolean> {
+      if (view && deps.state().position > PREV_RESTARTS_AFTER_SEC) {
+        controller?.seek(0);
+        deps.patch({ position: 0 });
+        return Promise.resolve(true);
       }
-      const match = await ensure(ref.id);
-      if (token !== seq) return 'audio';
-      if (match && startMode(match) === 'video') {
-        enter(ref, match);
-        return 'video';
-      }
-      leave();
-      deps.playAudio(ref);
-      return 'audio';
+      return goOn('prev');
     },
 
     /** Leave the video; the engine's own state shows again. */
@@ -424,6 +489,7 @@ export function createVideoSwitch(deps: SwitchDeps) {
           view = { ...view, videoId: match.videoId, match };
           controller = null;
           marked = false;
+          ended = false;
           startAt = 0;
           savedAt = -1;
           deps.patch({ playing: true, status: 'loading', position: 0 });
@@ -456,7 +522,10 @@ export function createVideoSwitch(deps: SwitchDeps) {
         save();
         return;
       }
-      if (s.duration > 0 && s.position >= s.duration - 0.5) controller?.seek(0);
+      if (s.duration > 0 && s.position >= s.duration - 0.5) {
+        controller?.seek(0);
+        ended = false; // watched again: its end goes on again
+      }
       controller?.play();
       deps.patch({ playing: true, status: 'playing' });
     },
@@ -495,6 +564,11 @@ export function createVideoSwitch(deps: SwitchDeps) {
       else {
         deps.patch({ playing: false, status: 'stopped', position: duration > 0 ? duration : time, ...d });
         markOnce();
+        // On to the next episode of the show not heard yet, as the engine does after an episode.
+        if (!ended) {
+          ended = true;
+          void goOn('next-unheard');
+        }
       }
     },
 

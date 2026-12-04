@@ -43,16 +43,32 @@ const now = () => performance.now();
 let muted = false;
 let heldState: ApiPlayerState | null = null;
 let heldQueue: ApiQueue | null = null;
+/** While muted: the engine's queue is shown anyway (an episode's video, see setEngineMuted). */
+let queueLive = false;
 /** Told about every report that is held back (state/videoPlayback.ts). */
 let onHeld: ((state: ApiPlayerState) => void) | null = null;
 export function onHeldState(listener: (state: ApiPlayerState) => void): void {
   onHeld = listener;
 }
 
-export function setEngineMuted(on: boolean): void {
+/**
+ * Hold the engine's reports back (on) or apply them again. With `queueShown`
+ * the engine's queue still shows while its state is held: an episode playing
+ * as its video goes on through the show's queue the engine holds.
+ */
+export function setEngineMuted(on: boolean, queueShown = false): void {
+  if (on) queueLive = queueShown;
   if (on === muted) return;
   muted = on;
-  if (on) return;
+  if (on) {
+    if (queueLive && heldQueue) {
+      const queue = heldQueue;
+      heldQueue = null;
+      commitQueue(queue);
+    }
+    return;
+  }
+  queueLive = false;
   const state = heldState;
   const queue = heldQueue;
   heldState = null;
@@ -116,7 +132,7 @@ function applyQueueAnswer(queue: ApiQueue, reportsAtSend: number): void {
 function commitQueue(queue: ApiQueue): void {
   queueVersion = queue.version;
   const ids = toTracks(queue.tracks ?? []).map((t) => t.id);
-  if (muted) {
+  if (muted && !queueLive) {
     heldQueue = queue;
     return;
   }

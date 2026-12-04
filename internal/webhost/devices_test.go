@@ -111,6 +111,7 @@ var deviceNever = []string{
 	"POST /api/downloads/track/1", "POST /api/downloads/album/1", "POST /api/downloads/playlist/1", "POST /api/downloads/offline/1",
 	"GET /api/history", "GET /api/history/stats", "GET /api/update",
 	"PUT /api/podcasts/episodes/1/played", "DELETE /api/podcasts/episodes/1/played",
+	"POST /api/queue/step",
 	"POST /api/playlists", "PATCH /api/playlists/1", "DELETE /api/playlists/1", "DELETE /api/playlists/1/tracks/2",
 	"GET /api/blocklist", "POST /api/blocklist", "PATCH /api/blocklist", "GET /api/blocklist/options/1",
 	"POST /api/blocklist/check", "PATCH /api/blocklist/genre/1", "DELETE /api/blocklist/genre/1", "GET /api/blocklist/genres",

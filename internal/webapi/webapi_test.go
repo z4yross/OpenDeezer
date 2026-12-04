@@ -184,6 +184,13 @@ func (f *fakeEngine) QueueRemove(i int) error  { return f.act("QueueRemove", i) 
 func (f *fakeEngine) QueueMove(a, b int) error { return f.act("QueueMove", a, b) }
 func (f *fakeEngine) QueueJump(i int) error    { return f.act("QueueJump", i) }
 func (f *fakeEngine) QueueClear() error        { return f.act("QueueClear") }
+func (f *fakeEngine) QueueStep(to string) (QueueStepResult, error) {
+	if err := f.act("QueueStep", to); err != nil {
+		return QueueStepResult{}, err
+	}
+	return QueueStepResult{Moved: true, Index: 1, Track: json.RawMessage(`{"id":"9"}`)}, nil
+}
+
 func (f *fakeEngine) QueueMore() (QueueMoreResult, error) {
 	if err := f.act("QueueMore"); err != nil {
 		return QueueMoreResult{}, err

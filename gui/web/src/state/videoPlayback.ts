@@ -15,6 +15,8 @@ import { api } from '../api/client';
 import { isMock } from '../api/config';
 import { videoApi } from '../api/podcastVideo';
 import { getTrack, putTrack } from '../data/catalog';
+import { toTrack } from '../data/map';
+import { mockQueueEpisode, mockQueueStep } from './playerMock';
 import { notify } from './notice';
 import { getOutputMode } from './output';
 import type { PlaybackActions } from './playerLocal';
@@ -47,9 +49,22 @@ export const video = createVideoSwitch({
     if (isMock) return false;
     const playing = store.get().playing;
     if (playing) api.command('pause').catch(() => undefined);
-    setEngineMuted(true);
+    // The engine's queue stays in view: it is the show the video goes on with.
+    setEngineMuted(true, true);
     return playing;
   },
+  queueEpisode: (ref) => {
+    if (isMock) return mockQueueEpisode(ref.id);
+    api.play({ episodeId: ref.id, durationMs: ref.durationMs ?? 0, queueOnly: true }).catch(() => undefined);
+  },
+  step: async (to) => {
+    if (isMock) return mockQueueStep(to);
+    const answer = await api.queueStep(to);
+    if (!answer.moved || !answer.track) return null;
+    const track = toTrack(answer.track);
+    return { id: track.id, episode: track.kind === 'episode', label: track.artistName || 'Podcast', durationMs: track.duration * 1000 };
+  },
+  playRow: (row) => audioBackend().playTrack(row.id),
   pauseEngine: () => {
     if (!isMock) api.command('pause').catch(() => undefined);
   },
@@ -105,12 +120,9 @@ export const useVideo = (): VideoView | null => useSyncExternalStore(video.subsc
 export const videoPlayer: PlaybackActions = {
   tickMs: 500,
   toggle: () => video.toggle(),
-  next: () => {
-    video.leave();
-    return audioBackend().next();
-  },
-  // An episode has no previous one: back to its start.
-  prev: () => video.seek(0),
+  // Next and previous go through the show's queue: an episode with a video plays as it, any other row as audio.
+  next: () => void video.next(),
+  prev: () => void video.prev(),
   seek: (seconds) => video.seek(seconds),
   tick: () => video.tick(),
   playQueue: (ids, startIndex, source) => {

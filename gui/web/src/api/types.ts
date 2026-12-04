@@ -216,6 +216,16 @@ export interface ApiQueueMore {
   queue: ApiQueue;
 }
 
+/** Where POST /api/queue/step moves the cursor: next-unheard goes past podcast episodes already heard. */
+export type QueueStepTo = 'next' | 'prev' | 'next-unheard';
+
+/** POST /api/queue/step: the cursor moved (or not) and nothing plays. */
+export interface ApiQueueStep {
+  moved: boolean;
+  index: number;
+  track: ApiTrack | null;
+}
+
 /** GET /api/state: everything the event stream carries, in one document. */
 export interface ApiSnapshot {
   auth: AuthStatus;
@@ -239,6 +249,8 @@ export interface PlayRequest {
   episodeId?: string;
   durationMs?: number;
   index?: number;
+  /** With episodeId: load the show as the queue, on the episode, and play nothing (it plays as its video). */
+  queueOnly?: boolean;
 }
 
 export interface ApiHome {

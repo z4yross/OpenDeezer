@@ -338,6 +338,9 @@ func (h *Handler) routes() {
 		if n := req.sources(); n != 1 {
 			return BadRequestf("exactly one of trackId, albumId, playlistId, episodeId, mixTrackId, mixArtistId, mixId, flow, tracks is required (got %d)", n)
 		}
+		if err := req.checkQueueOnly(); err != nil {
+			return err
+		}
 		if req.Index < 0 {
 			return BadRequestf("index must be >= 0")
 		}
@@ -519,6 +522,20 @@ func (h *Handler) routes() {
 			return BadRequestf("from and to must be >= 0")
 		}
 		return e.QueueMove(*req.From, *req.To)
+	})
+	h.handle("POST /api/queue/step", func(r *http.Request) (any, error) {
+		var req struct {
+			To string `json:"to"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		switch req.To {
+		case StepNext, StepPrev, StepNextUnheard:
+		default:
+			return nil, BadRequestf("to must be next, prev or next-unheard")
+		}
+		return e.QueueStep(req.To)
 	})
 	h.handle("POST /api/queue/more", func(*http.Request) (any, error) {
 		res, err := e.QueueMore()
