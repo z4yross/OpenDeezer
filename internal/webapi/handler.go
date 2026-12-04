@@ -229,6 +229,18 @@ func (h *Handler) routes() {
 	h.handle("GET /api/podcasts/popular", func(*http.Request) (any, error) { return e.PopularPodcasts() })
 	h.handle("GET /api/podcasts/latest", func(*http.Request) (any, error) { return e.LatestPodcastEpisodes() })
 	h.handle("GET /api/podcasts/progress", func(*http.Request) (any, error) { return e.PodcastProgress() })
+	h.handle("GET /api/podcasts/marks", func(*http.Request) (any, error) { return e.PodcastMarks() })
+	played := func(on bool) endpoint {
+		return func(r *http.Request) (any, error) {
+			id, err := pathID(r, "id")
+			if err != nil {
+				return nil, err
+			}
+			return nil, e.SetEpisodePlayed(id, on)
+		}
+	}
+	h.handle("PUT /api/podcasts/episodes/{id}/played", played(true))
+	h.handle("DELETE /api/podcasts/episodes/{id}/played", played(false))
 
 	title := func(r *http.Request) (string, error) {
 		var req struct {

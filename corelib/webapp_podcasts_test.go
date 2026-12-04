@@ -22,6 +22,9 @@ func TestWebAPIPodcastRoutes(t *testing.T) {
 		{"GET", "/api/podcasts/popular"},
 		{"GET", "/api/podcasts/latest"},
 		{"GET", "/api/podcasts/progress"},
+		{"GET", "/api/podcasts/marks"},
+		{"PUT", "/api/podcasts/episodes/1/played"},
+		{"DELETE", "/api/podcasts/episodes/1/played"},
 	} {
 		if code, body := webDo(t, h, c.method, c.path, ""); code != 401 {
 			t.Fatalf("%s %s logged out: %d %v", c.method, c.path, code, body)
