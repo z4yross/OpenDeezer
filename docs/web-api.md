@@ -583,7 +583,24 @@ EpisodeVideo = {"episodeId","configured":bool,"videoId":"" | "<11 chars>",
   endpoint youtube.com itself calls; if that fails it reads the
   `ytInitialData` JSON of `https://www.youtube.com/results?search_query=...`.
   From each `videoRenderer` it takes the id, title, channel, length
-  (`lengthText`) and the live/upcoming badges. The requests are anonymous:
+  (`lengthText`) and the live/upcoming badges; from each video
+  `lockupViewModel` (the newer layout) the `contentId`, the title, the
+  channel (first metadata row), the length and live badges of its
+  thumbnail badges. Playlists and channels are left out.
+- **Language.** YouTube shows anonymous viewers a creator's translated
+  titles in the interface language, so a Spanish episode searched in
+  English comes back with English titles that match nothing. The engine
+  guesses the episode's language from its title, show and description
+  (English, Spanish, Portuguese, French or German; otherwise English) and
+  searches with that `hl` and `Accept-Language`. Misses kept by the
+  English-only version (file version 1) are searched again once.
+- **Sign-in wall.** Some queries are hidden from anonymous viewers
+  ("Confirm your age", a notice with a sign-in button, no videos): a word
+  of the title can be enough. That is an answer, not a failure (no
+  backoff): the engine searches the show's name alone, which lists its
+  recent videos, and scores those. If that is hidden too, the episode is a
+  "no match" like any other; a pasted link still works.
+- **Requests.** The requests are anonymous:
   a desktop browser User-Agent, `Accept-Language`, and only the consent
   cookies `SOCS=CAI; CONSENT=YES+` (so EU users get results, not the consent
   page); no cookie jar and never a Google session. Redirects are not
@@ -594,9 +611,11 @@ EpisodeVideo = {"episodeId","configured":bool,"videoId":"" | "<11 chars>",
   that runs into the engine's 20 s bound counts as a failure; one the UI
   dropped does not. An answer with no videos counts as "no match" only
   when YouTube says "No results found" (the title of its empty-search
-  notice, in en-US); any other notice or layout is an
+  notice, in the language searched); any other notice or layout is an
   error (not cached), so a change on YouTube's side does not mark episodes
-  as having no video. The search cannot say whether a video may be
+  as having no video. That error is logged with the answer's top-level
+  keys and the renderer and view model names in it (names only, never a
+  value), so a layout change can be diagnosed from the log. The search cannot say whether a video may be
   embedded: before keeping the best match the engine asks oEmbed
   (`https://www.youtube.com/oembed?url=...`; `401`/`403` means not
   embeddable) and moves on to the next candidate, up to three times. If

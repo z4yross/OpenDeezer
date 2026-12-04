@@ -1,0 +1,366 @@
+{
+ "responseContext": {
+  "visitorData": "trimmed"
+ },
+ "estimatedResults": "25829",
+ "contents": {
+  "twoColumnSearchResultsRenderer": {
+   "primaryContents": {
+    "sectionListRenderer": {
+     "contents": [
+      {
+       "itemSectionRenderer": {
+        "contents": [
+         {
+          "videoRenderer": {
+           "videoId": "zqqx7ISj3Xs",
+           "title": {
+            "runs": [
+             {
+              "text": "¡Llegó diciembre, HP! Rodolfo Aicardi, chicharrón y regalos piratas de infancia"
+             }
+            ]
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "lengthText": {
+            "accessibility": {
+             "accessibilityData": {
+              "label": "41 minutos y 55 segundos"
+             }
+            },
+            "simpleText": "41:55"
+           },
+           "badges": [
+            {
+             "metadataBadgeRenderer": {
+              "style": "BADGE_STYLE_TYPE_SIMPLE",
+              "label": "Nuevo"
+             }
+            }
+           ],
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "text": {
+               "accessibility": {
+                "accessibilityData": {
+                 "label": "41 minutos y 55 segundos"
+                }
+               },
+               "simpleText": "41:55"
+              },
+              "style": "DEFAULT"
+             }
+            }
+           ]
+          }
+         },
+         {
+          "videoRenderer": {
+           "videoId": "LBWPFr49dkQ",
+           "title": {
+            "runs": [
+             {
+              "text": "Crezca Mijo  -  SOSPECHOSAMENTE LIGHT"
+             }
+            ]
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "lengthText": {
+            "accessibility": {
+             "accessibilityData": {
+              "label": "48 minutos y 5 segundos"
+             }
+            },
+            "simpleText": "48:05"
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "text": {
+               "accessibility": {
+                "accessibilityData": {
+                 "label": "48 minutos y 5 segundos"
+                }
+               },
+               "simpleText": "48:05"
+              },
+              "style": "DEFAULT"
+             }
+            }
+           ]
+          }
+         },
+         {
+          "videoRenderer": {
+           "videoId": "lGYdJf-6rk8",
+           "title": {
+            "runs": [
+             {
+              "text": "El tiempo 'locura' todo... la dislexia nos respira en la nuca | Sospechosamente Light"
+             }
+            ]
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "lengthText": {
+            "accessibility": {
+             "accessibilityData": {
+              "label": "41 minutos y 23 segundos"
+             }
+            },
+            "simpleText": "41:23"
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "text": {
+               "accessibility": {
+                "accessibilityData": {
+                 "label": "41 minutos y 23 segundos"
+                }
+               },
+               "simpleText": "41:23"
+              },
+              "style": "DEFAULT"
+             }
+            }
+           ]
+          }
+         },
+         {
+          "videoRenderer": {
+           "videoId": "5jXBSJbdGr4",
+           "title": {
+            "runs": [
+             {
+              "text": "\"Es para un personaje\": La excusa de Santiago Rendón para pintarse las canas | Sospechosamente Light"
+             }
+            ]
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "lengthText": {
+            "accessibility": {
+             "accessibilityData": {
+              "label": "44 minutos y 11 segundos"
+             }
+            },
+            "simpleText": "44:11"
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "text": {
+               "accessibility": {
+                "accessibilityData": {
+                 "label": "44 minutos y 11 segundos"
+                }
+               },
+               "simpleText": "44:11"
+              },
+              "style": "DEFAULT"
+             }
+            }
+           ]
+          }
+         },
+         {
+          "videoRenderer": {
+           "videoId": "2tPnsHaxAaA",
+           "title": {
+            "runs": [
+             {
+              "text": "Las veces que lloramos por John Lennon y porque estuvimos enfermos | Sospechosamente light"
+             }
+            ]
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "lengthText": {
+            "accessibility": {
+             "accessibilityData": {
+              "label": "39 minutos y 29 segundos"
+             }
+            },
+            "simpleText": "39:29"
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "text": {
+               "accessibility": {
+                "accessibilityData": {
+                 "label": "39 minutos y 29 segundos"
+                }
+               },
+               "simpleText": "39:29"
+              },
+              "style": "DEFAULT"
+             }
+            }
+           ]
+          }
+         },
+         {
+          "videoRenderer": {
+           "videoId": "vf6_rnClBvk",
+           "title": {
+            "runs": [
+             {
+              "text": "Insuperación personal - SOSPECHOSAMENTE LIGHT"
+             }
+            ]
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "ownerText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "text": "Sospechosamente Light"
+             }
+            ]
+           },
+           "lengthText": {
+            "accessibility": {
+             "accessibilityData": {
+              "label": "47 minutos y 21 segundos"
+             }
+            },
+            "simpleText": "47:21"
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "text": {
+               "accessibility": {
+                "accessibilityData": {
+                 "label": "47 minutos y 21 segundos"
+                }
+               },
+               "simpleText": "47:21"
+              },
+              "style": "DEFAULT"
+             }
+            }
+           ]
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

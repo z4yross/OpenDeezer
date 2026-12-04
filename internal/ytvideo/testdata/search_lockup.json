@@ -1,0 +1,86 @@
+{
+ "responseContext": {"visitorData": "trimmed"},
+ "estimatedResults": "3",
+ "contents": {
+  "twoColumnSearchResultsRenderer": {
+   "primaryContents": {
+    "sectionListRenderer": {
+     "contents": [
+      {
+       "itemSectionRenderer": {
+        "contents": [
+         {
+          "lockupViewModel": {
+           "contentId": "LBWPFr49dkQ",
+           "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+           "contentImage": {
+            "thumbnailViewModel": {
+             "image": {"sources": [{"url": "https://i.ytimg.com/vi/LBWPFr49dkQ/hq720.jpg", "width": 720, "height": 404}]},
+             "overlays": [
+              {
+               "thumbnailBottomOverlayViewModel": {
+                "badges": [
+                 {"thumbnailBadgeViewModel": {"text": "48:05", "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT", "animationActivationTargetId": "LBWPFr49dkQ"}}
+                ]
+               }
+              }
+             ]
+            }
+           },
+           "metadata": {
+            "lockupMetadataViewModel": {
+             "title": {"content": "Crezca Mijo  -  SOSPECHOSAMENTE LIGHT"},
+             "metadata": {
+              "contentMetadataViewModel": {
+               "metadataRows": [
+                {"metadataParts": [{"text": {"content": "Sospechosamente Light"}}]},
+                {"metadataParts": [{"text": {"content": "120 k vistas"}}, {"text": {"content": "hace 2 semanas"}}]}
+               ],
+               "delimiter": " • "
+              }
+             }
+            }
+           }
+          }
+         },
+         {
+          "lockupViewModel": {
+           "contentId": "PLxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+           "contentType": "LOCKUP_CONTENT_TYPE_PLAYLIST",
+           "metadata": {"lockupMetadataViewModel": {"title": {"content": "Sospechosamente Light - Temporada 3"}}}
+          }
+         },
+         {
+          "lockupViewModel": {
+           "contentId": "7QspjVfW9Ds",
+           "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+           "contentImage": {
+            "thumbnailViewModel": {
+             "overlays": [
+              {
+               "thumbnailOverlayBadgeViewModel": {
+                "thumbnailBadges": [
+                 {"thumbnailBadgeViewModel": {"text": "EN VIVO", "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE"}}
+                ]
+               }
+              }
+             ]
+            }
+           },
+           "metadata": {
+            "lockupMetadataViewModel": {
+             "title": {"content": "SOSPECHOSAMENTE LIGHT | LIVE"},
+             "metadata": {"contentMetadataViewModel": {"metadataRows": [{"metadataParts": [{"text": {"content": "Sospechosamente Light"}}]}]}}
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

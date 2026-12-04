@@ -30,6 +30,9 @@ type Episode struct {
 	Show  string
 	// DurationSec is 0 when unknown.
 	DurationSec int
+	// Lang is the episode's language as GuessLang reads it ("" unknown):
+	// the keyless search asks YouTube for titles in it.
+	Lang string
 }
 
 // Candidate is one video of a search answer.
