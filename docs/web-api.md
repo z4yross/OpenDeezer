@@ -593,7 +593,9 @@ EpisodeVideo = {"episodeId","configured":bool,"videoId":"" | "<11 chars>",
   guesses the episode's language from its title, show and description
   (English, Spanish, Portuguese, French or German; otherwise English) and
   searches with that `hl` and `Accept-Language`. Misses kept by the
-  English-only version (file version 1) are searched again once.
+  English-only version (file version 1) are searched again once. Going
+  back to an older build discards the version 2 file it cannot read, with
+  the pasted links and the "Deezer's audio" choices in it.
 - **Sign-in wall.** Some queries are hidden from anonymous viewers
   ("Confirm your age", a notice with a sign-in button, no videos): a word
   of the title can be enough. That is an answer, not a failure (no

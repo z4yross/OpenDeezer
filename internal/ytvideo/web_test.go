@@ -430,9 +430,42 @@ func TestWebNoResultsNoticeIsReadInTheLanguageAskedFor(t *testing.T) {
 	}
 }
 
+func TestWebOnlyASignInButtonMakesAWall(t *testing.T) {
+	parse := func(js string) error {
+		var tree any
+		if err := json.Unmarshal([]byte(js), &tree); err != nil {
+			t.Fatal(err)
+		}
+		_, err := parseSearch(tree, "")
+		return err
+	}
+	promo := func(title, button string) string {
+		return `{"contents":{"x":[{"backgroundPromoRenderer":{"title":{"runs":[{"text":"` + title + `"}]},"ctaButton":{"buttonRenderer":` + button + `}}}]}}`
+	}
+	retry := `{"text":{"runs":[{"text":"Retry"}]},"navigationEndpoint":{"commandMetadata":{"webCommandMetadata":{"url":"/results?search_query=q"}},"searchEndpoint":{"query":"q"}}}`
+	elsewhere := `{"navigationEndpoint":{"commandMetadata":{"webCommandMetadata":{"url":"https://accounts.google.com.evil.example/ServiceLogin"}}}}`
+	signInURL := `{"navigationEndpoint":{"commandMetadata":{"webCommandMetadata":{"url":"https://accounts.google.com/ServiceLogin?service=youtube"}}}}`
+	signInEndpoint := `{"navigationEndpoint":{"signInEndpoint":{"hack":true}}}`
+
+	if err := parse(promo("Something went wrong", retry)); !errors.Is(err, ErrLayout) {
+		t.Errorf("notice with Retry = %v, want ErrLayout", err)
+	}
+	if err := parse(promo("Something went wrong", elsewhere)); !errors.Is(err, ErrLayout) {
+		t.Errorf("notice with a look-alike host = %v, want ErrLayout", err)
+	}
+	if err := parse(promo("No results found", signInEndpoint)); err != nil {
+		t.Errorf("no results with a button = %v, want no results", err)
+	}
+	for _, b := range []string{signInURL, signInEndpoint} {
+		if err := parse(promo("Confirm your age", b)); !errors.Is(err, ErrSignInRequired) {
+			t.Errorf("sign-in button %s = %v", b, err)
+		}
+	}
+}
+
 func TestWebLayoutErrorNamesKeysOnly(t *testing.T) {
 	var tree any
-	json.Unmarshal([]byte(`{"responseContext":{"visitorData":"SECRET"},"contents":{"newResultsRenderer":{"items":[{"fancyCardViewModel":{"title":"SECRET TITLE"}}]}}}`), &tree)
+	json.Unmarshal([]byte(`{"responseContext":{"visitorData":"SECRET"},"SECRET key, odd Renderer":1,"contents":{"newResultsRenderer":{"items":[{"fancyCardViewModel":{"title":"SECRET TITLE"}},{"SECRET-ViewModel":{}}]}}}`), &tree)
 	_, err := parseSearch(tree, "")
 	var le *LayoutError
 	if !errors.As(err, &le) || !errors.Is(err, ErrLayout) {

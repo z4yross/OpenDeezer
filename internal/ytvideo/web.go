@@ -343,7 +343,8 @@ func initialData(page []byte) (any, bool) {
 //   - a real "no results" only when it carries YouTube's empty-search notice
 //     in the language asked for (a backgroundPromoRenderer titled
 //     noResultsTexts[lang], without a button);
-//   - ErrSignInRequired when the notice asks to sign in ("Confirm your age");
+//   - ErrSignInRequired when the notice's button leads to Google's sign-in
+//     ("Confirm your age", see signInButton);
 //   - otherwise a notice or a layout this code does not know, a LayoutError
 //     (ErrLayout), which the Finder does not remember as a no-match.
 func parseSearch(tree any, lang string) ([]Candidate, error) {
@@ -378,10 +379,10 @@ func parseSearch(tree any, lang string) ([]Candidate, error) {
 					continue
 				case "backgroundPromoRenderer":
 					switch {
-					case field(x, "ctaButton") != nil:
-						signIn = true
 					case text(field(x, "title")) == noResultsTexts[lang]:
 						empty = true
+					case signInButton(field(x, "ctaButton")):
+						signIn = true
 					}
 				}
 				walk(x, depth+1)
@@ -429,7 +430,7 @@ func layoutHint(tree any) string {
 		switch v := v.(type) {
 		case map[string]any:
 			for _, k := range sortedKeys(v) {
-				if (strings.HasSuffix(k, "Renderer") || strings.HasSuffix(k, "ViewModel")) && !seen[k] && len(names) < 12 {
+				if (strings.HasSuffix(k, "Renderer") || strings.HasSuffix(k, "ViewModel")) && hintKey(k) && !seen[k] && len(names) < 12 {
 					seen[k] = true
 					names = append(names, k)
 				}
@@ -442,7 +443,42 @@ func layoutHint(tree any) string {
 		}
 	}
 	walk(top["contents"], 0)
-	return "keys: " + strings.Join(sortedKeys(top), ",") + "; contents: " + strings.Join(names, ",")
+	var keys []string
+	for _, k := range sortedKeys(top) {
+		if hintKey(k) && len(keys) < 16 {
+			keys = append(keys, k)
+		}
+	}
+	return "keys: " + strings.Join(keys, ",") + "; contents: " + strings.Join(names, ",")
+}
+
+// hintKey: a key plain enough to name in a log line.
+func hintKey(k string) bool {
+	if k == "" || len(k) > 40 {
+		return false
+	}
+	for _, r := range k {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// signInButton reports whether a notice's button leads to Google's sign-in:
+// a signInEndpoint, or a link to accounts.google.com/ServiceLogin. A notice
+// with any other button ("Retry") is not a sign-in wall.
+func signInButton(cta any) bool {
+	end, _ := field(field(cta, "buttonRenderer"), "navigationEndpoint").(map[string]any)
+	if end == nil {
+		return false
+	}
+	if _, ok := end["signInEndpoint"]; ok {
+		return true
+	}
+	u, _ := field(field(end, "commandMetadata"), "webCommandMetadata").(map[string]any)["url"].(string)
+	parsed, err := url.Parse(u)
+	return err == nil && parsed.Scheme == "https" && parsed.Host == "accounts.google.com" && strings.HasPrefix(parsed.Path, "/ServiceLogin")
 }
 
 // lockupViewModel reads a video of the newer result layout:
