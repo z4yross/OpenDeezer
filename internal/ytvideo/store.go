@@ -46,11 +46,23 @@ type Entry struct {
 	Checked     time.Time `json:"checked"`
 }
 
-// Searcher is the part of API the Finder needs (a stub in tests).
+// Searcher is what the Finder searches with: API (with a key) or Web
+// (keyless), a stub in tests.
 type Searcher interface {
 	Search(ctx context.Context, q string) ([]Candidate, error)
 	Videos(ctx context.Context, ids []string) ([]Candidate, error)
 }
+
+// EmbedChecker is implemented by a Searcher whose Search cannot tell whether
+// a video may be embedded (Web). The Finder asks it about the best match
+// before keeping it; an error means "could not say" and keeps the match (the
+// player falls back to the audio if embedding is refused).
+type EmbedChecker interface {
+	Embeddable(ctx context.Context, videoID string) (bool, error)
+}
+
+// maxEmbedChecks bounds the embed checks of one Find.
+const maxEmbedChecks = 3
 
 // Finder finds and remembers the video of each episode. The zero value is not
 // usable; see NewFinder.
@@ -123,13 +135,35 @@ func (f *Finder) Find(ctx context.Context, id string, s Searcher, episode func()
 	}
 	old, _ := f.Get(id)
 	e := Entry{Source: SourceNone, Checked: f.now(), UseAudio: old.UseAudio}
-	if best, score, ok := Best(ep, cs); ok {
+	if best, score, ok := bestEmbeddable(ctx, ep, cs, s); ok {
 		e.VideoID, e.Title, e.Channel, e.DurationSec = best.VideoID, best.Title, best.Channel, best.DurationSec
 		e.Confidence = round2(score)
 		e.Source = SourceSearch
 	}
 	f.put(id, e)
 	return e, nil
+}
+
+// bestEmbeddable is Best, skipping the candidates the searcher's
+// EmbedChecker says cannot be embedded.
+func bestEmbeddable(ctx context.Context, ep Episode, cs []Candidate, s Searcher) (Candidate, float64, bool) {
+	ec, check := s.(EmbedChecker)
+	cs = append([]Candidate(nil), cs...)
+	for i := 0; ; i++ {
+		best, score, ok := Best(ep, cs)
+		if !ok || !check || i >= maxEmbedChecks {
+			return best, score, ok // past the checks: the player's fallback decides
+		}
+		embeddable, err := ec.Embeddable(ctx, best.VideoID)
+		if err != nil || embeddable {
+			return best, score, true
+		}
+		for j := range cs {
+			if cs[j].VideoID == best.VideoID {
+				cs[j].Embeddable = false
+			}
+		}
+	}
 }
 
 // SetLink makes the video of link the episode's, whatever the search found.

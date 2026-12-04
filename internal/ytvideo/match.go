@@ -1,8 +1,10 @@
 // Package ytvideo finds the YouTube video of a podcast episode, so the web UI
 // can play the episode as an embedded YouTube player instead of Deezer's
-// audio. Nothing is downloaded from YouTube: the engine only searches (YouTube
-// Data API v3, with the owner's API key) and remembers which video belongs to
-// which episode. The key never leaves the engine.
+// audio. Nothing is downloaded from YouTube: the engine only searches and
+// remembers which video belongs to which episode. It searches without a key
+// by default (Web: YouTube's own web search, anonymously), or with the
+// owner's YouTube Data API v3 key when one is set (API). The key never leaves
+// the engine.
 package ytvideo
 
 import (
