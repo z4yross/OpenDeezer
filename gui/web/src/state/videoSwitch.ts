@@ -1,14 +1,15 @@
 /**
  * Podcast episodes as YouTube videos: the pure part (no imports with side
- * effects, so it runs under `node --test`). The engine finds the video with
- * the owner's YouTube API key (GET /api/podcasts/episodes/{id}/video); this
- * app embeds YouTube's own player. Nothing is downloaded from YouTube.
+ * effects, so it runs under `node --test`). The engine finds the video (GET
+ * /api/podcasts/episodes/{id}/video) with YouTube's own web search, no key
+ * needed, or with the owner's optional YouTube Data API key; this app embeds
+ * YouTube's own player. Nothing is downloaded from YouTube.
  */
 
 /** GET /api/podcasts/episodes/{id}/video. */
 export interface EpisodeVideo {
   episodeId: string;
-  /** A YouTube API key is set on the computer. */
+  /** Episode videos are on (the default; no key needed). */
   configured: boolean;
   /** "" when no video matches. */
   videoId: string;
@@ -28,7 +29,12 @@ export interface EpisodeVideo {
 
 /** GET /api/podcasts/video. */
 export interface PodcastVideoStatus {
+  /** Episode videos are on. */
   configured: boolean;
+  /** An optional YouTube Data API key is set; searches use it. */
+  hasKey: boolean;
+  /** How episodes are searched: YouTube's web search without a key, or the Data API. */
+  search: 'web' | 'api';
   keyFromEnv: boolean;
   signIn: { available: boolean; open: boolean; last: '' | 'signed_in' | 'closed' | 'failed' };
 }
@@ -116,27 +122,31 @@ export function settingLine(status: PodcastVideoStatus | null, error = ''): stri
   if (error) return error;
   if (!status) return 'Checking';
   if (!status.configured) {
-    return 'Off. Paste a YouTube Data API v3 key to play podcast episodes as their YouTube video when one matches.';
+    return 'Off. Podcast episodes play as Deezer audio only.';
   }
-  return status.keyFromEnv
-    ? 'On. The key comes from OPENDEEZER_YOUTUBE_API_KEY. Episodes with a matching YouTube video play as the video.'
-    : 'On. Episodes with a matching YouTube video play as the video. The key stays on this computer.';
+  return 'On. Podcast episodes with a matching YouTube video play as the video. The engine looks them up on YouTube without signing in; no key is needed.';
 }
 
-/** The line under "YouTube account" in Settings. */
+/** The line under the optional API key in Settings. */
+export function keyLine(status: PodcastVideoStatus): string {
+  if (status.keyFromEnv) return 'Searching with the YouTube Data API key from OPENDEEZER_YOUTUBE_API_KEY.';
+  if (status.hasKey) return 'Searching with your YouTube Data API key. It stays on this computer. Remove it to search without a key.';
+  return "Optional. Without a key the engine uses YouTube's web search. A Data API v3 key uses the official API instead.";
+}
+
+/** The line under "YouTube Premium" in Settings: the state, then what to do. */
 export function signInLine(status: PodcastVideoStatus | null): string {
   if (!status?.signIn.available) {
-    return 'Ads may show in the videos. Signing in to YouTube Premium is only possible in the Windows app.';
+    return 'Signing in to YouTube is only possible in the Windows app, so ads may show in the videos here.';
   }
+  if (status.signIn.open) return 'Signing in. Finish in the YouTube window.';
   switch (status.signIn.last) {
     case 'signed_in':
-      return 'Signed in. Videos play with your YouTube account, and Premium means no ads.';
+      return 'Signed in to YouTube. Episode videos play with your account, so YouTube Premium means no ads.';
     case 'failed':
-      return 'The sign-in window could not open. See the log for why.';
+      return 'Not signed in. The sign-in window could not open; see the log for why.';
     default:
-      return status.signIn.open
-        ? 'Finish signing in in the YouTube window.'
-        : 'Sign in with your Google account so the videos play without ads on YouTube Premium. Google takes the password; the app never sees it.';
+      return 'Not signed in. Sign in with your YouTube Premium account to play episode videos without ads.';
   }
 }
 

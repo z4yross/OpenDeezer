@@ -2,8 +2,8 @@
  * Under the transport of the now-playing screen, while a podcast episode is
  * loaded: switch between its YouTube video and Deezer's audio, or give the
  * right video when the match is wrong. Only the computer's own window has
- * it; a joined device plays the audio (the engine keeps the API key to
- * itself).
+ * it; a joined device plays the audio (the engine's YouTube searches are for
+ * the computer's own window only).
  */
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { FormEvent } from 'react';
