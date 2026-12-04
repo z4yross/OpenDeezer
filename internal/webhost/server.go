@@ -211,6 +211,16 @@ var (
 		"GET /api/spotify/import",
 		"POST /api/spotify/import",
 		"DELETE /api/spotify/import",
+		// Podcast episodes as YouTube videos: the search spends the owner's
+		// YouTube API key, which PUT /api/podcasts/video writes.
+		"GET /api/podcasts/video",
+		"PUT /api/podcasts/video",
+		"POST /api/podcasts/video/youtube-sign-in",
+		"GET /api/podcasts/episodes/{id}/video",
+		"PUT /api/podcasts/episodes/{id}/video",
+		"DELETE /api/podcasts/episodes/{id}/video",
+		"PUT /api/podcasts/episodes/{id}/video-position",
+		"DELETE /api/podcasts/episodes/{id}/video-position",
 	}
 	// implicitHostRoutes: a loopback caller is the implicit host there without
 	// the client header (websession.Options.ImplicitHostExempt). Only the

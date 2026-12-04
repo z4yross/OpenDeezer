@@ -751,6 +751,10 @@ func (h *Handler) routes() {
 	// host serves these to the desktop UI only) ----
 	h.mixRoutes()
 
+	// ---- podcast episodes as YouTube videos (podcastvideo.go; the web host
+	// serves these to the desktop UI only) ----
+	h.podcastVideoRoutes()
+
 	// ---- Connect: the owner's other devices (connect.go; the web host
 	// serves these to the desktop UI only) ----
 	h.handle("GET /api/connect", h.connectGet)

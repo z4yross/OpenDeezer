@@ -200,6 +200,7 @@ type Player struct {
 	next atomic.Pointer[source]
 
 	state       atomic.Int32
+	pauseOnLoad atomic.Bool  // a pause asked for while Loading: the track starts Paused
 	played      atomic.Int64 // PCM bytes the callback has consumed from cur (position)
 	totalMS     atomic.Int64
 	lastErr     atomic.Value // string
@@ -630,6 +631,7 @@ func (p *Player) Play(plan *deezer.StreamPlan, durationMS int64) error {
 	}
 	p.fadeOutAndWait() // ramp the outgoing track out before the swap (anti-click)
 	p.stopSources()
+	p.pauseOnLoad.Store(false) // a new play is a new wish
 	p.state.Store(int32(Loading))
 	p.lastErr.Store("")
 	p.played.Store(0)
@@ -729,7 +731,7 @@ func (p *Player) manage() {
 			if State(p.state.Load()) == Loading {
 				if cur := p.cur.Load(); cur != nil &&
 					(cur.ring.buffered() >= prebufferB || cur.eof.Load()) {
-					p.state.Store(int32(Playing))
+					p.loaded()
 				}
 			}
 			if State(p.state.Load()) != Playing {
@@ -872,7 +874,24 @@ func (p *Player) SeekMS(ms int64) {
 	p.fadeLeft.Store(fadeInFrames) // anti-click ramp on the first post-seek PCM
 }
 
+// loaded ends Loading: Playing, or Paused when a pause was asked for while
+// the track loaded.
+func (p *Player) loaded() {
+	next := Playing
+	if p.pauseOnLoad.Swap(false) {
+		next = Paused
+	}
+	p.state.CompareAndSwap(int32(Loading), int32(next))
+}
+
+// Pause pauses a playing track. A track still loading is not lost to it: it
+// starts Paused once loaded (a pause sent right after a play, or by another
+// client that saw the play, would otherwise do nothing).
 func (p *Player) Pause() {
+	if p.State() == Loading {
+		p.pauseOnLoad.Store(true)
+		return
+	}
 	if p.State() == Playing {
 		p.fadeOutAndWait() // anti-click ramp before going silent
 		p.state.Store(int32(Paused))
@@ -881,6 +900,7 @@ func (p *Player) Pause() {
 	}
 }
 func (p *Player) Resume() {
+	p.pauseOnLoad.Store(false)
 	state := p.State()
 	if state == Paused || state == Errored {
 		if p.out.deviceDown() {
@@ -897,6 +917,13 @@ func (p *Player) Resume() {
 }
 func (p *Player) TogglePause() {
 	switch p.State() {
+	case Loading:
+		// Flip the wish for when the load completes.
+		if p.pauseOnLoad.Load() {
+			p.pauseOnLoad.Store(false)
+		} else {
+			p.pauseOnLoad.Store(true)
+		}
 	case Playing:
 		p.Pause()
 	case Paused:

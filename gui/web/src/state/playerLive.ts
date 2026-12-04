@@ -43,6 +43,11 @@ const now = () => performance.now();
 let muted = false;
 let heldState: ApiPlayerState | null = null;
 let heldQueue: ApiQueue | null = null;
+/** Told about every report that is held back (state/videoPlayback.ts). */
+let onHeld: ((state: ApiPlayerState) => void) | null = null;
+export function onHeldState(listener: (state: ApiPlayerState) => void): void {
+  onHeld = listener;
+}
 
 export function setEngineMuted(on: boolean): void {
   if (on === muted) return;
@@ -75,6 +80,7 @@ export function applyState(state: ApiPlayerState): void {
     heldState = state;
     // The sleep timer is the computer's, whichever player the store shows.
     store.set({ sleep: sleepLabel(state.sleep) });
+    onHeld?.(state);
     return;
   }
   const at = now();

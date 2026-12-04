@@ -15,6 +15,7 @@ import { ConnectSetting } from '../components/Connect';
 import { Icon } from '../components/Icon';
 import { TunedOutSetting } from '../components/NotForMe';
 import { OutputList, PresetChips } from '../components/panels';
+import { PodcastVideoSetting } from '../components/PodcastVideoSetting';
 import { ProfileSetting } from '../components/ProfileSwitch';
 import { player, useEqPreset, usePlayer } from '../state/player';
 import { session, useSession } from '../state/session';
@@ -299,6 +300,7 @@ function Account() {
         <ConnectSetting />
         <DiscordSetting />
         <AmbientSetting />
+        <PodcastVideoSetting />
       </div>
     );
   }
@@ -327,6 +329,7 @@ function Account() {
       <ConnectSetting />
       <DiscordSetting />
       <AmbientSetting />
+      <PodcastVideoSetting />
     </div>
   );
 }

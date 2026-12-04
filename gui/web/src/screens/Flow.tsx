@@ -18,6 +18,8 @@ import { lyricsBadge, useCurrentLyric, useLyrics } from '../components/panels';
 import { MoodChips, useShell } from '../components/shell';
 import { TrackMenu, VersionsPill } from '../components/Versions';
 import { Seek, Transport, VolumeSlider } from '../components/Transport';
+import { EpisodeVideoBar } from '../components/EpisodeVideoBar';
+import { VideoSlot } from '../components/VideoStage';
 import { otherDevices, useConnect, useControlled } from '../state/connect';
 import { startDownload } from '../state/downloads';
 import { useIsDevice } from '../state/session';
@@ -119,7 +121,9 @@ function FlowDesktop() {
       <div className="flow-now">
         <AlbumLink track={track} labelled className="flow-cover">
           <span className="flow-cover-box" ref={coverBox}>
-            <Cover id={poster ? sharp : track.cover} radius={24} />
+            <VideoSlot>
+              <Cover id={poster ? sharp : track.cover} radius={24} />
+            </VideoSlot>
           </span>
         </AlbumLink>
         <div className="flow-info">
@@ -173,6 +177,7 @@ function FlowDesktop() {
       <div className="flow-controls">
         <Transport size={60} />
         <Seek />
+        <EpisodeVideoBar />
       </div>
       {poster ? <PosterStage strip={<LyricStrip />} timed={timed} fill={narrowTall} /> : <LyricStrip />}
     </div>
@@ -370,7 +375,9 @@ function FlowMobile() {
           {/* Swiped left or right, the cover skips to the next or the previous track. */}
           <CoverSwipe cover={cover} radius={20}>
             <AlbumLink track={track} labelled className="flow-mobile-cover">
-              <Cover id={cover} radius={20} />
+              <VideoSlot>
+                <Cover id={cover} radius={20} />
+              </VideoSlot>
             </AlbumLink>
           </CoverSwipe>
           {/* Which version this is, worn on the sleeve. */}
@@ -394,6 +401,7 @@ function FlowMobile() {
       <LiveLine />
       <Seek />
       <Transport size={68} />
+      <EpisodeVideoBar />
       <div
         className={`flow-mobile-low${volumeOpen ? ' is-volume' : showWhere ? '' : ' is-icons'}`}
         ref={low}

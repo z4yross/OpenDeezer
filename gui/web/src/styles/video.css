@@ -1,0 +1,130 @@
+/* ---------- podcast episodes as YouTube videos (components/VideoStage.tsx) ---------- */
+
+/* The cover's place while the video plays there: the player is laid over it. */
+.video-slot {
+  width: 100%;
+  height: 100%;
+  min-height: 200px;
+  aspect-ratio: 16 / 9;
+  border-radius: 24px;
+  background: #000;
+}
+
+.flow-mobile-cover .video-slot {
+  border-radius: 20px;
+}
+
+.video-stage {
+  position: fixed;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #000;
+}
+
+.video-stage.is-docked {
+  border-radius: 24px;
+}
+
+/* On every other screen the player waits in a corner. YouTube asks for 200 px at least each way. */
+.video-stage.is-floating {
+  right: calc(var(--pad-x) + var(--safe-right));
+  bottom: calc(var(--dock-h) + var(--pad-bottom) + var(--safe-bottom));
+  width: min(400px, calc(100 * var(--vw) - 32px));
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--glass-shadow);
+}
+
+.video-stage.is-floating .video-frame-host {
+  height: auto;
+  min-height: 200px;
+  aspect-ratio: 16 / 9;
+}
+
+.video-frame-host {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+
+.video-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.video-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 14px;
+  background: var(--glass-chip);
+  font-size: var(--fs-small);
+}
+
+.video-bar-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- the episode's video controls on the now-playing screen ---------- */
+
+.episode-video {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: var(--fs-small);
+  color: var(--text-dim);
+}
+
+/* Its own row under the transport and the seek bar of the desktop sheet. */
+.flow-controls .episode-video {
+  grid-column: 1 / -1;
+  margin-top: -14px;
+}
+
+.episode-video-note {
+  flex-basis: 100%;
+}
+
+.episode-video form {
+  display: flex;
+  flex: 1 1 260px;
+  gap: 6px;
+}
+
+.episode-video input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  background: var(--fill-1);
+  color: var(--text);
+  font: inherit;
+}
+
+.video-key {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.video-key input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  background: var(--fill-1);
+  color: var(--text);
+  font: inherit;
+}

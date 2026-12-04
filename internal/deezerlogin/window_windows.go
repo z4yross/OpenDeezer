@@ -130,7 +130,19 @@ var (
 	iidIUnknown       = windows.GUID{Data1: 0, Data2: 0, Data3: 0, Data4: [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
 	iidCoreWebView2_2 = windows.GUID{Data1: 0x9E8F0CF8, Data2: 0xE670, Data3: 0x4B5E,
 		Data4: [8]byte{0xB2, 0xBC, 0x73, 0xE0, 0x61, 0xE3, 0x18, 0x4C}}
+	iidCoreWebView2_4 = windows.GUID{Data1: 0x20d02d59, Data2: 0x6df2, Data3: 0x42dc,
+		Data4: [8]byte{0xbd, 0x06, 0xf9, 0x8a, 0x69, 0x4b, 0x13, 0x02}}
 )
+
+// ICoreWebView2_4.add_DownloadStarting and
+// ICoreWebView2DownloadStartingEventArgs.put_Cancel.
+const (
+	wv4AddDownloadStarting = 75
+	downloadArgsPutCancel  = 5
+)
+
+// downloadsBlocked counts the downloads the windows refused (tests).
+var downloadsBlocked atomic.Int32
 
 // handler is a COM callback object implemented here: IUnknown plus Invoke
 // with two arguments. Handlers are package globals that live forever, so the
@@ -325,7 +337,7 @@ var (
 	hInstance uintptr
 	cookieURL *uint16
 
-	onController, onCookies, onNavigation, onNewWindow, onPermission *handler
+	onController, onCookies, onNavigation, onNewWindow, onPermission, onDownload *handler
 )
 
 func setup() error {
@@ -339,6 +351,7 @@ func setup() error {
 		onNavigation = &handler{vtbl: eventVtbl, event: (*window).navigationStarting}
 		onNewWindow = &handler{vtbl: eventVtbl, event: (*window).newWindowRequested}
 		onPermission = &handler{vtbl: eventVtbl, event: (*window).permissionRequested}
+		onDownload = &handler{vtbl: eventVtbl, event: (*window).downloadStarting}
 
 		cookieURL, _ = windows.UTF16PtrFromString(CookieURL)
 
@@ -375,8 +388,19 @@ type window struct {
 	abandoning bool // destroyed while creating: the wait for the web view has a deadline
 	polling    bool // a GetCookies call is in flight
 
-	arl string
-	err error
+	arl      string
+	signedIn bool // Site windows: the user is signed in
+	err      error
+}
+
+// site is the window's Site, nil for the Deezer sign-in.
+func (w *window) site() *Site { return w.cfg.Site }
+
+func (w *window) allowed(raw string) bool {
+	if s := w.site(); s != nil {
+		return s.Allowed != nil && s.Allowed(raw)
+	}
+	return Allowed(raw)
 }
 
 // Run shows the sign-in window and blocks until the user is signed in (the
@@ -394,6 +418,9 @@ func (c Config) Run(ctx context.Context) (string, error) {
 	if err := setup(); err != nil {
 		return "", err
 	}
+	if c.Site != nil {
+		return c.runSite(ctx)
+	}
 	if c.Dir == "" {
 		return "", errors.New("deezerlogin: no profile directory")
 	}
@@ -407,6 +434,21 @@ func (c Config) Run(ctx context.Context) (string, error) {
 	defer removeProfile(dir)
 
 	w := &window{cfg: c, dir: dir}
+	w.show(ctx)
+
+	switch {
+	case w.arl != "":
+		return w.arl, nil
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case w.err != nil:
+		return "", w.err
+	}
+	return "", ErrClosed
+}
+
+// show runs the window on its thread and waits until it is gone.
+func (w *window) show(ctx context.Context) {
 	ready := make(chan uintptr, 1)
 	done := make(chan struct{})
 	go w.thread(ready, done)
@@ -419,10 +461,19 @@ func (c Config) Run(ctx context.Context) (string, error) {
 		}
 	}
 	<-done
+}
 
+// runSite is Run for a Site: the profile is the site's and is kept.
+func (c Config) runSite(ctx context.Context) (string, error) {
+	s := c.Site
+	if s.Profile == "" || s.StartURL == "" || s.CookieURL == "" || s.Allowed == nil || s.SignedIn == nil {
+		return "", errors.New("deezerlogin: incomplete site")
+	}
+	w := &window{cfg: c, dir: s.Profile}
+	w.show(ctx)
 	switch {
-	case w.arl != "":
-		return w.arl, nil
+	case w.signedIn:
+		return "", nil
 	case ctx.Err() != nil:
 		return "", ctx.Err()
 	case w.err != nil:
@@ -468,7 +519,16 @@ func (w *window) thread(ready chan<- uintptr, done chan<- struct{}) {
 	ready <- w.hwnd
 
 	w.creating = true
-	if err := webviewloader.CreateCoreWebView2EnvironmentWithOptions(w, webviewloader.WithUserDataFolder(w.dir)); err != nil {
+	var err error
+	if s := w.site(); s != nil {
+		// The same options as the main window's environment on this folder,
+		// or WebView2 refuses to make a second one.
+		err = webviewloader.CreateCoreWebView2EnvironmentWithOptions(w, webviewloader.WithBrowserExecutableFolder(""),
+			webviewloader.WithUserDataFolder(w.dir), webviewloader.WithAdditionalBrowserArguments(s.BrowserArgs))
+	} else {
+		err = webviewloader.CreateCoreWebView2EnvironmentWithOptions(w, webviewloader.WithUserDataFolder(w.dir))
+	}
+	if err != nil {
 		w.creating = false
 		w.fail(fmt.Errorf("WebView2: %w", err))
 	}
@@ -649,7 +709,9 @@ func (w *window) postFinish() {
 // browser process and the profile alive), but not forever.
 func (w *window) finish() bool {
 	if w.cookies != nil {
-		w.cookies.call(cookiesDeleteAll) // the profile is deleted too; this is the belt
+		if w.site() == nil {
+			w.cookies.call(cookiesDeleteAll) // the profile is deleted too; this is the belt
+		}
 		w.cookies.release()
 		w.cookies = nil
 	}
@@ -771,6 +833,24 @@ func (w *window) controllerCreated(hr uintptr, controller *comObject) {
 		}
 	}
 
+	// No downloads: nothing a sign-in needs, and a file from the page would
+	// land on the computer (ICoreWebView2_4, runtime 92 and later).
+	wv4 := new(*comObject)
+	hr = w.webview.call(0, uintptr(unsafe.Pointer(&iidCoreWebView2_4)), uintptr(unsafe.Pointer(wv4)))
+	runtime.KeepAlive(wv4)
+	if failed(hr) || *wv4 == nil {
+		w.fail(errors.New("the installed WebView2 runtime is too old to block downloads"))
+		return
+	}
+	hr = (*wv4).call(wv4AddDownloadStarting, uintptr(unsafe.Pointer(onDownload)), uintptr(unsafe.Pointer(token)))
+	runtime.KeepAlive(onDownload)
+	runtime.KeepAlive(token)
+	(*wv4).release()
+	if failed(hr) {
+		w.fail(hrError("WebView2 downloads", hr))
+		return
+	}
+
 	// The cookie manager is on ICoreWebView2_2 (runtime 88 and later).
 	wv2 := new(*comObject)
 	hr = w.webview.call(0, uintptr(unsafe.Pointer(&iidCoreWebView2_2)), uintptr(unsafe.Pointer(wv2)))
@@ -788,7 +868,11 @@ func (w *window) controllerCreated(hr uintptr, controller *comObject) {
 
 	w.resize()
 	w.controller.call(ctlPutIsVisible, 1)
-	start, err := windows.UTF16PtrFromString(startURL)
+	target := startURL
+	if s := w.site(); s != nil {
+		target = s.StartURL
+	}
+	start, err := windows.UTF16PtrFromString(target)
 	if err != nil {
 		w.fail(err)
 		return
@@ -809,7 +893,7 @@ func (w *window) navigationStarting(_, args *comObject) {
 	if args == nil {
 		return
 	}
-	if uri := args.str(navArgsGetURI); !Allowed(uri) {
+	if uri := args.str(navArgsGetURI); !w.allowed(uri) {
 		args.call(navArgsPutCancel, 1)
 		w.cfg.logf("sign-in window: blocked navigation to %s", hostOf(uri))
 	}
@@ -823,13 +907,22 @@ func (w *window) newWindowRequested(_, args *comObject) {
 	}
 	args.call(newWinArgsPutHandled, 1)
 	uri := args.str(newWinArgsGetURI)
-	if !Allowed(uri) {
+	if !w.allowed(uri) {
 		w.cfg.logf("sign-in window: blocked a new window for %s", hostOf(uri))
 		return
 	}
 	if p, err := windows.UTF16PtrFromString(uri); err == nil && w.webview != nil {
 		w.webview.call(wvNavigate, uintptr(unsafe.Pointer(p)))
 		runtime.KeepAlive(p)
+	}
+}
+
+// downloadStarting cancels every download.
+func (w *window) downloadStarting(_, args *comObject) {
+	if args != nil {
+		args.call(downloadArgsPutCancel, 1)
+		downloadsBlocked.Add(1)
+		w.cfg.logf("sign-in window: blocked a download")
 	}
 }
 
@@ -845,9 +938,16 @@ func (w *window) poll() {
 	if w.cookies == nil || w.polling || w.destroyed {
 		return
 	}
+	u := cookieURL
+	if s := w.site(); s != nil {
+		var err error
+		if u, err = windows.UTF16PtrFromString(s.CookieURL); err != nil {
+			return
+		}
+	}
 	w.polling = true
-	hr := w.cookies.call(cookiesGetCookies, uintptr(unsafe.Pointer(cookieURL)), uintptr(unsafe.Pointer(onCookies)))
-	runtime.KeepAlive(cookieURL)
+	hr := w.cookies.call(cookiesGetCookies, uintptr(unsafe.Pointer(u)), uintptr(unsafe.Pointer(onCookies)))
+	runtime.KeepAlive(u)
 	runtime.KeepAlive(onCookies)
 	if failed(hr) {
 		w.polling = false
@@ -870,6 +970,17 @@ func (w *window) cookiesRead(hr uintptr, list *comObject) {
 		hr := list.call(cookieListGetValueAtIndex, uintptr(i), uintptr(unsafe.Pointer(c)))
 		runtime.KeepAlive(c)
 		if failed(hr) || *c == nil {
+			continue
+		}
+		if s := w.site(); s != nil {
+			// Names and domains only: the values are the user's Google session.
+			in := s.SignedIn((*c).str(cookieGetName), (*c).str(cookieGetDomain))
+			(*c).release()
+			if in {
+				w.signedIn = true
+				w.close()
+				return
+			}
 			continue
 		}
 		value := ""

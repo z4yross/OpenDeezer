@@ -16,6 +16,7 @@ import { mockPlayer } from './playerMock';
 import { followControlled, remoteActive, remotePlayer, setLocalBackend } from './playerRemote';
 import type { PlayerActions, PlayerState } from './store';
 import { store } from './store';
+import { setVideoBackends, video, videoActive, videoPlayer } from './videoPlayback';
 
 export type { PlayerState, PlayRef } from './store';
 export { shuffled } from './store';
@@ -34,10 +35,13 @@ const here = (): PlaybackActions => (!isMock && getOutputMode() === 'local' ? lo
 const playback = (): PlaybackActions => {
   // Another device of the owner's holds the group's session: the player is that session.
   if (remoteActive()) return remotePlayer;
+  // A podcast episode plays as its YouTube video (state/videoPlayback.ts).
+  if (videoActive()) return videoPlayer;
   return here();
 };
 
 setLocalBackend(here);
+setVideoBackends(here, remoteActive);
 followControlled();
 
 /**
@@ -54,9 +58,23 @@ export const player: PlayerActions & { getState(): PlayerState } = {
   prev: () => playback().prev(),
   seek: (seconds) => playback().seek(seconds),
   tick: () => playback().tick(),
-  playQueue: (ids, startIndex, source) => playback().playQueue(ids, startIndex, source),
-  playTrack: (id) => playback().playTrack(id),
-  play: (ref) => playback().play(ref),
+  playQueue: (ids, startIndex, source) => {
+    video.supersede();
+    playback().playQueue(ids, startIndex, source);
+  },
+  playTrack: (id) => {
+    video.supersede();
+    playback().playTrack(id);
+  },
+  // An episode with a YouTube video plays as the video; see state/videoPlayback.ts.
+  play: (ref) => {
+    if (ref.kind !== 'episode' || remoteActive()) {
+      video.supersede();
+      playback().play(ref);
+      return;
+    }
+    void video.start({ id: ref.id, label: ref.label, durationMs: ref.durationMs });
+  },
   clearUpNext: () => playback().clearUpNext(),
   moveQueue: (from, to) => playback().moveQueue(from, to),
   loadMore: () => playback().loadMore(),

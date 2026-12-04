@@ -588,3 +588,41 @@ func SaveQuality(q int) error {
 	}
 	return writeFile("quality.txt", string(rune('0'+q)))
 }
+
+// youTubeKeyFile holds the YouTube Data API key (see LoadYouTubeAPIKey).
+const youTubeKeyFile = "youtube-api-key.txt"
+
+// LoadYouTubeAPIKey returns the YouTube Data API v3 key used to find the
+// video of a podcast episode, from $OPENDEEZER_YOUTUBE_API_KEY, else
+// youtube-api-key.txt in the config dir. There is no build default: without a
+// key the episode videos are off. The key belongs to the owner's Google Cloud
+// project; it is never logged and never sent to a browser.
+func LoadYouTubeAPIKey() string {
+	if v := strings.TrimSpace(os.Getenv("OPENDEEZER_YOUTUBE_API_KEY")); v != "" {
+		return v
+	}
+	return readFile(youTubeKeyFile)
+}
+
+// YouTubeAPIKeyFromEnv reports whether the key comes from the environment,
+// which SaveYouTubeAPIKey cannot override.
+func YouTubeAPIKeyFromEnv() bool {
+	return strings.TrimSpace(os.Getenv("OPENDEEZER_YOUTUBE_API_KEY")) != ""
+}
+
+// SaveYouTubeAPIKey writes youtube-api-key.txt (0600, atomically). An empty
+// key removes the file.
+func SaveYouTubeAPIKey(key string) error {
+	key = strings.TrimSpace(key)
+	if key != "" {
+		return writeFile(youTubeKeyFile, key+"\n")
+	}
+	dir, err := Dir()
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(dir, youTubeKeyFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
