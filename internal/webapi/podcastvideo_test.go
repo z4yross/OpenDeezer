@@ -10,6 +10,7 @@ import (
 type videoEngine struct {
 	*fakeEngine
 	key       string
+	enabled   []bool
 	patches   []EpisodeVideoPatch
 	forgot    []string
 	positions []string
@@ -19,6 +20,10 @@ func (v *videoEngine) PodcastVideoStatus() PodcastVideoStatus {
 	return PodcastVideoStatus{Configured: v.key != ""}
 }
 func (v *videoEngine) SetYouTubeAPIKey(key string) error { v.key = key; return nil }
+func (v *videoEngine) SetPodcastVideosEnabled(on bool) error {
+	v.enabled = append(v.enabled, on)
+	return nil
+}
 func (v *videoEngine) EpisodeVideo(_ context.Context, id string) (EpisodeVideo, error) {
 	return EpisodeVideo{EpisodeID: id, Configured: v.key != "", VideoID: "dQw4w9WgXcQ", Source: "search"}, nil
 }
@@ -44,7 +49,10 @@ func TestPodcastVideoRoutes(t *testing.T) {
 	if code != 200 || v.key != "AIzaSecret" || strings.Contains(raw, "AIza") || !strings.Contains(raw, `"configured":true`) {
 		t.Fatalf("PUT key: %d %s (key %q)", code, raw, v.key)
 	}
-	for _, body := range []string{`{}`, `{"apiKey":"has space"}`, `{"apiKey":"` + strings.Repeat("x", 201) + `"}`} {
+	if code, _, raw := doWith(t, h, "PUT", "/api/podcasts/video", `{"enabled":false}`, nil); code != 200 || len(v.enabled) != 1 || v.enabled[0] || v.key != "AIzaSecret" {
+		t.Fatalf("PUT enabled: %d %s (%v, key %q)", code, raw, v.enabled, v.key)
+	}
+	for _, body := range []string{`{}`, `{"enabled":"no"}`, `{"apiKey":"has space"}`, `{"apiKey":"` + strings.Repeat("x", 201) + `"}`} {
 		if code, _, raw := doWith(t, h, "PUT", "/api/podcasts/video", body, nil); code != 400 {
 			t.Errorf("PUT key %s: %d %s", body, code, raw)
 		}

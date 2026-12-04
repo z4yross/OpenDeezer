@@ -8,19 +8,22 @@ import (
 )
 
 // PodcastVideo plays a podcast episode as its YouTube video: the engine finds
-// the video with the owner's YouTube Data API key and remembers it per
-// episode; the web UI embeds YouTube's player. An engine that has it
-// implements this interface next to Engine; without it every
-// /api/podcasts/video and /api/podcasts/episodes/{id}/video route answers 501.
+// the video (with YouTube's own web search, anonymously, or with the owner's
+// optional YouTube Data API key) and remembers it per episode; the web UI
+// embeds YouTube's player. An engine that has it implements this interface
+// next to Engine; without it every /api/podcasts/video and
+// /api/podcasts/episodes/{id}/video route answers 501.
 //
 // The key is written here and never read back: no answer carries it. The web
 // host serves these routes to the desktop UI only (local_only), so neither a
-// joined device nor an integration token can spend the key's quota.
+// joined device nor an integration token can make the engine search YouTube.
 type PodcastVideo interface {
 	// PodcastVideoStatus is the body of GET /api/podcasts/video.
 	PodcastVideoStatus() PodcastVideoStatus
-	// SetYouTubeAPIKey stores the key ("" removes it).
+	// SetYouTubeAPIKey stores the optional key ("" removes it).
 	SetYouTubeAPIKey(key string) error
+	// SetPodcastVideosEnabled turns the episode videos on or off.
+	SetPodcastVideosEnabled(on bool) error
 	// EpisodeVideo finds (or remembers) the video of an episode.
 	EpisodeVideo(ctx context.Context, episodeID string) (EpisodeVideo, error)
 	// SetEpisodeVideo applies the owner's correction: another video (Link)
@@ -44,8 +47,13 @@ var ErrNoSignInWindow = &StatusError{Code: http.StatusNotFound, Err: errors.New(
 
 // PodcastVideoStatus is the body of GET and PUT /api/podcasts/video.
 type PodcastVideoStatus struct {
-	// Configured: a YouTube API key is set. Without one the feature is off.
+	// Configured: the episode videos are on (the default; no key needed).
 	Configured bool `json:"configured"`
+	// HasKey: an optional YouTube Data API key is set; searches use it.
+	HasKey bool `json:"hasKey"`
+	// Search is how episodes are searched: "web" (YouTube's own web search,
+	// anonymously, no key) or "api" (the Data API with the key).
+	Search string `json:"search"`
 	// KeyFromEnv: the key comes from $OPENDEEZER_YOUTUBE_API_KEY, which PUT
 	// cannot change.
 	KeyFromEnv bool `json:"keyFromEnv"`
@@ -65,9 +73,12 @@ type YouTubeSignIn struct {
 	Last string `json:"last"`
 }
 
-// PodcastVideoKey is the body of PUT /api/podcasts/video.
+// PodcastVideoKey is the body of PUT /api/podcasts/video: either or both.
 type PodcastVideoKey struct {
+	// APIKey is the optional Data API key; "" removes it.
 	APIKey *string `json:"apiKey"`
+	// Enabled turns the episode videos on or off.
+	Enabled *bool `json:"enabled"`
 }
 
 // EpisodeVideo is the body of the /api/podcasts/episodes/{id}/video routes.
@@ -142,15 +153,22 @@ func (h *Handler) podcastVideoRoutes() {
 		if err := decode(r, &p); err != nil {
 			return nil, err
 		}
-		if p.APIKey == nil {
-			return nil, BadRequestf("apiKey is required")
+		if p.APIKey == nil && p.Enabled == nil {
+			return nil, BadRequestf("apiKey or enabled is required")
 		}
-		key := strings.TrimSpace(*p.APIKey)
-		if len(key) > 200 || strings.ContainsAny(key, " \t\r\n") {
-			return nil, BadRequestf("apiKey is not a YouTube API key")
+		if p.APIKey != nil {
+			key := strings.TrimSpace(*p.APIKey)
+			if len(key) > 200 || strings.ContainsAny(key, " \t\r\n") {
+				return nil, BadRequestf("apiKey is not a YouTube API key")
+			}
+			if err := v.SetYouTubeAPIKey(key); err != nil {
+				return nil, err
+			}
 		}
-		if err := v.SetYouTubeAPIKey(key); err != nil {
-			return nil, err
+		if p.Enabled != nil {
+			if err := v.SetPodcastVideosEnabled(*p.Enabled); err != nil {
+				return nil, err
+			}
 		}
 		return v.PodcastVideoStatus(), nil
 	})
