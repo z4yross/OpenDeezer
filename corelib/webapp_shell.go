@@ -27,6 +27,7 @@ import (
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/audio"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/config"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/connect"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/history"
 	odlog "github.com/Cycl0o0/OpenDeezer/v3/internal/log"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/webhost"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/webshell"
@@ -217,6 +218,9 @@ type shellNowPlaying struct {
 	ArtworkURL string `json:"artworkUrl"`
 	PositionMS int64  `json:"positionMs"`
 	DurationMS int64  `json:"durationMs"`
+	// Kind is "episode" for a podcast episode (the notification then offers
+	// skips of a few seconds), absent for a song.
+	Kind string `json:"kind,omitempty"`
 	// Remote is the Connect device that holds the group's session when it is
 	// another one (shellRemoteState), absent otherwise.
 	Remote *shellRemote `json:"remote,omitempty"`
@@ -255,8 +259,11 @@ func shellLocalState() shellNowPlaying {
 		st.State = "error"
 	}
 	st.PositionMS, st.DurationMS = p.PositionMS(), p.DurationMS()
-	if t := currentTrack(); t.ID != "" {
+	if t, kind := currentTrackSnapshot(); t.ID != "" {
 		st.ID, st.Title, st.Artist = t.ID, t.Name, t.ArtistLine()
+		if kind == history.KindEpisode {
+			st.Kind = "episode"
+		}
 		st.Album, st.ArtworkURL = t.AlbumName, t.ArtworkURL
 		if st.DurationMS <= 0 {
 			st.DurationMS = t.DurationMS
