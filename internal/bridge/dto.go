@@ -63,7 +63,9 @@ type Podcast struct {
 	Description  string `json:"description"`
 	ArtworkURL   string `json:"artworkUrl"`
 	EpisodeCount int    `json:"episodeCount"`
-	// NbFans is the show's follower count; only search sends it.
+	// Unavailable is set (and only then sent) for a show Deezer has disabled.
+	Unavailable bool `json:"unavailable,omitempty"`
+	// NbFans is the show's follower count; sent when Deezer gives it (search does).
 	NbFans int `json:"nbFans,omitempty"`
 }
 
@@ -202,6 +204,7 @@ func FromPodcast(podcast deezer.Podcast) Podcast {
 		Description:  podcast.Description,
 		ArtworkURL:   podcast.ArtworkURL,
 		EpisodeCount: podcast.EpisodeCount,
+		Unavailable:  podcast.Unavailable,
 		NbFans:       podcast.Fans,
 	}
 }

@@ -122,6 +122,12 @@ export interface PodcastShowView {
   /** Undefined when that cannot be told: there is no follow control then. */
   followed?: boolean;
   episodes: PodcastEpisode[];
+  /** Deezer has disabled the show; undefined when that cannot be told. */
+  unavailable?: boolean;
+  /** For a disabled show: an available show of the same title, likely its new feed. */
+  replacement?: PodcastShow;
+  /** Whether the account follows the replacement; undefined when that cannot be told. */
+  replacementFollowed?: boolean;
 }
 
 export interface HistoryView {

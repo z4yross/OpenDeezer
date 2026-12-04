@@ -39,6 +39,7 @@ import type {
   TokenScope,
   ApiPlaylist,
   ApiPodcast,
+  ApiPodcastPage,
   ApiQueue,
   ApiQueueMore,
   ApiQueueStep,
@@ -145,8 +146,7 @@ export const api = {
   artist: (artistId: string, signal?: AbortSignal) => get<ApiArtistPage>(`/artist/${id(artistId)}`, signal),
   artistTop: async (artistId: string, signal?: AbortSignal) =>
     list((await get<{ tracks: ApiTrack[] | null }>(`/artist/${id(artistId)}/top`, signal)).tracks),
-  podcast: async (podcastId: string, signal?: AbortSignal) =>
-    (await get<{ podcast: ApiPodcast }>(`/podcast/${id(podcastId)}`, signal)).podcast,
+  podcast: (podcastId: string, signal?: AbortSignal) => get<ApiPodcastPage>(`/podcast/${id(podcastId)}`, signal),
   popularPodcasts: async (signal?: AbortSignal) =>
     list((await get<{ podcasts: ApiPodcast[] | null }>('/podcasts/popular', signal)).podcasts),
   latestEpisodes: async (signal?: AbortSignal) =>

@@ -182,6 +182,7 @@ func restPodcasts(b []byte) ([]Podcast, string, error) {
 			Picture       string `json:"picture"`
 			NbEpisodes    int    `json:"nb_episodes"`
 			Available     *bool  `json:"available"`
+			Fans          int    `json:"fans"`
 		} `json:"data"`
 		Next string `json:"next"`
 	}
@@ -201,6 +202,7 @@ func restPodcasts(b []byte) ([]Podcast, string, error) {
 			ID: string(p.ID), Name: p.Title, Description: p.Description,
 			ArtworkURL: art, EpisodeCount: p.NbEpisodes,
 			Unavailable: p.Available != nil && !*p.Available,
+			Fans:        p.Fans,
 		})
 	}
 	return out, r.Next, nil

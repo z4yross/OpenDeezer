@@ -321,7 +321,7 @@ export const liveSource: DataSource = {
       episodeWhere(signal),
     ]);
     const mine = followed?.find((p) => p.id === showId);
-    const known = (info && toShow(info)) ?? (mine && toShow(mine)) ?? seenShows.get(showId) ?? shows.find((s) => s.id === showId);
+    const known = (info && toShow(info.podcast)) ?? (mine && toShow(mine)) ?? seenShows.get(showId) ?? shows.find((s) => s.id === showId);
     const episodes = wire.map((e) => toEpisode(e, known, where.progress.get(e.id), where.marks.get(e.id)));
     const show: PodcastShow = {
       id: showId,
@@ -336,7 +336,17 @@ export const liveSource: DataSource = {
       shows = [show, ...shows.filter((s) => s.id !== showId)].slice(0, 12);
       writeList(SHOWS_KEY, shows);
     }
-    return { show, followed: followed ? mine !== undefined : undefined, episodes };
+    // A disabled show has no episodes; the engine names the show that likely replaced it (docs/web-api.md).
+    const unavailable = info ? !info.available : mine?.unavailable;
+    const replacement = info?.replacement && toShow(info.replacement);
+    return {
+      show,
+      followed: followed ? mine !== undefined : undefined,
+      episodes,
+      unavailable,
+      replacement,
+      replacementFollowed: replacement && followed ? followed.some((p) => p.id === replacement.id) : undefined,
+    };
   },
 
   async setPodcastFollowed(showId, followed) {

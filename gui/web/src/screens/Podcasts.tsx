@@ -3,6 +3,8 @@ import { useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties } from 'react';
 import { episodeProgress, plural } from '../data/format';
 import { nextUp, nextUpAction, nextUpNote } from '../data/nextUp';
+import { showState } from '../data/showState';
+import type { ShowState } from '../data/showState';
 import type { NextUpState } from '../data/nextUp';
 import type { PodcastShowView, PodcastsView } from '../data/source';
 import type { PodcastEpisode, PodcastShow } from '../data/types';
@@ -369,6 +371,7 @@ function ShowPage({ view }: { view: PodcastShowView }) {
   const nextPlaying = usePlayer((s) => pick !== null && s.currentId === pick.episode.id && s.playing);
   const about = show.description?.trim() ?? '';
   const long = about.length > ABOUT_FOLD;
+  const state = showState(view);
 
   const setFollowed = (next: boolean) => {
     setBusy(true);
@@ -434,7 +437,11 @@ function ShowPage({ view }: { view: PodcastShowView }) {
         <Cover id={show.cover} radius={mobile ? 16 : 22} />
         <div>
           <h1>{show.title}</h1>
-          <div className="album-meta">{['Podcast', episodes.length > 0 ? plural(episodes.length, 'episode') : ''].filter(Boolean).join(' · ')}</div>
+          <div className="album-meta">
+            {['Podcast', state.kind === 'unavailable' ? 'No longer on Deezer' : episodes.length > 0 ? plural(episodes.length, 'episode') : '']
+              .filter(Boolean)
+              .join(' · ')}
+          </div>
           {!mobile && actions}
           {!mobile && note}
           {!mobile && description}
@@ -443,13 +450,60 @@ function ShowPage({ view }: { view: PodcastShowView }) {
       {mobile && actions}
       {mobile && note}
       {mobile && description}
-      {episodes.length === 0 ? (
-        <Empty>No episodes are available for this show right now.</Empty>
+      {state.kind !== 'episodes' ? (
+        <ShowNotice state={state} />
       ) : (
         <div className="episodes">
           {episodes.map((episode) => (
             <EpisodeRow key={episode.id} episode={episode} />
           ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * In place of the episode list when there is none: why, and for a show Deezer
+ * has disabled, the show that likely replaced it on a new feed. Following that
+ * one is left to the listener; the old show is not unfollowed.
+ */
+function ShowNotice({ state }: { state: Exclude<ShowState, { kind: 'episodes' }> }) {
+  const replacement = state.kind === 'unavailable' ? state.replacement : undefined;
+  const [followed, setFollowed] = useState(() => (replacement ? followPressed.get(replacement.id) : undefined));
+  const [busy, setBusy] = useState(false);
+
+  const follow = () => {
+    if (!replacement) return;
+    setBusy(true);
+    source.setPodcastFollowed(replacement.id, true).then(
+      () => {
+        followPressed.set(replacement.id, true);
+        setFollowed(true);
+        setBusy(false);
+      },
+      (error: unknown) => {
+        setBusy(false);
+        notify(`Following ${replacement.title} did not work. ${errorText(error)}`);
+      },
+    );
+  };
+
+  return (
+    <div className="state state-empty show-notice">
+      <h2>{state.title}</h2>
+      <p>{state.text}</p>
+      {replacement && (
+        <div className="actions">
+          <Link to={replacement.link} className="pill is-primary">
+            Open the new feed
+          </Link>
+          {(replacement.canFollow || followed) && (
+            <button type="button" className="pill" aria-pressed={followed === true} disabled={busy || followed === true} onClick={follow}>
+              <Icon name={followed ? 'check' : 'plus'} />
+              {followed ? 'Following the new feed' : 'Follow the new feed'}
+            </button>
+          )}
         </div>
       )}
     </div>

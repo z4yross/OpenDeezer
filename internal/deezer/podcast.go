@@ -11,32 +11,14 @@ import (
 )
 
 // SearchPodcasts finds shows via the public REST /search/podcast endpoint.
+// A show Deezer has disabled comes back with Unavailable set.
 func (c *Client) SearchPodcasts(query string) ([]Podcast, error) {
 	b, err := c.restGet("/search/podcast?q=" + url.QueryEscape(query) + "&limit=40")
 	if err != nil {
 		return nil, err
 	}
-	var r struct {
-		Data []struct {
-			ID            json.Number `json:"id"`
-			Title         string      `json:"title"`
-			Description   string      `json:"description"`
-			PictureMedium string      `json:"picture_medium"`
-			NbEpisodes    int         `json:"nb_episodes"`
-			Fans          int         `json:"fans"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(b, &r); err != nil {
-		return nil, err
-	}
-	out := make([]Podcast, 0, len(r.Data))
-	for _, p := range r.Data {
-		out = append(out, Podcast{
-			ID: p.ID.String(), Name: p.Title, Description: p.Description,
-			ArtworkURL: p.PictureMedium, EpisodeCount: p.NbEpisodes, Fans: p.Fans,
-		})
-	}
-	return out, nil
+	ps, _, err := restPodcasts(b)
+	return ps, err
 }
 
 // PodcastEpisodes lists a show's episodes (public REST). It pages with

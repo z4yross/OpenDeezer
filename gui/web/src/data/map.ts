@@ -81,10 +81,11 @@ export function toShow(p: ApiPodcast): PodcastShow {
     title: p.name,
     cover: p.artworkUrl,
     // The followed list and the chart carry no episode count.
-    status: p.episodeCount > 0 ? plural(p.episodeCount, 'episode') : 'Podcast',
+    status: p.unavailable ? 'No longer on Deezer' : p.episodeCount > 0 ? plural(p.episodeCount, 'episode') : 'Podcast',
     link: `/podcasts/${encodeURIComponent(p.id)}`,
     description: p.description || undefined,
     fans: p.nbFans && p.nbFans > 0 ? p.nbFans : undefined,
+    ...(p.unavailable ? { unavailable: true } : {}),
   };
 }
 

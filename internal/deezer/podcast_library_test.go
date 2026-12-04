@@ -593,3 +593,25 @@ func TestPipeTokenLifecycleAndErrors(t *testing.T) {
 		t.Fatal("SetPodcastFollowed without a session must fail")
 	}
 }
+
+// Search keeps Deezer's "available" flag, so a disabled show can be told from
+// the new feed that replaced it (corelib/webapp_podcastreplacement.go).
+func TestSearchPodcastsAvailable(t *testing.T) {
+	var asked string
+	c := newPipeClient(t, &pipeServer{rest: func(path string) string {
+		asked = path
+		return `{"data":[{"id":4299157,"title":"Tipos Míticos","available":true,"picture_medium":"https://cdn/p/m.jpg"},
+ {"id":963292,"title":"Tipos Míticos","available":false},{"id":5,"title":"No Flag"}],"total":3}`
+	}})
+	ps, err := c.SearchPodcasts("Tipos Míticos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked != "/search/podcast?q=Tipos+M%C3%ADticos&limit=40" {
+		t.Fatalf("asked %q", asked)
+	}
+	if len(ps) != 3 || ps[0].ID != "4299157" || ps[0].Unavailable || ps[0].ArtworkURL != "https://cdn/p/m.jpg" ||
+		ps[1].ID != "963292" || !ps[1].Unavailable || ps[2].Unavailable {
+		t.Fatalf("podcasts: %+v", ps)
+	}
+}

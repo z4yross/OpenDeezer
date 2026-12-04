@@ -158,6 +158,8 @@ export interface PodcastShow {
   link: string;
   /** What the show says about itself, when known. */
   description?: string;
+  /** Deezer has disabled the show: it has no episodes any more. */
+  unavailable?: boolean;
   /** Deezer followers, when the list says (search does). Only ranks search results; never shown. */
   fans?: number;
 }
