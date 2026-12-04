@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -24,7 +25,7 @@ const (
 	NoMatchTTL = 7 * 24 * time.Hour
 	// MaxEntries bounds the file; the oldest checks go first.
 	MaxEntries  = 2000
-	fileVersion = 1
+	fileVersion = 2
 )
 
 // ErrNotEmbeddable is returned by SetLink for a video its owner does not let
@@ -92,8 +93,20 @@ func NewFinder(path string, now func() time.Time) *Finder {
 				Version  int              `json:"version"`
 				Episodes map[string]Entry `json:"episodes"`
 			}
-			if json.Unmarshal(b, &file) == nil && file.Version == fileVersion && file.Episodes != nil {
-				f.entries = file.Episodes
+			if json.Unmarshal(b, &file) == nil && file.Episodes != nil {
+				switch file.Version {
+				case fileVersion:
+					f.entries = file.Episodes
+				case 1:
+					// Version 1 searched in English only: its misses may
+					// come from translated titles. Keep the matches and
+					// the owner's choices, search the misses again.
+					for k, e := range file.Episodes {
+						if e.Source != SourceNone || e.UseAudio {
+							f.entries[k] = e
+						}
+					}
+				}
 			}
 		}
 	}
@@ -129,7 +142,18 @@ func (f *Finder) Find(ctx context.Context, id string, s Searcher, episode func()
 	if err != nil {
 		return Entry{}, err
 	}
-	cs, err := s.Search(ctx, Query(ep))
+	cs, err := searchIn(ctx, s, Query(ep), ep.Lang)
+	if errors.Is(err, ErrSignInRequired) {
+		// YouTube hides this query from anonymous viewers ("Confirm your
+		// age"; a word of the title can be enough). The show's name alone
+		// lists its recent videos, which the scorer can still match.
+		if show := strings.TrimSpace(ep.Show); show != "" && !strings.EqualFold(show, Query(ep)) {
+			cs, err = searchIn(ctx, s, show, ep.Lang)
+		}
+		if errors.Is(err, ErrSignInRequired) {
+			cs, err = nil, nil // nothing anonymous to match: a no-match like any other
+		}
+	}
 	if err != nil {
 		return Entry{}, err
 	}
@@ -142,6 +166,19 @@ func (f *Finder) Find(ctx context.Context, id string, s Searcher, episode func()
 	}
 	f.put(id, e)
 	return e, nil
+}
+
+// LangSearcher is implemented by a Searcher that can ask for titles in the
+// episode's language (Web).
+type LangSearcher interface {
+	SearchLang(ctx context.Context, q, lang string) ([]Candidate, error)
+}
+
+func searchIn(ctx context.Context, s Searcher, q, lang string) ([]Candidate, error) {
+	if ls, ok := s.(LangSearcher); ok && lang != "" {
+		return ls.SearchLang(ctx, q, lang)
+	}
+	return s.Search(ctx, q)
 }
 
 // bestEmbeddable is Best, skipping the candidates the searcher's

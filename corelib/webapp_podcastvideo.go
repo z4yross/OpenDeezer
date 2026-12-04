@@ -168,7 +168,10 @@ func ytEpisode(id string) (ytvideo.Episode, error) {
 	if err != nil {
 		return ytvideo.Episode{}, err
 	}
-	return ytvideo.Episode{Title: ep.Title, Show: ep.PodcastName, DurationSec: int(ep.DurationMS / 1000)}, nil
+	return ytvideo.Episode{
+		Title: ep.Title, Show: ep.PodcastName, DurationSec: int(ep.DurationMS / 1000),
+		Lang: ytvideo.GuessLang(ep.Title, ep.PodcastName, ep.Description),
+	}, nil
 }
 
 // withEpisode adds what the UI shows of the episode while its video plays.
@@ -311,7 +314,7 @@ func (e *webEngine) EpisodeVideo(ctx context.Context, id string) (webapi.Episode
 		switch {
 		case errors.Is(err, ytvideo.ErrKeyInvalid), errors.Is(err, ytvideo.ErrQuota),
 			errors.Is(err, ytvideo.ErrLayout), errors.Is(err, ytvideo.ErrRateLimited):
-			odlog.Warn("podcast video: %v", err) // fixed text, never the key
+			odlog.Warn("podcast video: %v", err) // fixed text (an unreadable answer adds its key names), never the key
 		}
 		return webapi.EpisodeVideo{}, ytErr(err)
 	}

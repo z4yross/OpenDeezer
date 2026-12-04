@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -359,18 +360,219 @@ func TestParseClock(t *testing.T) {
 	}
 }
 
+func TestWebSearchReadsLockupViewModels(t *testing.T) {
+	// Hand-built after the lockupViewModel layout YouTube serves some
+	// clients; no anonymous search returned it when the fixtures were taken.
+	withWebStub(t, &webStub{innerTube: serveFixture(t, "search_lockup.json")})
+	cs, err := (&Web{}).Search(context.Background(), "q")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cs) != 2 {
+		t.Fatalf("%d candidates (the playlist must be left out): %+v", len(cs), cs)
+	}
+	if c := cs[0]; c.VideoID != "LBWPFr49dkQ" || c.Title != "Crezca Mijo  -  SOSPECHOSAMENTE LIGHT" || c.Channel != "Sospechosamente Light" ||
+		c.DurationSec != 48*60+5 || c.Live || !c.Embeddable {
+		t.Errorf("video = %+v", c)
+	}
+	if c := cs[1]; c.VideoID != "7QspjVfW9Ds" || !c.Live {
+		t.Errorf("live = %+v", c)
+	}
+}
+
+func TestWebSearchSignInWallIsAnAnswerNotAFailure(t *testing.T) {
+	// The real answer to "Sospechosamente Light Osito hermoso" (hl=es):
+	// "Confirma tu edad" with a sign-in button, no videos.
+	s := &webStub{innerTube: serveFixture(t, "search_signin_es.json"), page: status(http.StatusInternalServerError)}
+	withWebStub(t, s)
+	w := &Web{}
+	if _, err := w.SearchLang(context.Background(), "q", "es"); !errors.Is(err, ErrSignInRequired) {
+		t.Fatalf("err = %v", err)
+	}
+	if s.calls.Load() != 1 || w.failures != 0 || !w.until.IsZero() {
+		t.Errorf("a sign-in wall read the page (%d calls) or backed off (%d)", s.calls.Load(), w.failures)
+	}
+}
+
+func TestWebSearchLangAsksForTitlesInIt(t *testing.T) {
+	var hl, al string
+	withWebStub(t, &webStub{innerTube: func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		json.Unmarshal(raw, &body)
+		hl, _ = field(field(body["context"], "client"), "hl").(string)
+		al = r.Header.Get("Accept-Language")
+		w.Write(fixture(t, "search_show_es.json"))
+	}})
+	cs, err := (&Web{}).SearchLang(context.Background(), "Sospechosamente Light", "es")
+	if err != nil || len(cs) != 6 || hl != "es" || !strings.HasPrefix(al, "es-419") {
+		t.Fatalf("SearchLang = %d %v (hl %q, Accept-Language %q)", len(cs), err, hl, al)
+	}
+	if cs[1].Title != "Crezca Mijo  -  SOSPECHOSAMENTE LIGHT" || cs[1].DurationSec != 48*60+5 {
+		t.Errorf("second = %+v", cs[1])
+	}
+	// An unknown language searches in English.
+	(&Web{}).SearchLang(context.Background(), "q", "xx")
+	if hl != "" || !strings.HasPrefix(al, "en-US") {
+		t.Errorf("unknown language: hl %q, Accept-Language %q", hl, al)
+	}
+}
+
+func TestWebNoResultsNoticeIsReadInTheLanguageAskedFor(t *testing.T) {
+	es := []byte(`{"contents":{"x":[{"backgroundPromoRenderer":{"title":{"runs":[{"text":"No se han encontrado resultados"}]},"icon":{"iconType":"EMPTY_SEARCH"}}}]}}`)
+	var tree any
+	json.Unmarshal(es, &tree)
+	if cs, err := parseSearch(tree, "es"); err != nil || len(cs) != 0 {
+		t.Errorf("Spanish notice in Spanish = %v %v", cs, err)
+	}
+	if _, err := parseSearch(tree, ""); !errors.Is(err, ErrLayout) {
+		t.Errorf("Spanish notice in English = %v", err)
+	}
+}
+
+func TestWebOnlyASignInButtonMakesAWall(t *testing.T) {
+	parse := func(js string) error {
+		var tree any
+		if err := json.Unmarshal([]byte(js), &tree); err != nil {
+			t.Fatal(err)
+		}
+		_, err := parseSearch(tree, "")
+		return err
+	}
+	promo := func(title, button string) string {
+		return `{"contents":{"x":[{"backgroundPromoRenderer":{"title":{"runs":[{"text":"` + title + `"}]},"ctaButton":{"buttonRenderer":` + button + `}}}]}}`
+	}
+	retry := `{"text":{"runs":[{"text":"Retry"}]},"navigationEndpoint":{"commandMetadata":{"webCommandMetadata":{"url":"/results?search_query=q"}},"searchEndpoint":{"query":"q"}}}`
+	elsewhere := `{"navigationEndpoint":{"commandMetadata":{"webCommandMetadata":{"url":"https://accounts.google.com.evil.example/ServiceLogin"}}}}`
+	signInURL := `{"navigationEndpoint":{"commandMetadata":{"webCommandMetadata":{"url":"https://accounts.google.com/ServiceLogin?service=youtube"}}}}`
+	signInEndpoint := `{"navigationEndpoint":{"signInEndpoint":{"hack":true}}}`
+	noMetadata := `{"navigationEndpoint":{"browseEndpoint":{"browseId":"FEwhat_to_watch"}}}`
+
+	if err := parse(promo("Something went wrong", retry)); !errors.Is(err, ErrLayout) {
+		t.Errorf("notice with Retry = %v, want ErrLayout", err)
+	}
+	if err := parse(promo("Something went wrong", elsewhere)); !errors.Is(err, ErrLayout) {
+		t.Errorf("notice with a look-alike host = %v, want ErrLayout", err)
+	}
+	if err := parse(promo("Something went wrong", noMetadata)); !errors.Is(err, ErrLayout) {
+		t.Errorf("notice with a button without commandMetadata = %v, want ErrLayout", err)
+	}
+	if err := parse(promo("No results found", signInEndpoint)); err != nil {
+		t.Errorf("no results with a button = %v, want no results", err)
+	}
+	for _, b := range []string{signInURL, signInEndpoint} {
+		if err := parse(promo("Confirm your age", b)); !errors.Is(err, ErrSignInRequired) {
+			t.Errorf("sign-in button %s = %v", b, err)
+		}
+	}
+}
+
+func TestWebLayoutErrorNamesKeysOnly(t *testing.T) {
+	var tree any
+	json.Unmarshal([]byte(`{"responseContext":{"visitorData":"SECRET"},"SECRET key, odd Renderer":1,"contents":{"newResultsRenderer":{"items":[{"fancyCardViewModel":{"title":"SECRET TITLE"}},{"SECRET-ViewModel":{}}]}}}`), &tree)
+	_, err := parseSearch(tree, "")
+	var le *LayoutError
+	if !errors.As(err, &le) || !errors.Is(err, ErrLayout) {
+		t.Fatalf("err = %v", err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "keys: contents,responseContext") || !strings.Contains(msg, "fancyCardViewModel") ||
+		!strings.Contains(msg, "newResultsRenderer") || strings.Contains(msg, "SECRET") {
+		t.Errorf("hint = %q", msg)
+	}
+}
+
+// langSearch records the queries and languages of a Finder.
+type langSearch struct {
+	stubSearch
+	gated   map[string]bool
+	queries []string
+}
+
+func (l *langSearch) SearchLang(_ context.Context, q, lang string) ([]Candidate, error) {
+	l.queries = append(l.queries, q+"/"+lang)
+	if l.gated[q] {
+		return nil, ErrSignInRequired
+	}
+	return l.cs, nil
+}
+
+func TestFinderSearchesTheShowBehindASignInWall(t *testing.T) {
+	ep := func() (Episode, error) {
+		return Episode{Title: "Crezca mijo", Show: "Sospechosamente Light", DurationSec: 2880, Lang: "es"}, nil
+	}
+	match := Candidate{VideoID: "LBWPFr49dkQ", Title: "Crezca Mijo  -  SOSPECHOSAMENTE LIGHT", Channel: "Sospechosamente Light", DurationSec: 2885, Embeddable: true}
+	s := &langSearch{stubSearch: stubSearch{cs: []Candidate{match}}, gated: map[string]bool{"Sospechosamente Light Crezca mijo": true}}
+	e, err := NewFinder("", nil).Find(context.Background(), "1", s, ep)
+	if err != nil || e.VideoID != match.VideoID || strings.Join(s.queries, ",") != "Sospechosamente Light Crezca mijo/es,Sospechosamente Light/es" {
+		t.Fatalf("Find = %+v %v (queries %v)", e, err, s.queries)
+	}
+
+	// Both hidden: a no-match, remembered, not an error.
+	s = &langSearch{gated: map[string]bool{"Sospechosamente Light Crezca mijo": true, "Sospechosamente Light": true}}
+	f := NewFinder("", nil)
+	if e, err := f.Find(context.Background(), "1", s, ep); err != nil || e.Source != SourceNone {
+		t.Fatalf("Find behind two walls = %+v %v", e, err)
+	}
+	f.Find(context.Background(), "1", s, ep)
+	if len(s.queries) != 2 {
+		t.Errorf("a remembered no-match searched again: %v", s.queries)
+	}
+}
+
+func TestFinderSearchesTheMissesOfVersion1Again(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yt.json")
+	old := `{"version":1,"episodes":{
+		"1":{"videoId":"aaaaaaaaaaa","confidence":0.9,"source":"search","checked":"2026-12-01T00:00:00Z"},
+		"2":{"confidence":0,"source":"none","checked":"2026-12-01T00:00:00Z"},
+		"3":{"confidence":0,"source":"none","useAudio":true,"checked":"2026-12-01T00:00:00Z"}}}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := NewFinder(path, nil)
+	if _, ok := f.Get("1"); !ok {
+		t.Error("a version 1 match was dropped")
+	}
+	if _, ok := f.Get("2"); ok {
+		t.Error("a version 1 miss was kept")
+	}
+	if e, ok := f.Get("3"); !ok || !e.UseAudio {
+		t.Error("the owner's audio choice was dropped")
+	}
+}
+
+func TestGuessLang(t *testing.T) {
+	for want, texts := range map[string][]string{
+		"es": {"Osito hermoso", "Sospechosamente Light", "Hoy hablamos de los apodos que nos ponen y por qué los odiamos, con la mamá de Santiago."},
+		"en": {"Jensen Huang: NVIDIA - The $4 Trillion Company & the AI Revolution", "Lex Fridman Podcast", "Jensen Huang is the co-founder and CEO of NVIDIA. This is a conversation about the future of computing and what it means for you."},
+		"pt": {"Episódio 12", "Podcast", "Neste episódio a gente fala sobre como não perder a cabeça com o trabalho e você vai rir muito."},
+		"fr": {"Épisode 4", "Le podcast", "Dans cet épisode, nous parlons de la musique et des souvenirs avec un invité très drôle."},
+		"de": {"Folge 9", "Der Podcast", "In dieser Folge sprechen wir über die Arbeit und warum wir nicht mehr schlafen."},
+		"":   {"Osito hermoso", "Show"},
+	} {
+		if got := GuessLang(texts...); got != want {
+			t.Errorf("GuessLang(%q) = %q, want %q", texts[0], got, want)
+		}
+	}
+}
+
 // TestLiveWebSearch asks youtube.com itself, anonymously. It only runs with
-// OPENDEEZER_YT_LIVE=1 (never in the default runs):
+// OPENDEEZER_YT_LIVE=1 (never in the default runs); OPENDEEZER_YT_QUERY and
+// OPENDEEZER_YT_LANG change what it asks:
 //
 //	OPENDEEZER_YT_LIVE=1 go test -run TestLiveWebSearch -v ./internal/ytvideo
 func TestLiveWebSearch(t *testing.T) {
 	if os.Getenv("OPENDEEZER_YT_LIVE") != "1" {
 		t.Skip("set OPENDEEZER_YT_LIVE=1 to search youtube.com")
 	}
+	q := os.Getenv("OPENDEEZER_YT_QUERY")
+	if q == "" {
+		q = "Lex Fridman Podcast Jensen Huang"
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	w := &Web{}
-	cs, err := w.Search(ctx, "Lex Fridman Podcast Jensen Huang")
+	cs, err := w.SearchLang(ctx, q, os.Getenv("OPENDEEZER_YT_LANG"))
 	if err != nil {
 		t.Fatal(err)
 	}

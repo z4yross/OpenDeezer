@@ -41,8 +41,6 @@ const (
 	webMaxCandidates = 20
 	// searchVideosParam is the "Type: Video" filter of the search page.
 	searchVideosParam = "EgIQAQ=="
-	// noResultsText is the title of YouTube's empty-search notice in en-US.
-	noResultsText = "No results found"
 
 	webBackoffMin = 30 * time.Second
 	webBackoffMax = 30 * time.Minute
@@ -53,12 +51,52 @@ const (
 // webMinGap is the least time between two keyless searches (a variable for tests).
 var webMinGap = time.Second
 
+// noResultsTexts is the title of YouTube's empty-search notice in each
+// language a search may ask for (the key is the hl; "" is English). Only
+// that notice is a real "no results": the same renderer carries others
+// ("Something went wrong", "Confirm your age").
+var noResultsTexts = map[string]string{
+	"":   "No results found",
+	"es": "No se han encontrado resultados",
+	"fr": "Aucun résultat trouvé",
+	"pt": "Nenhum resultado encontrado",
+	"de": "Keine Ergebnisse gefunden",
+}
+
+// acceptLanguage is the Accept-Language header of each search language.
+var acceptLanguage = map[string]string{
+	"":   "en-US,en;q=0.9",
+	"es": "es-419,es;q=0.9,en;q=0.5",
+	"fr": "fr-FR,fr;q=0.9,en;q=0.5",
+	"pt": "pt-BR,pt;q=0.9,en;q=0.5",
+	"de": "de-DE,de;q=0.9,en;q=0.5",
+}
+
 // Errors of the keyless search. Like those of API, their text is fixed.
 var (
 	ErrLayout      = errors.New("YouTube answered a search page this app cannot read")
 	ErrRateLimited = errors.New("YouTube is limiting searches from this computer")
 	ErrBackoff     = errors.New("YouTube searches are paused after a failure")
+	// ErrSignInRequired: YouTube hides the results of this query from
+	// anonymous viewers ("Confirm your age", with a sign-in button). It is
+	// an answer, not a failure: no backoff, and the Finder retries with the
+	// show's name alone.
+	ErrSignInRequired = errors.New("YouTube shows the results of this search to signed-in viewers only")
 )
+
+// LayoutError is an ErrLayout with a hint of what the answer held: its top
+// level keys and the renderer and view model names in it, never a value, so
+// the log says what changed without carrying the answer.
+type LayoutError struct{ Hint string }
+
+func (e *LayoutError) Error() string {
+	if e.Hint == "" {
+		return ErrLayout.Error()
+	}
+	return ErrLayout.Error() + " (" + e.Hint + ")"
+}
+
+func (e *LayoutError) Is(target error) bool { return target == ErrLayout }
 
 // Web searches YouTube without an API key, the way youtube.com does: the
 // InnerTube search endpoint with the public WEB client, and the results page
@@ -99,11 +137,23 @@ func (w *Web) clock() time.Time {
 	return time.Now()
 }
 
-// Search returns the videos YouTube lists for q. Embeddable is assumed true:
-// the results do not say. The Finder checks the best one with Embeddable
-// before keeping it, and the player falls back to the audio when embedding
-// is refused anyway.
+// Search returns the videos YouTube lists for q, with titles in English
+// (see SearchLang). Embeddable is assumed true: the results do not say. The
+// Finder checks the best one with Embeddable before keeping it, and the
+// player falls back to the audio when embedding is refused anyway.
 func (w *Web) Search(ctx context.Context, q string) ([]Candidate, error) {
+	return w.SearchLang(ctx, q, "")
+}
+
+// SearchLang is Search with the interface language lang (one of
+// SearchLangs, "" for English). It matters: YouTube shows a viewer the
+// creator's translated titles in the viewer's language, so a Spanish
+// episode searched in English comes back with English titles that do not
+// match the Deezer title.
+func (w *Web) SearchLang(ctx context.Context, q, lang string) ([]Candidate, error) {
+	if _, ok := noResultsTexts[lang]; !ok {
+		lang = ""
+	}
 	w.search.Lock()
 	defer w.search.Unlock()
 
@@ -127,9 +177,9 @@ func (w *Web) Search(ctx context.Context, q string) ([]Candidate, error) {
 	w.last = w.clock()
 	w.mu.Unlock()
 
-	cs, err := w.innerTube(ctx, q)
-	if err != nil && !errors.Is(err, ErrRateLimited) && ctx.Err() == nil {
-		cs, err = w.resultsPage(ctx, q)
+	cs, err := w.innerTube(ctx, q, lang)
+	if err != nil && !errors.Is(err, ErrRateLimited) && !errors.Is(err, ErrSignInRequired) && ctx.Err() == nil {
+		cs, err = w.resultsPage(ctx, q, lang)
 	}
 	w.settle(ctx, err)
 	if err != nil {
@@ -145,7 +195,8 @@ func (w *Web) Search(ctx context.Context, q string) ([]Candidate, error) {
 func (w *Web) settle(ctx context.Context, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if err == nil {
+	// A sign-in wall is YouTube answering, not failing.
+	if err == nil || errors.Is(err, ErrSignInRequired) {
 		w.failures, w.until = 0, time.Time{}
 		return
 	}
@@ -171,15 +222,25 @@ func (w *Web) extendBackoff(err error) {
 	w.until = w.clock().Add(d)
 }
 
-func setWebHeaders(req *http.Request) {
+// setWebHeaders sets the headers of a browser; lang is a key of
+// acceptLanguage ("" for English).
+func setWebHeaders(req *http.Request, lang string) {
 	req.Header.Set("User-Agent", webUserAgent)
-	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	al, ok := acceptLanguage[lang]
+	if !ok {
+		al = acceptLanguage[""]
+	}
+	req.Header.Set("Accept-Language", al)
 	req.Header.Set("Cookie", webCookie)
 }
 
-func (w *Web) innerTube(ctx context.Context, q string) ([]Candidate, error) {
+func (w *Web) innerTube(ctx context.Context, q, lang string) ([]Candidate, error) {
+	client := map[string]any{"clientName": "WEB", "clientVersion": webClientVersion}
+	if lang != "" {
+		client["hl"] = lang
+	}
 	body, err := json.Marshal(map[string]any{
-		"context": map[string]any{"client": map[string]any{"clientName": "WEB", "clientVersion": webClientVersion}},
+		"context": map[string]any{"client": client},
 		"query":   q,
 		"params":  url.QueryEscape(searchVideosParam),
 	})
@@ -190,7 +251,7 @@ func (w *Web) innerTube(ctx context.Context, q string) ([]Candidate, error) {
 	if err != nil {
 		return nil, ErrUpstream
 	}
-	setWebHeaders(req)
+	setWebHeaders(req, lang)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Origin", "https://www.youtube.com")
@@ -202,18 +263,21 @@ func (w *Web) innerTube(ctx context.Context, q string) ([]Candidate, error) {
 	}
 	var tree any
 	if err := json.Unmarshal(raw, &tree); err != nil {
-		return nil, ErrLayout
+		return nil, &LayoutError{Hint: "not JSON"}
 	}
-	return parseSearch(tree)
+	return parseSearch(tree, lang)
 }
 
-func (w *Web) resultsPage(ctx context.Context, q string) ([]Candidate, error) {
+func (w *Web) resultsPage(ctx context.Context, q, lang string) ([]Candidate, error) {
 	v := url.Values{"search_query": {q}, "sp": {searchVideosParam}}
+	if lang != "" {
+		v.Set("hl", lang)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, WebResultsURL+"?"+v.Encode(), nil)
 	if err != nil {
 		return nil, ErrUpstream
 	}
-	setWebHeaders(req)
+	setWebHeaders(req, lang)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml")
 	raw, err := w.fetch(ctx, req)
 	if err != nil {
@@ -221,9 +285,9 @@ func (w *Web) resultsPage(ctx context.Context, q string) ([]Candidate, error) {
 	}
 	tree, ok := initialData(raw)
 	if !ok {
-		return nil, ErrLayout
+		return nil, &LayoutError{Hint: "no ytInitialData in the results page"}
 	}
-	return parseSearch(tree)
+	return parseSearch(tree, lang)
 }
 
 // fetch runs req and returns the body of a 200 answer, at most maxWebBody.
@@ -250,7 +314,7 @@ func (w *Web) fetch(ctx context.Context, req *http.Request) ([]byte, error) {
 		return nil, ErrUpstream
 	}
 	if len(raw) > maxWebBody {
-		return nil, ErrLayout
+		return nil, &LayoutError{Hint: "answer too large"}
 	}
 	return raw, nil
 }
@@ -272,16 +336,27 @@ func initialData(page []byte) (any, bool) {
 	return nil, false
 }
 
-// parseSearch collects the videoRenderer objects of a search answer,
-// wherever they sit in it, so a moved shelf does not break the search. An
-// answer without any is a real "no results" only when it carries YouTube's
-// "No results found" (a backgroundPromoRenderer with that title); otherwise
-// it is a notice or a layout this code does not know, ErrLayout, which the
-// Finder does not remember as a no-match.
-func parseSearch(tree any) ([]Candidate, error) {
+// parseSearch collects the videos of a search answer, wherever they sit in
+// it, so a moved shelf does not break the search: the videoRenderer objects
+// of the classic layout and the video lockupViewModel objects of the newer
+// one. An answer without any is
+//   - a real "no results" only when it carries YouTube's empty-search notice
+//     in the language asked for (a backgroundPromoRenderer titled
+//     noResultsTexts[lang], with or without a button);
+//   - ErrSignInRequired when the notice's button leads to Google's sign-in
+//     ("Confirm your age", see signInButton);
+//   - otherwise a notice or a layout this code does not know, a LayoutError
+//     (ErrLayout), which the Finder does not remember as a no-match.
+func parseSearch(tree any, lang string) ([]Candidate, error) {
 	var out []Candidate
 	seen := map[string]bool{}
-	empty := false
+	empty, signIn := false, false
+	add := func(c Candidate, ok bool) {
+		if ok && !seen[c.VideoID] && len(out) < webMaxCandidates {
+			seen[c.VideoID] = true
+			out = append(out, c)
+		}
+	}
 	var walk func(v any, depth int)
 	walk = func(v any, depth int) {
 		if depth > 64 || len(out) >= webMaxCandidates {
@@ -289,29 +364,25 @@ func parseSearch(tree any) ([]Candidate, error) {
 		}
 		switch v := v.(type) {
 		case map[string]any:
-			// In key order, so the same answer always gives the same list.
-			keys := make([]string, 0, len(v))
-			for k := range v {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
+			for _, k := range sortedKeys(v) {
 				x := v[k]
 				switch k {
 				case "videoRenderer":
 					if r, ok := x.(map[string]any); ok {
-						if c, ok := videoRenderer(r); ok && !seen[c.VideoID] && len(out) < webMaxCandidates {
-							seen[c.VideoID] = true
-							out = append(out, c)
-						}
+						add(videoRenderer(r))
+					}
+					continue
+				case "lockupViewModel":
+					if r, ok := x.(map[string]any); ok {
+						add(lockupViewModel(r))
 					}
 					continue
 				case "backgroundPromoRenderer":
-					// The same renderer carries other notices ("Something
-					// went wrong"): only this text is an empty search. The
-					// requests pin Accept-Language to en-US.
-					if text(field(x, "title")) == noResultsText {
+					switch {
+					case text(field(x, "title")) == noResultsTexts[lang]:
 						empty = true
+					case signInButton(field(x, "ctaButton")):
+						signIn = true
 					}
 				}
 				walk(x, depth+1)
@@ -323,10 +394,152 @@ func parseSearch(tree any) ([]Candidate, error) {
 		}
 	}
 	walk(tree, 0)
-	if len(out) == 0 && !empty {
-		return nil, ErrLayout
+	switch {
+	case len(out) > 0, empty:
+		return out, nil
+	case signIn:
+		return nil, ErrSignInRequired
 	}
-	return out, nil
+	return nil, &LayoutError{Hint: layoutHint(tree)}
+}
+
+func sortedKeys(m map[string]any) []string {
+	// In key order, so the same answer always gives the same list.
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// layoutHint names what an unreadable answer holds: its top level keys and
+// up to 12 renderer and view model names of its contents. Names only.
+func layoutHint(tree any) string {
+	top, ok := tree.(map[string]any)
+	if !ok {
+		return "not an object"
+	}
+	var names []string
+	seen := map[string]bool{}
+	var walk func(v any, depth int)
+	walk = func(v any, depth int) {
+		if depth > 24 || len(names) >= 12 {
+			return
+		}
+		switch v := v.(type) {
+		case map[string]any:
+			for _, k := range sortedKeys(v) {
+				if (strings.HasSuffix(k, "Renderer") || strings.HasSuffix(k, "ViewModel")) && hintKey(k) && !seen[k] && len(names) < 12 {
+					seen[k] = true
+					names = append(names, k)
+				}
+				walk(v[k], depth+1)
+			}
+		case []any:
+			for _, x := range v {
+				walk(x, depth+1)
+			}
+		}
+	}
+	walk(top["contents"], 0)
+	var keys []string
+	for _, k := range sortedKeys(top) {
+		if hintKey(k) && len(keys) < 16 {
+			keys = append(keys, k)
+		}
+	}
+	return "keys: " + strings.Join(keys, ",") + "; contents: " + strings.Join(names, ",")
+}
+
+// hintKey: a key plain enough to name in a log line.
+func hintKey(k string) bool {
+	if k == "" || len(k) > 40 {
+		return false
+	}
+	for _, r := range k {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// signInButton reports whether a notice's button leads to Google's sign-in:
+// a signInEndpoint, or a link to accounts.google.com/ServiceLogin. A notice
+// with any other button ("Retry") is not a sign-in wall.
+func signInButton(cta any) bool {
+	end, _ := field(field(cta, "buttonRenderer"), "navigationEndpoint").(map[string]any)
+	if end == nil {
+		return false
+	}
+	if _, ok := end["signInEndpoint"]; ok {
+		return true
+	}
+	u, _ := field(field(field(end, "commandMetadata"), "webCommandMetadata"), "url").(string)
+	parsed, err := url.Parse(u)
+	return err == nil && parsed.Scheme == "https" && parsed.Host == "accounts.google.com" && strings.HasPrefix(parsed.Path, "/ServiceLogin")
+}
+
+// lockupViewModel reads a video of the newer result layout:
+//
+//	{"contentId": id, "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+//	 "contentImage": {"thumbnailViewModel": {"overlays": [... {"thumbnailBadgeViewModel":
+//	     {"text": "50:02", "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"}} ...]}},
+//	 "metadata": {"lockupMetadataViewModel": {"title": {"content": title},
+//	     "metadata": {"contentMetadataViewModel": {"metadataRows": [
+//	         {"metadataParts": [{"text": {"content": channel}}]}, ...]}}}}}
+//
+// Playlists, channels and shows (other content types) are left out.
+func lockupViewModel(r map[string]any) (Candidate, bool) {
+	if t, _ := r["contentType"].(string); t != "" && t != "LOCKUP_CONTENT_TYPE_VIDEO" {
+		return Candidate{}, false
+	}
+	id, _ := r["contentId"].(string)
+	if !ValidID(id) {
+		return Candidate{}, false
+	}
+	meta, _ := field(field(r, "metadata"), "lockupMetadataViewModel").(map[string]any)
+	c := Candidate{VideoID: id, Title: text(meta["title"]), Embeddable: true}
+	rows, _ := field(field(field(meta, "metadata"), "contentMetadataViewModel"), "metadataRows").([]any)
+	for _, row := range rows {
+		parts, _ := field(row, "metadataParts").([]any)
+		if len(parts) > 0 {
+			c.Channel = text(field(parts[0], "text"))
+			break
+		}
+	}
+	var badges func(v any, depth int)
+	badges = func(v any, depth int) {
+		if depth > 16 {
+			return
+		}
+		switch v := v.(type) {
+		case map[string]any:
+			if b, ok := v["thumbnailBadgeViewModel"].(map[string]any); ok {
+				style, _ := b["badgeStyle"].(string)
+				label, _ := b["text"].(string)
+				if strings.Contains(style, "LIVE") || strings.EqualFold(label, "LIVE") || strings.EqualFold(label, "UPCOMING") {
+					c.Live = true
+				}
+				if c.DurationSec == 0 {
+					c.DurationSec = parseClock(label)
+				}
+			}
+			for _, k := range sortedKeys(v) {
+				badges(v[k], depth+1)
+			}
+		case []any:
+			for _, x := range v {
+				badges(x, depth+1)
+			}
+		}
+	}
+	badges(r["contentImage"], 0)
+	if c.Title == "" {
+		return Candidate{}, false
+	}
+	return c, true
 }
 
 func videoRenderer(r map[string]any) (Candidate, bool) {
@@ -379,13 +592,17 @@ func field(v any, k string) any {
 	return m[k]
 }
 
-// text reads a YouTube text object: {"simpleText": …} or {"runs": [{"text": …}]}.
+// text reads a YouTube text object: {"simpleText": …}, {"runs": [{"text": …}]}
+// or, in view models, {"content": …}.
 func text(v any) string {
 	m, ok := v.(map[string]any)
 	if !ok {
 		return ""
 	}
 	if s, ok := m["simpleText"].(string); ok {
+		return strings.TrimSpace(s)
+	}
+	if s, ok := m["content"].(string); ok {
 		return strings.TrimSpace(s)
 	}
 	runs, _ := m["runs"].([]any)
@@ -457,7 +674,7 @@ func (w *Web) oEmbed(ctx context.Context, id string) (c Candidate, found bool, e
 	if err != nil {
 		return Candidate{}, false, ErrUpstream
 	}
-	setWebHeaders(req)
+	setWebHeaders(req, "")
 	req.Header.Set("Accept", "application/json")
 	resp, err := w.client().Do(req)
 	if err != nil {
