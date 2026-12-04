@@ -209,7 +209,8 @@ Track    {"id","name","durationMs","artists":[{"id","name"}],"artistLine","artis
 Album    {"id","name","artists":[{"id","name"}],"artworkUrl"}
 Artist   {"id","name","artworkUrl","nbFans"}
 Playlist {"id","name","owner","trackCount","artworkUrl"}
-Podcast  {"id","name","description","artworkUrl","episodeCount"}
+Podcast  {"id","name","description","artworkUrl","episodeCount",
+          "unavailable"}   // true for a show Deezer has disabled; omitted otherwise
 Episode  {"id","title","description","artworkUrl","durationMs","releaseDate","podcastName",
           "podcastId"}   // podcastId only where the source names the show (latest, progress)
 ```
@@ -346,7 +347,7 @@ WebLoginStatus {
 | GET | `/api/artist/{id}/top` | `{"tracks":[Track]}` |
 | GET | `/api/mix/track/{id}` | `{"tracks":[Track]}` (song radio; the seed is first). Filtered by the Not for me list, except the seed |
 | GET | `/api/mix/artist/{id}` | `{"tracks":[Track]}` (artist radio). Filtered by the Not for me list |
-| GET | `/api/podcast/{id}` | `{"podcast":Podcast,"available":bool}`, one show by id (`episodeCount` is 0 here); `available` is `false` for a show Deezer has disabled |
+| GET | `/api/podcast/{id}` | `{"podcast":Podcast,"available":bool,"replacement"?:Podcast}`, one show by id (`episodeCount` is 0 here); `available` is `false` for a show Deezer has disabled, and `replacement` is then the show that likely took its place (see Disabled shows) |
 | GET | `/api/podcast/{id}/episodes` | `{"episodes":[Episode]}`, the whole list, newest first; `podcastName` and often `artworkUrl` are empty here, take them from the show. Empty for a disabled show |
 | GET | `/api/podcasts/popular` | `{"podcasts":[Podcast]}`, Deezer's podcast chart (up to 50; `episodeCount` is 0 here) |
 | GET | `/api/podcasts/latest` | `{"episodes":[Episode]}`, the newest episodes of the followed shows, newest first (up to 20); episodes Deezer no longer serves are left out |
@@ -467,6 +468,17 @@ entries are skipped and the rest of the list is returned (before, one such
 bookmark made `progress` answer `502`). The show itself stays in
 `GET /api/library/podcasts` when the public API can list it, so that it can
 be unfollowed; `GET /api/podcast/{id}` reports it with `"available": false`.
+
+A show that moves to a new feed often gets a new id on Deezer, and the old one
+is disabled. So for a disabled show `GET /api/podcast/{id}` searches Deezer's
+public API (`/search/podcast`) for its title and names the first available
+show, other than itself, whose title is the same ignoring case, accents and
+spacing as `"replacement"`. The answer (a show or none) is kept for 6 hours
+per show; a failed search is not kept and leaves `replacement` out. Nothing is
+followed or unfollowed: the web UI offers the new show and leaves that to the
+listener. A disabled show carries `"unavailable": true` in the search results
+(`GET /api/search/podcasts`) and in the followed list (which comes from the
+public API whenever it holds a disabled show, see above).
 
 The GraphQL API is signed in to with a short-lived token that
 `auth.deezer.com` issues for the session cookie; the cookie is sent to that

@@ -63,6 +63,8 @@ type Podcast struct {
 	Description  string `json:"description"`
 	ArtworkURL   string `json:"artworkUrl"`
 	EpisodeCount int    `json:"episodeCount"`
+	// Unavailable is set (and only then sent) for a show Deezer has disabled.
+	Unavailable bool `json:"unavailable,omitempty"`
 }
 
 // Episode is a podcast episode on the native JSON wire.
@@ -200,6 +202,7 @@ func FromPodcast(podcast deezer.Podcast) Podcast {
 		Description:  podcast.Description,
 		ArtworkURL:   podcast.ArtworkURL,
 		EpisodeCount: podcast.EpisodeCount,
+		Unavailable:  podcast.Unavailable,
 	}
 }
 
