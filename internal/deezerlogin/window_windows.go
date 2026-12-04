@@ -130,7 +130,19 @@ var (
 	iidIUnknown       = windows.GUID{Data1: 0, Data2: 0, Data3: 0, Data4: [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
 	iidCoreWebView2_2 = windows.GUID{Data1: 0x9E8F0CF8, Data2: 0xE670, Data3: 0x4B5E,
 		Data4: [8]byte{0xB2, 0xBC, 0x73, 0xE0, 0x61, 0xE3, 0x18, 0x4C}}
+	iidCoreWebView2_4 = windows.GUID{Data1: 0x20d02d59, Data2: 0x6df2, Data3: 0x42dc,
+		Data4: [8]byte{0xbd, 0x06, 0xf9, 0x8a, 0x69, 0x4b, 0x13, 0x02}}
 )
+
+// ICoreWebView2_4.add_DownloadStarting and
+// ICoreWebView2DownloadStartingEventArgs.put_Cancel.
+const (
+	wv4AddDownloadStarting = 75
+	downloadArgsPutCancel  = 5
+)
+
+// downloadsBlocked counts the downloads the windows refused (tests).
+var downloadsBlocked atomic.Int32
 
 // handler is a COM callback object implemented here: IUnknown plus Invoke
 // with two arguments. Handlers are package globals that live forever, so the
@@ -325,7 +337,7 @@ var (
 	hInstance uintptr
 	cookieURL *uint16
 
-	onController, onCookies, onNavigation, onNewWindow, onPermission *handler
+	onController, onCookies, onNavigation, onNewWindow, onPermission, onDownload *handler
 )
 
 func setup() error {
@@ -339,6 +351,7 @@ func setup() error {
 		onNavigation = &handler{vtbl: eventVtbl, event: (*window).navigationStarting}
 		onNewWindow = &handler{vtbl: eventVtbl, event: (*window).newWindowRequested}
 		onPermission = &handler{vtbl: eventVtbl, event: (*window).permissionRequested}
+		onDownload = &handler{vtbl: eventVtbl, event: (*window).downloadStarting}
 
 		cookieURL, _ = windows.UTF16PtrFromString(CookieURL)
 
@@ -820,6 +833,24 @@ func (w *window) controllerCreated(hr uintptr, controller *comObject) {
 		}
 	}
 
+	// No downloads: nothing a sign-in needs, and a file from the page would
+	// land on the computer (ICoreWebView2_4, runtime 92 and later).
+	wv4 := new(*comObject)
+	hr = w.webview.call(0, uintptr(unsafe.Pointer(&iidCoreWebView2_4)), uintptr(unsafe.Pointer(wv4)))
+	runtime.KeepAlive(wv4)
+	if failed(hr) || *wv4 == nil {
+		w.fail(errors.New("the installed WebView2 runtime is too old to block downloads"))
+		return
+	}
+	hr = (*wv4).call(wv4AddDownloadStarting, uintptr(unsafe.Pointer(onDownload)), uintptr(unsafe.Pointer(token)))
+	runtime.KeepAlive(onDownload)
+	runtime.KeepAlive(token)
+	(*wv4).release()
+	if failed(hr) {
+		w.fail(hrError("WebView2 downloads", hr))
+		return
+	}
+
 	// The cookie manager is on ICoreWebView2_2 (runtime 88 and later).
 	wv2 := new(*comObject)
 	hr = w.webview.call(0, uintptr(unsafe.Pointer(&iidCoreWebView2_2)), uintptr(unsafe.Pointer(wv2)))
@@ -883,6 +914,15 @@ func (w *window) newWindowRequested(_, args *comObject) {
 	if p, err := windows.UTF16PtrFromString(uri); err == nil && w.webview != nil {
 		w.webview.call(wvNavigate, uintptr(unsafe.Pointer(p)))
 		runtime.KeepAlive(p)
+	}
+}
+
+// downloadStarting cancels every download.
+func (w *window) downloadStarting(_, args *comObject) {
+	if args != nil {
+		args.call(downloadArgsPutCancel, 1)
+		downloadsBlocked.Add(1)
+		w.cfg.logf("sign-in window: blocked a download")
 	}
 }
 

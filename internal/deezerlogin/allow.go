@@ -193,9 +193,26 @@ func YouTube(profile, browserArgs string) *Site {
 	}
 }
 
-// GoogleAllowed reports whether the YouTube sign-in window may go to raw:
-// https pages of youtube.com and of Google's sign-in hosts (google.com and
-// its country domains, where the sign-in sets its cookies too).
+// googleHosts are the hosts the YouTube sign-in window may show: Google's
+// sign-in and account pages, the consent pages of the EU, and YouTube, where
+// the sign-in ends. Nothing else, not even another Google country domain: a
+// host the sign-in needs and this list lacks shows in the log as a blocked
+// navigation (host only).
+var googleHosts = map[string]bool{
+	"accounts.google.com":  true,
+	"myaccount.google.com": true,
+	"consent.google.com":   true,
+	"google.com":           true,
+	"www.google.com":       true,
+	"accounts.youtube.com": true,
+	"consent.youtube.com":  true,
+	"youtube.com":          true,
+	"www.youtube.com":      true,
+	"m.youtube.com":        true,
+}
+
+// GoogleAllowed reports whether the YouTube sign-in window may go to raw: an
+// https page of googleHosts.
 func GoogleAllowed(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" {
@@ -204,42 +221,9 @@ func GoogleAllowed(raw string) bool {
 	if p := u.Port(); p != "" && p != "443" {
 		return false
 	}
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	return youTubeHost(host) || googleHost(host)
+	return googleHosts[strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")]
 }
 
 func youTubeHost(host string) bool {
 	return host == "youtube.com" || strings.HasSuffix(host, ".youtube.com")
-}
-
-// googleHost: google.com, google.<cc>, google.co.<cc>, google.com.<cc> and
-// their subdomains.
-func googleHost(host string) bool {
-	labels := strings.Split(host, ".")
-	for i, l := range labels {
-		if l != "google" {
-			continue
-		}
-		rest := labels[i+1:]
-		switch {
-		case len(rest) == 1:
-			return rest[0] == "com" || countryCode(rest[0])
-		case len(rest) == 2:
-			return (rest[0] == "co" || rest[0] == "com") && countryCode(rest[1])
-		}
-		return false
-	}
-	return false
-}
-
-func countryCode(s string) bool {
-	if len(s) != 2 {
-		return false
-	}
-	for _, r := range s {
-		if r < 'a' || r > 'z' {
-			return false
-		}
-	}
-	return true
 }

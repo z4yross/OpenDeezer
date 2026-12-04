@@ -9,9 +9,15 @@ import (
 func TestGoogleAllowed(t *testing.T) {
 	for raw, want := range map[string]bool{
 		"https://accounts.google.com/ServiceLogin?x=1":        true,
-		"https://accounts.google.es/accounts/SetSID":          true,
-		"https://accounts.google.co.uk/accounts/SetSID":       true,
-		"https://www.google.com.mx/":                          true,
+		"https://myaccount.google.com/":                       true,
+		"https://consent.youtube.com/m?continue=x":            true,
+		"https://www.google.com/":                             true,
+		"https://accounts.google.es/accounts/SetSID":          false,
+		"https://accounts.google.co.uk/accounts/SetSID":       false,
+		"https://www.google.com.mx/":                          false,
+		"https://mail.google.com/":                            false,
+		"https://evil.youtube.com/":                           false,
+		"https://ssl.gstatic.com/":                            false,
 		"https://www.youtube.com/signin?next=%2F":             true,
 		"https://youtube.com/":                                true,
 		"https://accounts.youtube.com/accounts/SetSID":        true,
