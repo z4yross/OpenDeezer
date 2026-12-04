@@ -175,6 +175,8 @@ export interface PodcastEpisode {
   progressLabel?: string;
   /** 0..1 */
   progress?: number;
+  /** Heard to the end, or marked played. */
+  played?: boolean;
 }
 
 export interface DownloadItem {

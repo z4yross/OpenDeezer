@@ -90,6 +90,18 @@ export interface ApiEpisodeProgress {
   played: boolean;
 }
 
+/** Where this machine stands in an episode (GET /api/podcasts/marks), never written to Deezer. */
+export interface ApiEpisodeMark {
+  episodeId: string;
+  positionMs: number;
+  durationMs: number;
+  played: boolean;
+  /** Marked played or unplayed by hand: wins over Deezer's bookmark. */
+  override: boolean;
+  /** Unix milliseconds. */
+  updatedAt: number;
+}
+
 export interface ApiAccount {
   userId: string;
   name: string;

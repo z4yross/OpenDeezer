@@ -4,7 +4,7 @@
  * nothing here is made up to fill them.
  */
 import { ApiError, api } from '../api/client';
-import type { ApiEpisodeProgress, ApiHistoryEntry, ApiHistoryStats } from '../api/types';
+import type { ApiEpisodeMark, ApiEpisodeProgress, ApiHistoryEntry, ApiHistoryStats } from '../api/types';
 import { player } from '../state/player';
 import { isDevice } from '../state/role';
 import { findAlbum, findPlaylist, putAlbum, putPlaylist, putTrack } from './catalog';
@@ -154,11 +154,23 @@ async function collection(
   return { kind, id, title: playlist.title, cover: playlist.cover, facts: [], tracks };
 }
 
-/** Where the account stopped in each episode it started. Deezer does not always answer this; then nothing is known. */
-async function episodeProgressById(signal: AbortSignal): Promise<Map<string, ApiEpisodeProgress>> {
-  const progress = await optional(api.podcastProgress(signal));
-  return new Map((progress ?? []).map((p) => [p.episode.id, p]));
+interface EpisodeWhere {
+  /** Where the account stopped in each episode it started, on Deezer. */
+  progress: Map<string, ApiEpisodeProgress>;
+  /** Where this machine stands in them (the engine's own record). */
+  marks: Map<string, ApiEpisodeMark>;
 }
+
+/** Deezer's bookmarks and the engine's marks. Either may not answer; then it knows nothing. */
+async function episodeWhere(signal: AbortSignal): Promise<EpisodeWhere> {
+  const [progress, marks] = await Promise.all([optional(api.podcastProgress(signal)), optional(api.podcastMarks(signal))]);
+  return {
+    progress: new Map((progress ?? []).map((p) => [p.episode.id, p])),
+    marks: new Map((marks ?? []).map((m) => [m.episodeId, m])),
+  };
+}
+
+const NOWHERE: EpisodeWhere = { progress: new Map(), marks: new Map() };
 
 /* ---------- the source ---------- */
 
@@ -284,25 +296,25 @@ export const liveSource: DataSource = {
     const [followed, latest, popular] = await Promise.all([optional(calls[0]), optional(calls[1]), optional(calls[2])]);
     // Nothing at all answered: that is an error to show and retry, not three empty lists.
     if (!followed && !latest && !popular) await calls[2];
-    const progress = latest && latest.length > 0 ? await episodeProgressById(signal) : new Map<string, ApiEpisodeProgress>();
+    const where = latest && latest.length > 0 ? await episodeWhere(signal) : NOWHERE;
     return {
       followed: followed && seen(followed.map(toShow)),
       // An episode whose lookup failed comes back with an id and a date only: nothing to show or play.
-      latest: latest && latest.filter((e) => e.title !== '').map((e) => toEpisode(e, undefined, progress.get(e.id))),
+      latest: latest && latest.filter((e) => e.title !== '').map((e) => toEpisode(e, undefined, where.progress.get(e.id), where.marks.get(e.id))),
       popular: popular && seen(popular.map(toShow)),
     };
   },
 
   async podcastShow(showId, signal) {
-    const [wire, info, followed, progress] = await Promise.all([
+    const [wire, info, followed, where] = await Promise.all([
       api.podcastEpisodes(showId, signal),
       optional(api.podcast(showId, signal)),
       optional(api.followedPodcasts(signal)),
-      episodeProgressById(signal),
+      episodeWhere(signal),
     ]);
     const mine = followed?.find((p) => p.id === showId);
     const known = (info && toShow(info)) ?? (mine && toShow(mine)) ?? seenShows.get(showId) ?? shows.find((s) => s.id === showId);
-    const episodes = wire.map((e) => toEpisode(e, known, progress.get(e.id)));
+    const episodes = wire.map((e) => toEpisode(e, known, where.progress.get(e.id), where.marks.get(e.id)));
     const show: PodcastShow = {
       id: showId,
       title: known?.title || 'Podcast',
@@ -321,6 +333,10 @@ export const liveSource: DataSource = {
 
   async setPodcastFollowed(showId, followed) {
     await api.setPodcastFollowed(showId, followed);
+  },
+
+  async setEpisodePlayed(episodeId, played) {
+    await api.setEpisodePlayed(episodeId, played);
   },
 
   async history(signal) {

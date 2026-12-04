@@ -18,14 +18,15 @@ import {
   lyrics,
   playlists,
   podcastEpisodes,
+  podcastPositions,
   podcastShows,
   popularPodcasts,
   stations,
   tracks,
 } from './mock';
-import { plural } from './format';
+import { episodeProgress, plural } from './format';
 import type { AlbumView, DataSource } from './source';
-import type { Album, KeepCard } from './types';
+import type { Album, KeepCard, PodcastEpisode } from './types';
 
 const recent = ['Ines Varga', 'Halden', 'Ceniza', 'Low Tide'];
 
@@ -84,6 +85,13 @@ podcastEpisodes.forEach((episode) =>
     kind: 'episode',
   }),
 );
+
+/** A demo episode with where the account stands in it (marks last as long as the page). */
+function withProgress(episode: PodcastEpisode): PodcastEpisode {
+  const where = podcastPositions[episode.id];
+  const at = where ? episodeProgress(episode.durationMs ?? 0, where.positionMs, where.played) : null;
+  return { ...episode, progressLabel: at?.label, progress: at?.fraction, played: at?.fraction === 1 };
+}
 
 export const mockSource: DataSource = {
   home: () => ({
@@ -183,20 +191,24 @@ export const mockSource: DataSource = {
 
   podcasts: () => ({
     followed: podcastShows.filter((show) => followedShows.has(show.id)),
-    latest: podcastEpisodes.filter((episode) => followedShows.has(episode.showId ?? '')).slice(0, 6),
+    latest: podcastEpisodes.filter((episode) => followedShows.has(episode.showId ?? '')).slice(0, 6).map(withProgress),
     popular: popularPodcasts,
   }),
 
   podcastShow(id) {
     const show = [...podcastShows, ...popularPodcasts].find((s) => s.id === id);
     if (!show) return null;
-    const episodes = podcastEpisodes.filter((episode) => episode.showId === id);
+    const episodes = podcastEpisodes.filter((episode) => episode.showId === id).map(withProgress);
     return { show: { ...show, status: plural(episodes.length, 'episode') }, followed: followedShows.has(id), episodes };
   },
 
   async setPodcastFollowed(id, followed) {
     if (followed) followedShows.add(id);
     else followedShows.delete(id);
+  },
+
+  async setEpisodePlayed(id, played) {
+    podcastPositions[id] = { positionMs: played ? (podcastPositions[id]?.positionMs ?? 0) : 0, played };
   },
 
   history: () => ({

@@ -1,7 +1,7 @@
 /** Engine wire shapes to the app's own types. Everything mapped is registered in the catalog. */
-import type { ApiAlbum, ApiArtist, ApiEpisode, ApiEpisodeProgress, ApiPlaylist, ApiPodcast, ApiTrack } from '../api/types';
+import type { ApiAlbum, ApiArtist, ApiEpisode, ApiEpisodeMark, ApiEpisodeProgress, ApiPlaylist, ApiPodcast, ApiTrack } from '../api/types';
 import { getTrack, putAlbum, putArtist, putPlaylist, putTrack } from './catalog';
-import { episodeProgress, formatDay, formatMinutes, plural } from './format';
+import { episodeProgress, formatDay, formatMinutes, mergeEpisodeMark, plural } from './format';
 import type { Album, Artist, Playlist, PodcastEpisode, PodcastShow, Track } from './types';
 
 /** Tracks as the engine sent them, to hand back unchanged when queueing. */
@@ -88,10 +88,13 @@ export function toShow(p: ApiPodcast): PodcastShow {
 /**
  * An episode as a row shows it. `show` fills in what an episode list leaves
  * out (the list of one show names neither the show nor, sometimes, the art);
- * `progress` is where the account stopped in it, when that is known.
+ * `progress` is where the account stopped in it on Deezer, `mark` where this
+ * machine stands in it (the engine's own record), when those are known.
  */
-export function toEpisode(e: ApiEpisode, show?: PodcastShow, progress?: ApiEpisodeProgress): PodcastEpisode {
-  const at = progress ? episodeProgress(e.durationMs, progress.positionMs, progress.played) : null;
+export function toEpisode(e: ApiEpisode, show?: PodcastShow, progress?: ApiEpisodeProgress, mark?: ApiEpisodeMark): PodcastEpisode {
+  const durationMs = e.durationMs > 0 ? e.durationMs : (mark?.durationMs ?? 0);
+  const where = mergeEpisodeMark(progress, mark);
+  const at = where ? episodeProgress(durationMs, where.positionMs, where.played) : null;
   return {
     id: e.id,
     title: e.title,
@@ -99,9 +102,10 @@ export function toEpisode(e: ApiEpisode, show?: PodcastShow, progress?: ApiEpiso
     showId: e.podcastId || show?.id || undefined,
     cover: e.artworkUrl || show?.cover || '',
     date: formatDay(e.releaseDate ?? '') || undefined,
-    length: e.durationMs > 0 ? formatMinutes(e.durationMs / 1000) : '',
-    durationMs: e.durationMs > 0 ? e.durationMs : undefined,
+    length: durationMs > 0 ? formatMinutes(durationMs / 1000) : '',
+    durationMs: durationMs > 0 ? durationMs : undefined,
     progressLabel: at?.label,
     progress: at?.fraction,
+    played: at?.fraction === 1,
   };
 }
