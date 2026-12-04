@@ -19,7 +19,8 @@ func (v *videoEngine) PodcastVideoStatus() webapi.PodcastVideoStatus {
 	v.calls.Add(1)
 	return webapi.PodcastVideoStatus{Configured: true}
 }
-func (v *videoEngine) SetYouTubeAPIKey(string) error { v.calls.Add(1); return nil }
+func (v *videoEngine) SetYouTubeAPIKey(string) error      { v.calls.Add(1); return nil }
+func (v *videoEngine) SetPodcastVideosEnabled(bool) error { v.calls.Add(1); return nil }
 func (v *videoEngine) EpisodeVideo(_ context.Context, id string) (webapi.EpisodeVideo, error) {
 	v.calls.Add(1)
 	return webapi.EpisodeVideo{EpisodeID: id, Configured: true, VideoID: "dQw4w9WgXcQ", Source: "search"}, nil
@@ -38,6 +39,7 @@ func (v *videoEngine) SetEpisodeVideoPosition(string, string, float64) error {
 var videoCalls = []call{
 	{method: "GET", path: "/api/podcasts/video"},
 	{method: "PUT", path: "/api/podcasts/video", body: `{"apiKey":"AIzaTest"}`},
+	{method: "PUT", path: "/api/podcasts/video", body: `{"enabled":false}`},
 	{method: "POST", path: "/api/podcasts/video/youtube-sign-in"},
 	{method: "GET", path: "/api/podcasts/episodes/123/video"},
 	{method: "PUT", path: "/api/podcasts/episodes/123/video", body: `{"useAudio":true}`},
@@ -46,8 +48,9 @@ var videoCalls = []call{
 	{method: "DELETE", path: "/api/podcasts/episodes/123/video-position"},
 }
 
-// The search spends the owner's YouTube API key: the desktop UI only. A
-// joined device and an integration token are refused, whatever their scopes.
+// The search runs on the computer (and may spend the owner's YouTube API
+// key): the desktop UI only. A joined device and an integration token are
+// refused, whatever their scopes.
 func TestPodcastVideoRoutesAreForTheDesktopUIOnly(t *testing.T) {
 	var eng *videoEngine
 	s, _ := newTestServer(t, func(c *Config) {
@@ -63,9 +66,9 @@ func TestPodcastVideoRoutesAreForTheDesktopUIOnly(t *testing.T) {
 		}
 	}
 	reached := eng.calls.Load()
-	// PUT /api/podcasts/video and the sign-in also read the status.
-	if int(reached) != len(videoCalls)+2 {
-		t.Fatalf("engine calls from the desktop UI: %d, want %d", reached, len(videoCalls)+2)
+	// The two PUT /api/podcasts/video and the sign-in also read the status.
+	if int(reached) != len(videoCalls)+3 {
+		t.Fatalf("engine calls from the desktop UI: %d, want %d", reached, len(videoCalls)+3)
 	}
 
 	device := joinDevice(t, s, lanPhone)

@@ -5,11 +5,14 @@ import {
   createVideoSwitch,
   embedUrl,
   fallsBackToAudio,
+  keyLine,
   resumeAt,
+  settingLine,
+  signInLine,
   startMode,
   watchedToTheEnd,
 } from './videoSwitch.ts';
-import type { EpisodeVideo, SwitchDeps, VideoController, VideoPatch, VideoRef } from './videoSwitch.ts';
+import type { EpisodeVideo, PodcastVideoStatus, SwitchDeps, VideoController, VideoPatch, VideoRef } from './videoSwitch.ts';
 
 const match = (over: Partial<EpisodeVideo> = {}): EpisodeVideo => ({
   episodeId: 'e1',
@@ -356,4 +359,31 @@ test('a load under way counts as playing: it gets the pause while it lasts, and 
   } finally {
     engineWasPlaying = false;
   }
+});
+
+const videoStatus = (over: Partial<PodcastVideoStatus> = {}): PodcastVideoStatus => ({
+  configured: true,
+  hasKey: false,
+  search: 'web',
+  keyFromEnv: false,
+  signIn: { available: true, open: false, last: '' },
+  ...over,
+});
+
+test('the setting needs no key and says so', () => {
+  assert.match(settingLine(videoStatus()), /no key is needed/);
+  assert.match(settingLine(videoStatus({ configured: false })), /^Off\./);
+  assert.match(keyLine(videoStatus()), /^Optional\./);
+  assert.match(keyLine(videoStatus({ hasKey: true, search: 'api' })), /your YouTube Data API key/);
+  assert.match(keyLine(videoStatus({ hasKey: true, keyFromEnv: true })), /OPENDEEZER_YOUTUBE_API_KEY/);
+});
+
+test('the YouTube Premium line says whether the app is signed in', () => {
+  assert.equal(signInLine(videoStatus()), 'Not signed in. Sign in with your YouTube Premium account to play episode videos without ads.');
+  assert.match(signInLine(videoStatus({ signIn: { available: true, open: false, last: 'signed_in' } })), /^Signed in to YouTube\./);
+  assert.match(signInLine(videoStatus({ signIn: { available: true, open: false, last: 'closed' } })), /^Not signed in\./);
+  assert.match(signInLine(videoStatus({ signIn: { available: true, open: true, last: '' } })), /^Signing in\./);
+  assert.match(signInLine(videoStatus({ signIn: { available: false, open: false, last: '' } })), /only possible in the Windows app/);
+  // It does not depend on a key.
+  assert.equal(signInLine(videoStatus({ hasKey: true })), signInLine(videoStatus()));
 });

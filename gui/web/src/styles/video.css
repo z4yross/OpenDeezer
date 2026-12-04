@@ -128,3 +128,24 @@
   color: var(--text);
   font: inherit;
 }
+
+/* Settings: the optional YouTube Data API key, folded away by default. */
+.setting.video-advanced {
+  display: block;
+}
+
+.video-advanced summary {
+  cursor: pointer;
+}
+
+.video-advanced summary b {
+  font-weight: 500;
+}
+
+.video-advanced-body {
+  margin-top: 6px;
+}
+
+.video-advanced-body .chip-row {
+  margin-top: 8px;
+}

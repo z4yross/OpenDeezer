@@ -23,6 +23,7 @@ type fakeYT struct {
 	cs  []ytvideo.Candidate
 	err error
 	n   int
+	key string // the key of the last searcher asked for
 }
 
 func (f *fakeYT) Search(context.Context, string) ([]ytvideo.Candidate, error) {
@@ -44,7 +45,7 @@ func withPodcastVideo(t *testing.T, yt *fakeYT) {
 	config.SetBaseDir(dir)
 	t.Setenv("OPENDEEZER_YOUTUBE_API_KEY", "")
 	oldS, oldM := ytSearcher, ytMeta
-	ytSearcher = func(string) ytvideo.Searcher { return yt }
+	ytSearcher = func(key string) ytvideo.Searcher { yt.key = key; return yt }
 	ytMeta = func(id string) (deezer.Episode, error) {
 		return deezer.Episode{ID: id, Title: "Episode one", PodcastName: "The Show", DurationMS: 1800000, ArtworkURL: "https://x/a.jpg"}, nil
 	}
@@ -63,19 +64,51 @@ func withPodcastVideo(t *testing.T, yt *fakeYT) {
 	})
 }
 
-func TestPodcastVideoNeedsAKey(t *testing.T) {
-	yt := &fakeYT{}
+func TestPodcastVideoWorksWithoutAKeyAndTurnsOff(t *testing.T) {
+	match := ytvideo.Candidate{VideoID: "aaaaaaaaaaa", Title: "The Show - Episode one", Channel: "The Show", DurationSec: 1810, Embeddable: true}
+	yt := &fakeYT{cs: []ytvideo.Candidate{match}}
 	withPodcastVideo(t, yt)
 	e := &webEngine{}
-	if st := e.PodcastVideoStatus(); st.Configured {
-		t.Fatal("configured without a key")
+	if st := e.PodcastVideoStatus(); !st.Configured || st.HasKey || st.Search != "web" {
+		t.Fatalf("status without a key = %+v", st)
 	}
 	v, err := e.EpisodeVideo(context.Background(), "1")
-	if err != nil || v.Configured || v.VideoID != "" || yt.n != 0 {
-		t.Fatalf("EpisodeVideo without a key = %+v %v (%d searches)", v, err, yt.n)
+	if err != nil || !v.Configured || v.VideoID != match.VideoID || yt.n != 1 || yt.key != "" {
+		t.Fatalf("EpisodeVideo without a key = %+v %v (%d searches, key %q)", v, err, yt.n, yt.key)
 	}
-	if _, err := e.SetEpisodeVideo(context.Background(), "1", webapi.EpisodeVideoPatch{}); err == nil {
-		t.Fatal("SetEpisodeVideo without a key succeeded")
+
+	// The real searcher without a key is the shared keyless one.
+	if s, ok := ytSearcherDefault("").(*ytvideo.Web); !ok || s != ytWeb {
+		t.Fatalf("keyless searcher = %T", ytSearcherDefault(""))
+	}
+	if _, ok := ytSearcherDefault("AIzaKey").(*ytvideo.API); !ok {
+		t.Fatal("a key does not use the Data API")
+	}
+
+	if err := e.SetPodcastVideosEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.PodcastVideoStatus(); st.Configured {
+		t.Fatal("still on after turning off")
+	}
+	v, err = e.EpisodeVideo(context.Background(), "2")
+	if err != nil || v.Configured || v.VideoID != "" || yt.n != 1 {
+		t.Fatalf("EpisodeVideo while off = %+v %v (%d searches)", v, err, yt.n)
+	}
+	on := true
+	if _, err := e.SetEpisodeVideo(context.Background(), "1", webapi.EpisodeVideoPatch{UseAudio: &on}); !isStatus(err, http.StatusBadRequest) {
+		t.Fatalf("SetEpisodeVideo while off = %v", err)
+	}
+	if err := e.SetPodcastVideosEnabled(true); err != nil || !e.PodcastVideoStatus().Configured {
+		t.Fatalf("turning on: %v", err)
+	}
+
+	// Keyless failures become fixed text.
+	for _, want := range []error{ytvideo.ErrLayout, ytvideo.ErrRateLimited, ytvideo.ErrBackoff} {
+		yt.err = want
+		if _, err := e.EpisodeVideo(context.Background(), "3"); !isStatus(err, http.StatusBadGateway) {
+			t.Errorf("%v: err = %v", want, err)
+		}
 	}
 }
 
@@ -159,8 +192,14 @@ func TestPodcastVideoFindsRemembersAndCorrects(t *testing.T) {
 		t.Fatalf("quota err = %v", err)
 	}
 
-	if err := e.SetYouTubeAPIKey(""); err != nil || e.PodcastVideoStatus().Configured {
+	if st := e.PodcastVideoStatus(); !st.HasKey || st.Search != "api" || yt.key != "AIzaKey" {
+		t.Fatalf("status with a key = %+v (searched with %q)", st, yt.key)
+	}
+	if err := e.SetYouTubeAPIKey(""); err != nil {
 		t.Fatalf("removing the key: %v", err)
+	}
+	if st := e.PodcastVideoStatus(); !st.Configured || st.HasKey || st.Search != "web" {
+		t.Fatalf("status after removing the key = %+v", st)
 	}
 }
 

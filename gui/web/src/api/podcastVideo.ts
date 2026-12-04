@@ -2,7 +2,7 @@
  * Calls of the podcast video feature (docs/web-api.md, "Podcast episodes as
  * YouTube videos"). The engine serves them to the computer's own window
  * only; a joined device gets 403 and plays the audio. The demo data answers
- * with a made-up match, so the feature can be seen without a key.
+ * with a made-up match, so the feature can be seen without the engine.
  */
 import { isMock } from './config';
 import { http } from './client';
@@ -13,7 +13,13 @@ const id = encodeURIComponent;
 /** YouTube's own sample video of the IFrame API docs: embeddable, and what the demo plays. */
 export const DEMO_VIDEO_ID = 'M7lc1UVf-VE';
 
-let demoStatus: PodcastVideoStatus = { configured: true, keyFromEnv: false, signIn: { available: false, open: false, last: '' } };
+let demoStatus: PodcastVideoStatus = {
+  configured: true,
+  hasKey: false,
+  search: 'web',
+  keyFromEnv: false,
+  signIn: { available: false, open: false, last: '' },
+};
 const demoChoices = new Map<string, Partial<EpisodeVideo>>();
 
 function demoMatch(episodeId: string): EpisodeVideo {
@@ -36,13 +42,23 @@ export const videoApi = {
   status: (signal?: AbortSignal): Promise<PodcastVideoStatus> =>
     isMock ? Promise.resolve(demoStatus) : http.request<PodcastVideoStatus>('/podcasts/video', { signal }),
 
-  /** "" removes the key. The answer never carries it. */
+  /** The optional Data API key; "" removes it (searches go keyless). The answer never carries it. */
   setKey: (apiKey: string): Promise<PodcastVideoStatus> => {
     if (isMock) {
-      demoStatus = { ...demoStatus, configured: apiKey.trim() !== '' };
+      const hasKey = apiKey.trim() !== '';
+      demoStatus = { ...demoStatus, hasKey, search: hasKey ? 'api' : 'web' };
       return Promise.resolve(demoStatus);
     }
     return http.request<PodcastVideoStatus>('/podcasts/video', { method: 'PUT', body: { apiKey } });
+  },
+
+  /** Episode videos on or off. */
+  setEnabled: (enabled: boolean): Promise<PodcastVideoStatus> => {
+    if (isMock) {
+      demoStatus = { ...demoStatus, configured: enabled };
+      return Promise.resolve(demoStatus);
+    }
+    return http.request<PodcastVideoStatus>('/podcasts/video', { method: 'PUT', body: { enabled } });
   },
 
   /** Opens the "Sign in to YouTube" window on the computer. */
