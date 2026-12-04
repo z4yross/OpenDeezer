@@ -26,8 +26,11 @@ import (
 // than before.
 
 const (
-	// mp3SeekWarmFrames: frames decoded before the target and dropped.
-	mp3SeekWarmFrames = 4
+	// Frames decoded before the target and dropped (see warmFrames): never
+	// fewer than the minimum, never more than the cap (a quarter of a second
+	// or so at the lowest rates).
+	mp3SeekWarmMin = 4
+	mp3SeekWarmMax = 32
 	// mp3SeekScan: how far past the estimate a frame boundary is looked for.
 	mp3SeekScan = 64 * 1024
 )
@@ -37,10 +40,11 @@ type mpegFrame struct {
 	mpeg1      bool
 	lsfKind    byte // version bits: 3 MPEG1, 2 MPEG2, 0 MPEG2.5
 	sampleRate int
-	bitrate    int // bits per second
-	size       int // bytes, header included
-	samples    int // per channel per frame
-	sideInfo   int // bytes after the 4-byte header
+	bitrate    int  // bits per second
+	size       int  // bytes, header included
+	samples    int  // per channel per frame
+	sideInfo   int  // bytes after the 4-byte header
+	crc        bool // a 2-byte CRC follows the header
 }
 
 var (
@@ -74,6 +78,7 @@ func parseMPEGFrame(b []byte) (mpegFrame, bool) {
 		return mpegFrame{}, false
 	}
 	pad := int((b[2] >> 1) & 1)
+	f.crc = b[1]&1 == 0 // protection bit clear: CRC present
 	f.size = f.samples/8*f.bitrate/f.sampleRate + pad
 	mono := b[3]>>6 == 3
 	switch {
@@ -87,6 +92,35 @@ func parseMPEGFrame(b []byte) (mpegFrame, bool) {
 		f.sideInfo = 17
 	}
 	return f, true
+}
+
+// warmFrames is how many frames a decoder started at a frame boundary must
+// decode (and drop) before its output is right. A frame's main data can begin
+// up to 511 bytes (MPEG1; 255 for MPEG2 and 2.5) back in the frames before it,
+// the bit reservoir, and the first frame decoded has none of them: the frames
+// that reach back into bytes the decoder never saw come out as noise. At a low
+// bitrate a frame carries little main data, so the reservoir spans many
+// frames. frameBytes is the stream's average frame length (a variable bitrate
+// varies); the smaller of it and this frame's length counts. One more frame
+// settles the filterbank's overlap.
+func (f mpegFrame) warmFrames(frameBytes float64) int {
+	size := float64(f.size)
+	if frameBytes > 0 && frameBytes < size {
+		size = frameBytes
+	}
+	main := int(size) - 4 - f.sideInfo
+	if f.crc {
+		main -= 2
+	}
+	reservoir := 511
+	if !f.mpeg1 {
+		reservoir = 255
+	}
+	n := mp3SeekWarmMax
+	if main > 0 {
+		n = (reservoir+main-1)/main + 1
+	}
+	return max(mp3SeekWarmMin, min(n, mp3SeekWarmMax))
 }
 
 // same reports whether g can follow f in one stream.
@@ -185,11 +219,24 @@ func (m *mp3Stream) layout() (mp3Layout, bool) {
 			start += 10 // footer
 		}
 	}
-	b, eof, err := m.readAt(start, mp3SeekScan)
-	if err != nil {
-		return mp3Layout{}, false
+	// A few frames' worth first, as scanFrom does: a small file need not
+	// arrive whole before its first frame is known.
+	var (
+		b  []byte
+		i  int
+		f  mpegFrame
+		ok bool
+	)
+	for _, n := range []int{mp3SeekScan / 8, mp3SeekScan} {
+		var eof bool
+		var err error
+		if b, eof, err = m.readAt(start, n); err != nil {
+			return mp3Layout{}, false
+		}
+		if i, f, ok = findFrame(b, nil, eof); ok || eof {
+			break
+		}
 	}
-	i, f, ok := findFrame(b, nil, eof)
 	if !ok {
 		return mp3Layout{}, false
 	}
@@ -234,7 +281,7 @@ func (m *mp3Stream) seekPartial(pcmOff int64) (int64, bool) {
 	const outFrameBytes = 4 // 2 channels, s16
 	secs := float64(pcmOff/outFrameBytes) / float64(m.rate)
 	frameBytes := lay.bytesPerSec * float64(lay.frame.samples) / float64(lay.frame.sampleRate)
-	warm := int64(mp3SeekWarmFrames)
+	warm := int64(lay.frame.warmFrames(frameBytes))
 	at := lay.first + int64(secs*lay.bytesPerSec) - int64(float64(warm)*frameBytes)
 	if at <= lay.first {
 		// The target is within the first frames: decode them all.

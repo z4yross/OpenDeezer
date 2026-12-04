@@ -1,12 +1,165 @@
 package audio
 
 import (
+	"bytes"
+	"encoding/binary"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/hajimehoshi/go-mp3"
+
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 )
+
+func TestMP3WarmFrames(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		head []byte
+		want int
+	}{
+		{"128k MPEG1 stereo: the minimum", []byte{0xFF, 0xFB, 0x90, 0x00}, 4},
+		// 104-byte frames, 83 of main data: 511 bytes back is 7 frames, +1.
+		{"32k MPEG1 mono 44.1k", []byte{0xFF, 0xFB, 0x10, 0xC0}, 8},
+		// 52-byte frames, 39 of main data: 255 bytes back is 7 frames, +1.
+		{"16k MPEG2 mono 22.05k", []byte{0xFF, 0xF3, 0x20, 0xC0}, 8},
+		// 26-byte frames, 13 of main data: 20 frames, +1.
+		{"8k MPEG2 mono 22.05k", []byte{0xFF, 0xF3, 0x10, 0xC0}, 21},
+		// The same with a CRC: 11 bytes of main data, 24 frames, +1.
+		{"8k MPEG2 mono with CRC", []byte{0xFF, 0xF2, 0x10, 0xC0}, 25},
+	} {
+		f, ok := parseMPEGFrame(c.head)
+		if !ok {
+			t.Fatalf("%s: not parsed", c.name)
+		}
+		if got := f.warmFrames(0); got != c.want {
+			t.Errorf("%s: %d warm-up frames, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+// mp3FrameStarts lists where each frame of data starts.
+func mp3FrameStarts(t *testing.T, data []byte) []int {
+	t.Helper()
+	i, _, ok := findFrame(data, nil, true)
+	if !ok {
+		t.Fatal("no first frame")
+	}
+	var starts []int
+	for i+4 <= len(data) {
+		f, ok := parseMPEGFrame(data[i:])
+		if !ok {
+			break
+		}
+		starts = append(starts, i)
+		i += f.size
+	}
+	return starts
+}
+
+// maxDiff is the largest difference between two runs of s16 samples.
+func maxDiff(a, b []byte) int {
+	worst := 0
+	for i := 0; i+1 < len(a) && i+1 < len(b); i += 2 {
+		d := int(int16(binary.LittleEndian.Uint16(a[i:]))) - int(int16(binary.LittleEndian.Uint16(b[i:])))
+		if d < 0 {
+			d = -d
+		}
+		worst = max(worst, d)
+	}
+	return worst
+}
+
+// At 16 and 32 kbps the bit reservoir spans many frames: a decoder started
+// at a frame boundary needs more than four frames before its output is
+// right. With the warm-up computed for the stream, a seek while the file
+// downloads plays exactly what a decode of the whole file plays there.
+func TestMP3SeekLowBitrateMatchesFullDecode(t *testing.T) {
+	for _, name := range []string{"lowrate-32k-44100-mono.mp3", "lowrate-16k-22050-mono.mp3"} {
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("testdata", name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			whole, err := mp3.NewDecoder(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			full, err := io.ReadAll(whole)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rate := whole.SampleRate()
+			starts := mp3FrameStarts(t, data)
+			// The first frame is LAME's Info frame, at a higher rate: take one in the middle.
+			f, _ := parseMPEGFrame(data[starts[len(starts)/2]:])
+			framePCM := f.samples * 4
+			const span = 8192 // PCM bytes compared, past the warm-up
+
+			// Started at a boundary, after only four dropped frames: still noise
+			// (the reservoir reaches further back), so this stream needs more.
+			startAfter := func(k, drop int) []byte {
+				dec, err := mp3.NewDecoder(readerOnly{bytes.NewReader(data[starts[k]:])})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := io.CopyN(io.Discard, dec, int64(drop*framePCM)); err != nil {
+					t.Fatal(err)
+				}
+				out := make([]byte, span)
+				if _, err := io.ReadFull(dec, out); err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			k := len(starts) / 2
+			if d := maxDiff(startAfter(k, 4), full[(k+4)*framePCM:]); d < 1000 {
+				t.Fatalf("the fixture does not use the reservoir (difference %d after 4 frames)", d)
+			}
+			warm := f.warmFrames(0)
+			if d := maxDiff(startAfter(k, warm), full[(k+warm)*framePCM:]); d > 1 {
+				t.Fatalf("after %d warm-up frames the output still differs by %d", warm, d)
+			}
+
+			// The seek itself, with seven eighths downloaded (enough for the
+			// scan past the target, not the end).
+			sb := newStreamBuffer()
+			sb.setContentLength(int64(len(data)))
+			sb.append(data[:len(data)*7/8])
+			m, err := newMP3Stream(sb)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := int64(2*rate) * 4 // 2 s in
+			if _, err := m.Seek(target, io.SeekStart); err != nil {
+				t.Fatal(err)
+			}
+			if m.upgraded {
+				t.Fatal("the exact (whole-download) path was taken")
+			}
+			out := make([]byte, span)
+			if _, err := io.ReadFull(m, out); err != nil {
+				t.Fatal(err)
+			}
+			// Where it landed: the frame-aligned place in the full decode it
+			// matches, near the target.
+			best, at := 1<<30, -1
+			for j := int(target)/framePCM - 4; j <= int(target)/framePCM+4; j++ {
+				if j < 0 || (j*framePCM)+span > len(full) {
+					continue
+				}
+				if d := maxDiff(out, full[j*framePCM:]); d < best {
+					best, at = d, j
+				}
+			}
+			if best > 1 {
+				t.Fatalf("the seek played noise: closest match differs by %d (frame %d)", best, at)
+			}
+		})
+	}
+}
 
 // Silent MPEG1 Layer III frames: 128 kbps, 44.1 kHz, stereo, no CRC. Like an
 // encoder, a frame is padded (418 bytes instead of 417) whenever that keeps
