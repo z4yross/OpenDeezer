@@ -342,7 +342,7 @@ func initialData(page []byte) (any, bool) {
 // one. An answer without any is
 //   - a real "no results" only when it carries YouTube's empty-search notice
 //     in the language asked for (a backgroundPromoRenderer titled
-//     noResultsTexts[lang], without a button);
+//     noResultsTexts[lang], with or without a button);
 //   - ErrSignInRequired when the notice's button leads to Google's sign-in
 //     ("Confirm your age", see signInButton);
 //   - otherwise a notice or a layout this code does not know, a LayoutError
@@ -476,7 +476,7 @@ func signInButton(cta any) bool {
 	if _, ok := end["signInEndpoint"]; ok {
 		return true
 	}
-	u, _ := field(field(end, "commandMetadata"), "webCommandMetadata").(map[string]any)["url"].(string)
+	u, _ := field(field(field(end, "commandMetadata"), "webCommandMetadata"), "url").(string)
 	parsed, err := url.Parse(u)
 	return err == nil && parsed.Scheme == "https" && parsed.Host == "accounts.google.com" && strings.HasPrefix(parsed.Path, "/ServiceLogin")
 }

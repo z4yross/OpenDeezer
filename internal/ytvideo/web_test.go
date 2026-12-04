@@ -446,12 +446,16 @@ func TestWebOnlyASignInButtonMakesAWall(t *testing.T) {
 	elsewhere := `{"navigationEndpoint":{"commandMetadata":{"webCommandMetadata":{"url":"https://accounts.google.com.evil.example/ServiceLogin"}}}}`
 	signInURL := `{"navigationEndpoint":{"commandMetadata":{"webCommandMetadata":{"url":"https://accounts.google.com/ServiceLogin?service=youtube"}}}}`
 	signInEndpoint := `{"navigationEndpoint":{"signInEndpoint":{"hack":true}}}`
+	noMetadata := `{"navigationEndpoint":{"browseEndpoint":{"browseId":"FEwhat_to_watch"}}}`
 
 	if err := parse(promo("Something went wrong", retry)); !errors.Is(err, ErrLayout) {
 		t.Errorf("notice with Retry = %v, want ErrLayout", err)
 	}
 	if err := parse(promo("Something went wrong", elsewhere)); !errors.Is(err, ErrLayout) {
 		t.Errorf("notice with a look-alike host = %v, want ErrLayout", err)
+	}
+	if err := parse(promo("Something went wrong", noMetadata)); !errors.Is(err, ErrLayout) {
+		t.Errorf("notice with a button without commandMetadata = %v, want ErrLayout", err)
 	}
 	if err := parse(promo("No results found", signInEndpoint)); err != nil {
 		t.Errorf("no results with a button = %v, want no results", err)
