@@ -33,8 +33,10 @@ func (r record) hasSynced() bool { return strings.TrimSpace(r.SyncedLyrics) != "
 func (r record) hasPlain() bool  { return strings.TrimSpace(r.PlainLyrics) != "" }
 
 var (
-	bracketed  = regexp.MustCompile(`\([^)]*\)|\[[^\]]*\]`)
-	featTail   = regexp.MustCompile(`(?i)\s(feat\.?|ft\.?|featuring|with)\s.*$`)
+	// bracketed also takes "(with X)": "with" is only a credit inside brackets.
+	bracketed = regexp.MustCompile(`\([^)]*\)|\[[^\]]*\]`)
+	// featTail cuts a bare credit tail. Not "with": "Stay With Me" is a title.
+	featTail   = regexp.MustCompile(`(?i)\s(feat\.?|ft\.?|featuring)\s.*$`)
 	dashTail   = regexp.MustCompile(`\s[-–—]\s.*$`)
 	stripMarks = transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
 )

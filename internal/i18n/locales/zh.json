@@ -80,6 +80,7 @@
  "Logged in · %s": "已登录 · %s",
  "Login failed: %s": "登录失败：%s",
  "Lyrics: %s": "歌词：%s",
+ "Lyrics: LRCLIB": "歌词：LRCLIB",
  "Mono downmix off": "单声道已关闭",
  "Mono downmix on": "单声道已开启",
  "My Playlists": "我的歌单",

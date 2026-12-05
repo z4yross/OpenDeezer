@@ -80,6 +80,7 @@
  "Logged in · %s": "تم تسجيل الدخول · %s",
  "Login failed: %s": "فشل تسجيل الدخول: %s",
  "Lyrics: %s": "كلمات الأغنية: %s",
+ "Lyrics: LRCLIB": "كلمات الأغنية: LRCLIB",
  "Mono downmix off": "الصوت الأحادي متوقف",
  "Mono downmix on": "الصوت الأحادي مفعّل",
  "My Playlists": "قوائم التشغيل الخاصة بي",

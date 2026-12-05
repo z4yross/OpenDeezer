@@ -12,6 +12,10 @@ import (
 // timeTag is one leading [mm:ss], [mm:ss.xx], [mm:ss.xxx] or [mm:ss:xx] tag.
 var timeTag = regexp.MustCompile(`^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]`)
 
+// hourTag is a leading [hh:mm:ss.xx] tag (long tracks). The dot tells it from
+// [mm:ss:xx], whose third part is a fraction.
+var hourTag = regexp.MustCompile(`^\[(\d{1,2}):(\d{1,2}):(\d{1,2})\.(\d{1,3})\]`)
+
 // metaTag is an ID tag such as [ar:Queen] or [offset:+250].
 var metaTag = regexp.MustCompile(`^\[([a-zA-Z#]+):(.*)\]\s*$`)
 
@@ -35,6 +39,12 @@ func ParseLRC(src string) []deezer.LyricLine {
 		}
 		var times []int64
 		for {
+			if m := hourTag.FindStringSubmatch(line); m != nil {
+				h, _ := strconv.ParseInt(m[1], 10, 64)
+				times = append(times, h*3_600_000+tagMS(m[2], m[3], m[4]))
+				line = strings.TrimLeft(line[len(m[0]):], " \t")
+				continue
+			}
 			m := timeTag.FindStringSubmatch(line)
 			if m == nil {
 				break

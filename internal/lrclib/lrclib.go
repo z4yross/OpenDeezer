@@ -38,6 +38,10 @@ const (
 	lookupTimeout  = 7 * time.Second
 	// maxBody bounds a response body read (a search returns up to 20 items).
 	maxBody = 2 << 20
+	// backoff is how long LRCLIB is left alone after it failed (network
+	// error, timeout, 5xx), so a service that is down is not asked on every
+	// view of the lyrics.
+	backoff = 2 * time.Minute
 )
 
 // Sources of an answer (the "source" field of the lyrics JSON).
@@ -77,8 +81,11 @@ type Client struct {
 	base  string
 	cache *Cache
 
-	mu       sync.Mutex
-	inflight map[string]*call
+	now func() time.Time
+
+	mu        sync.Mutex
+	inflight  map[string]*call
+	downUntil time.Time // no lookups before this, after a failure
 }
 
 type call struct {
@@ -93,7 +100,27 @@ func New(cacheDir string) *Client {
 }
 
 func newClient(hc *http.Client, base string, cache *Cache) *Client {
-	return &Client{http: hc, base: strings.TrimRight(base, "/"), cache: cache, inflight: map[string]*call{}}
+	return &Client{http: hc, base: strings.TrimRight(base, "/"), cache: cache, now: time.Now, inflight: map[string]*call{}}
+}
+
+// cached returns the cached answer for a track id: the lyrics (nil for a
+// cached miss) and whether there was a fresh answer at all.
+func (c *Client) cached(trackID string) (*deezer.Lyrics, bool) {
+	if trackID == "" {
+		return nil, false
+	}
+	e, ok := c.cache.Get(trackID)
+	if !ok {
+		return nil, false
+	}
+	return fromEntry(e), true
+}
+
+// down reports whether LRCLIB failed recently and is being left alone.
+func (c *Client) down() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now().Before(c.downUntil)
 }
 
 // Lookup returns LRCLIB's lyrics for t (Source "lrclib"), or nil when it has
@@ -103,8 +130,11 @@ func (c *Client) Lookup(ctx context.Context, t Track) *deezer.Lyrics {
 	if c == nil || strings.TrimSpace(t.Title) == "" || len(t.Artists) == 0 || t.DurationSec <= 0 {
 		return nil // nothing to check a candidate against
 	}
-	if e, ok := c.cache.Get(t.ID); ok {
-		return fromEntry(e)
+	if l, ok := c.cached(t.ID); ok {
+		return l
+	}
+	if c.down() {
+		return nil
 	}
 	key := t.ID
 	if key == "" {
@@ -134,7 +164,14 @@ func (c *Client) Lookup(ctx context.Context, t Track) *deezer.Lyrics {
 	defer cancel()
 	e, err := c.fetch(lctx, t)
 	if err != nil {
-		return nil // unreachable or broken answer: nothing learnt, nothing cached
+		// Unreachable or broken answer: nothing learnt, nothing cached. When
+		// LRCLIB itself failed (not the caller leaving), back off a while.
+		if ctx.Err() == nil && transient(err) {
+			c.mu.Lock()
+			c.downUntil = c.now().Add(backoff)
+			c.mu.Unlock()
+		}
+		return nil
 	}
 	c.cache.Put(t.ID, e)
 	cl.l = fromEntry(e)
@@ -148,7 +185,20 @@ func fromEntry(e entry) *deezer.Lyrics {
 	return &deezer.Lyrics{Plain: e.Plain, Synced: e.Synced, Source: SourceLRCLIB}
 }
 
-var errNotFound = errors.New("lrclib: not found")
+var (
+	errNotFound = errors.New("lrclib: not found")
+	// errTooLarge: an answer over maxBody. Not something to download again:
+	// the lookup counts it as a miss.
+	errTooLarge = errors.New("lrclib: answer too large")
+	// errClient: a 4xx other than 404 (a request LRCLIB will not answer).
+	errClient = errors.New("lrclib: request refused")
+)
+
+// transient reports whether err says LRCLIB is unreachable or failing
+// (network error, timeout, 5xx) rather than refusing this one request.
+func transient(err error) bool {
+	return !errors.Is(err, errNotFound) && !errors.Is(err, errTooLarge) && !errors.Is(err, errClient)
+}
 
 // fetch asks /api/get with the full signature, then /api/search when that
 // finds nothing. A definite answer (found, none, instrumental) has err nil.
@@ -167,6 +217,8 @@ func (c *Client) fetch(ctx context.Context, t Track) (entry, error) {
 	case err == nil:
 		cands = []record{r}
 	case errors.Is(err, errNotFound):
+	case errors.Is(err, errTooLarge):
+		return entry{Hit: false}, nil
 	default:
 		return entry{}, err
 	}
@@ -176,7 +228,11 @@ func (c *Client) fetch(ctx context.Context, t Track) (entry, error) {
 		sq.Set("track_name", t.Title)
 		sq.Set("artist_name", t.Artists[0])
 		var list []record
-		if err := c.get(ctx, "/api/search?"+sq.Encode(), &list); err != nil && !errors.Is(err, errNotFound) {
+		switch err := c.get(ctx, "/api/search?"+sq.Encode(), &list); {
+		case err == nil, errors.Is(err, errNotFound):
+		case errors.Is(err, errTooLarge):
+			return entry{Hit: false}, nil
+		default:
 			return entry{}, err
 		}
 		best, ok, _ = pick(list, t)
@@ -212,12 +268,21 @@ func (c *Client) get(ctx context.Context, path string, into any) error {
 	if resp.StatusCode == http.StatusNotFound {
 		return errNotFound
 	}
+	if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+		return fmt.Errorf("%w: HTTP %d", errClient, resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("lrclib: HTTP %d", resp.StatusCode)
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if resp.ContentLength > maxBody {
+		return errTooLarge
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
 		return err
+	}
+	if len(b) > maxBody {
+		return errTooLarge
 	}
 	return json.Unmarshal(b, into)
 }
@@ -232,7 +297,8 @@ type Source interface {
 // only unsynced ones, and lr is not nil, LRCLIB is asked: its synced lyrics
 // win over Deezer's plain ones, its plain lyrics are used only when Deezer
 // has nothing. known, when not nil, is the track's metadata (saves a Deezer
-// call). On any LRCLIB failure Deezer's answer (or error) stands.
+// call). A cached LRCLIB answer costs no Deezer metadata call either. On any
+// LRCLIB failure Deezer's answer (or error) stands.
 func Resolve(ctx context.Context, src Source, lr *Client, trackID string, known *deezer.Track) (*deezer.Lyrics, error) {
 	dz, dzErr := src.Lyrics(trackID)
 	if dz != nil && dz.Source == "" {
@@ -241,19 +307,25 @@ func Resolve(ctx context.Context, src Source, lr *Client, trackID string, known 
 	if lr == nil || (dzErr == nil && dz != nil && dz.IsSynced()) {
 		return dz, dzErr
 	}
-	var t deezer.Track
-	if known != nil && known.ID == trackID && known.Name != "" && known.DurationMS > 0 && len(known.Artists) > 0 {
-		t = *known
-	} else {
-		var err error
-		if t, err = src.Track(trackID); err != nil {
+	l, ok := lr.cached(trackID)
+	if !ok {
+		if lr.down() {
 			return dz, dzErr
 		}
+		var t deezer.Track
+		if known != nil && known.ID == trackID && known.Name != "" && known.DurationMS > 0 && len(known.Artists) > 0 {
+			t = *known
+		} else {
+			var err error
+			if t, err = src.Track(trackID); err != nil {
+				return dz, dzErr
+			}
+		}
+		if t.ID == "" {
+			t.ID = trackID
+		}
+		l = lr.Lookup(ctx, TrackOf(t))
 	}
-	if t.ID == "" {
-		t.ID = trackID
-	}
-	l := lr.Lookup(ctx, TrackOf(t))
 	if l == nil {
 		return dz, dzErr
 	}

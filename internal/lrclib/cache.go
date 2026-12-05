@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,8 +18,14 @@ const (
 	// none" is (lyrics get added there over time, so a miss is asked again).
 	HitTTL  = 30 * 24 * time.Hour
 	MissTTL = 3 * 24 * time.Hour
-	// MaxEntries bounds the cache; the oldest entries go first.
+	// MaxEntries bounds the cache; the oldest entries go first. The cache is
+	// trimmed on its first write and then every trimEvery writes, so it may
+	// briefly hold up to trimEvery more.
 	MaxEntries = 2000
+	trimEvery  = 64
+	// staleTmp is the age after which a leftover temp file (a write that
+	// died before its rename) is removed.
+	staleTmp = 10 * time.Minute
 )
 
 // entry is one cached answer, a file <dir>/<track id>.json.
@@ -32,10 +39,11 @@ type entry struct {
 // Cache keeps LRCLIB answers on disk, per Deezer track id. A zero dir
 // disables it (every lookup goes to the network).
 type Cache struct {
-	dir string
-	max int
-	now func() time.Time
-	mu  sync.Mutex
+	dir    string
+	max    int
+	now    func() time.Time
+	mu     sync.Mutex
+	writes int // since start, for trimming every trimEvery writes
 }
 
 // NewCache returns a cache in dir (created on first write).
@@ -103,13 +111,17 @@ func (c *Cache) Put(trackID string, e entry) {
 		_ = os.Remove(tmp.Name())
 		return
 	}
-	c.trim()
+	if c.writes%trimEvery == 0 {
+		c.trim()
+	}
+	c.writes++
 }
 
-// trim removes the oldest entries beyond the bound (by file time).
+// trim removes leftover temp files and the oldest entries beyond the bound
+// (by file time).
 func (c *Cache) trim() {
 	files, err := os.ReadDir(c.dir)
-	if err != nil || len(files) <= c.max {
+	if err != nil {
 		return
 	}
 	type aged struct {
@@ -118,10 +130,19 @@ func (c *Cache) trim() {
 	}
 	var all []aged
 	for _, f := range files {
-		if f.IsDir() || filepath.Ext(f.Name()) != ".json" {
+		if f.IsDir() {
 			continue
 		}
-		if info, err := f.Info(); err == nil {
+		info, err := f.Info()
+		if err != nil {
+			continue
+		}
+		switch {
+		case strings.Contains(f.Name(), ".tmp"):
+			if c.now().Sub(info.ModTime()) > staleTmp {
+				_ = os.Remove(filepath.Join(c.dir, f.Name()))
+			}
+		case filepath.Ext(f.Name()) == ".json":
 			all = append(all, aged{f.Name(), info.ModTime()})
 		}
 	}

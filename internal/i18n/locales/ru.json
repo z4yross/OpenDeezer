@@ -80,6 +80,7 @@
  "Logged in · %s": "Вход выполнен · %s",
  "Login failed: %s": "Ошибка входа: %s",
  "Lyrics: %s": "Текст песни: %s",
+ "Lyrics: LRCLIB": "Текст песни: LRCLIB",
  "Mono downmix off": "Монозвук выключен",
  "Mono downmix on": "Монозвук включён",
  "My Playlists": "Мои плейлисты",
