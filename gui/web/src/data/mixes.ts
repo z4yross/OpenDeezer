@@ -1,5 +1,5 @@
 /** The varied Flow: wording and the editor's draft, kept apart from React so they can be tested. */
-import type { ApiMix, ApiMixLane, ApiMixProfile, ApiMixSeed, ApiPrivate, ApiSpotifyStatus } from '../api/types';
+import type { ApiMix, ApiMixLane, ApiMixPlaying, ApiMixProfile, ApiMixSeed, ApiPrivate, ApiSpotifyStatus, MixMode } from '../api/types';
 
 /** Limits the engine enforces too (internal/flowmix). */
 export const MAX_LANES = 100;
@@ -13,9 +13,37 @@ export interface MixDraft {
   name: string;
   lanes: ApiMixLane[];
   learn: boolean;
+  mode: MixMode;
 }
 
-export const emptyDraft = (): MixDraft => ({ name: '', lanes: [{ kind: 'flow', label: 'My Flow' }], learn: true });
+export const emptyDraft = (): MixDraft => ({ name: '', lanes: [{ kind: 'flow', label: 'My Flow' }], learn: true, mode: 'discover' });
+
+/** A mix's mode: absent (older engines, mixes saved before modes) is Discover. */
+export const mixMode = (mix: Pick<ApiMix, 'mode'> | null | undefined): MixMode => (mix?.mode === 'comfy' ? 'comfy' : 'discover');
+
+/** The two modes, in the order the switch shows them, with what each does. */
+export const MIX_MODES: readonly { mode: MixMode; label: string; hint: string }[] = [
+  { mode: 'comfy', label: 'Comfy', hint: 'Mostly artists and songs you know, a few close to them.' },
+  { mode: 'discover', label: 'Discover', hint: 'New music from every lane, without the songs you keep.' },
+];
+
+/**
+ * The saved mix the queue plays, if any: the engine says which while it reports the lanes; until then the
+ * player's source label names it (as on the mix chips).
+ */
+export function playingMix(saved: ApiMix[] | null, source: string, playing?: ApiMixPlaying | null): ApiMix | null {
+  const list = saved ?? [];
+  if (playing?.mixId) {
+    const byId = list.find((m) => m.id === playing.mixId);
+    if (byId) return byId;
+  }
+  return (source && list.find((m) => m.name === source)) || null;
+}
+
+/** The body that saves a mix with another mode, everything else as it is. */
+export function withMode(mix: ApiMix, mode: MixMode): Omit<ApiMix, 'id'> {
+  return draftBody({ ...draftOf(mix), mode });
+}
 
 /** A copy of a saved mix (or of the suggestion) to edit. */
 export function draftOf(mix: ApiMix | null): MixDraft {
@@ -23,6 +51,7 @@ export function draftOf(mix: ApiMix | null): MixDraft {
   return {
     name: mix.name,
     learn: mix.learn,
+    mode: mixMode(mix),
     lanes: mix.lanes.map((l) => ({ ...l, artists: l.artists ? [...l.artists] : undefined, tracks: l.tracks ? [...l.tracks] : undefined })),
   };
 }
@@ -98,6 +127,7 @@ export function draftBody(d: MixDraft): Omit<ApiMix, 'id'> {
   return {
     name: d.name.trim(),
     learn: d.learn,
+    mode: d.mode,
     lanes: d.lanes.map((l) => {
       const lane: ApiMixLane = { kind: l.kind, label: l.label.trim() };
       if (l.id) lane.id = l.id;
@@ -129,10 +159,11 @@ export function laneLine(l: ApiMixLane, profiles: ApiMixProfile[]): string {
   }
 }
 
-/** The line under a saved mix: its lanes, and that it does not learn. */
+/** The line under a saved mix: its lanes, that it plays Comfy, and that it does not learn. */
 export function mixLine(m: ApiMix): string {
-  const lanes = m.lanes.map((l) => l.label).join(' · ');
-  return m.learn ? lanes : `${lanes} · not learned from`;
+  let line = m.lanes.map((l) => l.label).join(' · ');
+  if (mixMode(m) === 'comfy') line += ' · Comfy';
+  return m.learn ? line : `${line} · not learned from`;
 }
 
 /** The private badge's words: when it ends, at the listener's clock. */

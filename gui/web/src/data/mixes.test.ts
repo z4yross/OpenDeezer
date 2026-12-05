@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ApiMixProfile } from '../api/types.ts';
+import type { ApiMix, ApiMixProfile } from '../api/types.ts';
 import {
+  MIX_MODES,
   addArtist,
   addSeedLane,
   draftBody,
@@ -12,10 +13,13 @@ import {
   isPrivate,
   laneLine,
   mixLine,
+  mixMode,
+  playingMix,
   privateLine,
   spotifyLine,
   toggleFlow,
   toggleProfile,
+  withMode,
 } from './mixes.ts';
 
 const bot: ApiMixProfile = { id: '2', name: 'bot', picture: '', label: 'Techno', hidden: false };
@@ -84,6 +88,59 @@ test('private mode reads its end time and counts a mix that does not learn', () 
   assert.ok(!isPrivate(on, on.endsAt + 1));
   assert.match(privateLine({ on: false, endsAt: 0, noLearn: true }, now), /does not learn/);
   assert.match(privateLine({ on: false, endsAt: 0, noLearn: false }, now), /^Off\./);
+});
+
+test('a mix without a mode is Discover, and the mode goes through the editor', () => {
+  const old: ApiMix = { id: 'm1', name: 'Me', learn: true, lanes: [{ id: 'l1', kind: 'flow', label: 'My Flow' }] };
+  assert.equal(mixMode(old), 'discover');
+  assert.equal(mixMode(null), 'discover');
+  assert.equal(mixMode({ ...old, mode: 'comfy' }), 'comfy');
+  assert.equal(emptyDraft().mode, 'discover');
+  const d = draftOf({ ...old, mode: 'comfy' });
+  assert.equal(d.mode, 'comfy');
+  assert.equal(draftBody(d).mode, 'comfy');
+  assert.equal(draftBody({ ...d, mode: 'discover' }).mode, 'discover');
+  assert.equal(mixLine({ ...old, mode: 'comfy' }), 'My Flow · Comfy');
+  assert.equal(mixLine(old), 'My Flow');
+  assert.deepEqual(
+    MIX_MODES.map((m) => m.label),
+    ['Comfy', 'Discover'],
+  );
+});
+
+test('the switch saves the whole mix with only its mode changed', () => {
+  const mix: ApiMix = {
+    id: 'm1',
+    name: 'Me',
+    learn: false,
+    createdAt: '2026-12-01T00:00:00Z',
+    lanes: [
+      { id: 'l1', kind: 'flow', label: 'My Flow' },
+      { id: 'l2', kind: 'seeds', label: 'Alt', artists: [{ id: '27', name: 'Daft Punk' }], weight: 2 },
+    ],
+  };
+  const body = withMode(mix, 'comfy');
+  assert.equal(body.mode, 'comfy');
+  assert.equal(body.name, 'Me');
+  assert.equal(body.learn, false);
+  assert.deepEqual(body.lanes, [
+    { id: 'l1', kind: 'flow', label: 'My Flow' },
+    { id: 'l2', kind: 'seeds', label: 'Alt', artists: [{ id: '27', name: 'Daft Punk' }], weight: 2 },
+  ]);
+  assert.ok(!('id' in body));
+});
+
+test('the switch follows the saved mix that plays', () => {
+  const a: ApiMix = { id: 'a', name: 'Me', learn: true, lanes: [] };
+  const b: ApiMix = { id: 'b', name: 'Public', learn: true, lanes: [] };
+  // The engine names the mix while it reports its lanes.
+  assert.equal(playingMix([a, b], 'Flow', { mixId: 'b', lanes: [] })?.id, 'b');
+  // Until then the player's source label does.
+  assert.equal(playingMix([a, b], 'Me', null)?.id, 'a');
+  // Flow, an album, a deleted mix: no switch.
+  assert.equal(playingMix([a, b], 'Flow', null), null);
+  assert.equal(playingMix([a], '', { mixId: 'gone', lanes: [] }), null);
+  assert.equal(playingMix(null, 'Me'), null);
 });
 
 test('the Spotify line follows the import', () => {

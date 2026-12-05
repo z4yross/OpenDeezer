@@ -12,6 +12,7 @@ import {
   MAX_LABEL,
   MAX_LANES,
   MAX_NAME,
+  MIX_MODES,
   WEIGHTS,
   addArtist,
   addSeedLane,
@@ -34,6 +35,7 @@ import {
 import type { MixDraft } from '../data/mixes';
 import { Toggle } from '../components/bits';
 import { Icon } from '../components/Icon';
+import { ModeChoice } from '../components/MixMode';
 import { startMix } from '../components/shell';
 import { Empty, ErrorState, Loading } from '../components/states';
 import { Link, goBack, navigate } from '../router';
@@ -464,6 +466,13 @@ function MixEditor({ id, fromSuggestion }: { id: string; fromSuggestion: boolean
 
       <section className="tuned-group" aria-label="Listening">
         <h2>Listening</h2>
+        <div className="setting">
+          <div>
+            <b>Mode</b>
+            <small>{MIX_MODES.find((m) => m.mode === draft.mode)?.hint}</small>
+          </div>
+          <ModeChoice value={draft.mode} onChange={(mode) => setDraft({ ...draft, mode })} label="Mode of this mix" />
+        </div>
         <div className="setting">
           <div>
             <b>Don't learn from this mix</b>

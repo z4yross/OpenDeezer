@@ -7,7 +7,8 @@
 import { useSyncExternalStore } from 'react';
 import { api, errorText } from '../api/client';
 import { isMock } from '../api/config';
-import type { ApiMix, ApiMixes, ApiPrivate, ApiSpotifyStatus } from '../api/types';
+import type { ApiMix, ApiMixes, ApiPrivate, ApiSpotifyStatus, MixMode } from '../api/types';
+import { mixMode, withMode } from '../data/mixes';
 import { openExternal } from '../desktop/shell';
 import { notify } from './notice';
 import { isDevice } from './role';
@@ -106,6 +107,25 @@ export const mixes = {
       fail('The mix was not saved')(error);
       return null;
     }
+  },
+
+  /**
+   * Comfy or Discover for one saved mix (the Flow screen's switch). It shows at once; the engine saves it in the
+   * mix and, when the mix plays, refills the queue in that mode. A failure puts the old mode back.
+   */
+  setMode(mix: ApiMix, mode: MixMode): void {
+    if (mixMode(mix) === mode) return;
+    const swap = (to: MixMode) =>
+      set({ data: { ...state.data, mixes: (state.data.mixes ?? []).map((m) => (m.id === mix.id ? { ...m, mode: to } : m)) } });
+    swap(mode);
+    if (isMock) return;
+    api.mixUpdate(mix.id, withMode(mix, mode)).then(
+      () => mixes.reload(),
+      (error: unknown) => {
+        swap(mixMode(mix));
+        fail('The mode was not changed')(error);
+      },
+    );
   },
 
   async remove(id: string): Promise<boolean> {
