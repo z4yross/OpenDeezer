@@ -22,17 +22,23 @@ var (
 	// AdjacentShares: the share of a Comfy flow/profile batch left to
 	// adjacent artists.
 	AdjacentShares = [MaxLevel + 1]float64{0.15, 0.20, 0.25, 0.30}
-	// TrackCooldowns: a track played within this is not sent again.
-	TrackCooldowns = [MaxLevel + 1]time.Duration{72 * time.Hour, 72 * time.Hour, 24 * time.Hour, 6 * time.Hour}
+	// TrackCooldowns: a track played within this is not sent again. Even a
+	// fully relaxed lane does not replay a song heard the same day.
+	TrackCooldowns = [MaxLevel + 1]time.Duration{72 * time.Hour, 72 * time.Hour, 48 * time.Hour, 24 * time.Hour}
 )
 
 const (
 	// TrackCooldown is the cooldown of a lane that is not relaxed.
 	TrackCooldown = 72 * time.Hour
-	// RelaxBelow: a fetch that keeps fewer tracks raises the lane's level.
+	// RelaxBelow: a fetch that adds fewer tracks raises the lane's level.
 	RelaxBelow = 3
-	// TightenFrom: a fetch that keeps this many lowers it.
-	TightenFrom = 12
+	// TightenFrom: a fetch that adds this many lowers it at once. A Comfy
+	// seeds fetch hands out at most ComfySeedsPerFetch*ComfyTracksPerSeed
+	// (12) and a Flow page about 12, so it is half of that.
+	TightenFrom = 6
+	// TightenAfter fetches in a row that add at least RelaxBelow lower it
+	// too: a lane that is doing fine goes back to the strict rules.
+	TightenAfter = 3
 	// ComfyWant: a Comfy flow/profile lane fetches more Flow pages while
 	// fewer tracks than this passed, up to ComfyMaxPages per refill.
 	ComfyWant     = 6
@@ -47,8 +53,9 @@ const (
 	// batch (level 0).
 	DiscoverFamiliar      = 0.8
 	DiscoverFamiliarShare = 0.2
-	// DiscoverKeptFrom: from this level on, Discover lets Kept tracks back.
-	DiscoverKeptFrom = 2
+	// DiscoverKeptFrom: only a fully relaxed lane (dry fetch after fetch, or
+	// the whole mix dry) lets Kept tracks back into Discover.
+	DiscoverKeptFrom = MaxLevel
 	// ComfyAnyCoreFrom: from this level on, a Comfy flow/profile lane short
 	// of tracks takes Kept tracks of any artist.
 	ComfyAnyCoreFrom = 2
@@ -65,6 +72,10 @@ type Judge struct {
 	Feedback FeedbackView
 	Now      time.Time
 	Level    int
+	// Rotate moves the known core along the listener's Kept tracks from one
+	// fetch to the next (the lane's fetch count), so tracks handed out but not
+	// played yet are not offered again at once.
+	Rotate int
 }
 
 func (j Judge) level() int { return max(0, min(j.Level, MaxLevel)) }
@@ -108,7 +119,8 @@ func (j Judge) Familiarity(t deezer.Track) float64 {
 func (j Judge) Passthrough() bool { return j.taste().Empty() }
 
 // StartLevel is a lane's first relaxation level: a thin taste starts Comfy
-// flow/profile lanes fully relaxed.
+// flow/profile lanes fully relaxed (a level that then tightens as fetches go
+// well, see Relax).
 func StartLevel(mode Mode, kind LaneKind, taste TasteView) int {
 	if mode == ModeComfy && kind != KindSeeds && taste != nil && !taste.Empty() && taste.Familiar() < ColdStartFamiliar {
 		return MaxLevel
@@ -116,15 +128,27 @@ func StartLevel(mode Mode, kind LaneKind, taste TasteView) int {
 	return 0
 }
 
-// NextLevel is the level after a fetch that kept n tracks.
-func NextLevel(level, kept int) int {
+// Relax is a lane's relaxation: its level and how many fetches in a row
+// added enough (to tighten again).
+type Relax struct {
+	Level  int
+	Streak int
+}
+
+// Next is the relaxation after a fetch that added n tracks: fewer than
+// RelaxBelow raises the level; TightenFrom or more, or TightenAfter fetches
+// in a row of at least RelaxBelow, lower it.
+func (r Relax) Next(n int) Relax {
 	switch {
-	case kept < RelaxBelow:
-		return min(level+1, MaxLevel)
-	case kept >= TightenFrom:
-		return max(level-1, 0)
+	case n < RelaxBelow:
+		return Relax{Level: min(r.Level+1, MaxLevel)}
+	case n >= TightenFrom:
+		return Relax{Level: max(r.Level-1, 0)}
 	}
-	return level
+	if r.Streak+1 >= TightenAfter {
+		return Relax{Level: max(r.Level-1, 0)}
+	}
+	return Relax{Level: r.Level, Streak: r.Streak + 1}
 }
 
 // scored is a track and its rank score.
@@ -217,9 +241,16 @@ func (j Judge) ComfyCore(vibe []string, exclude map[string]bool, anyArtist bool)
 	from := func(keys []string) {
 		for _, k := range keys {
 			n := 0
-			// Rotate through the artist's Kept tracks so the core changes from
-			// one refill to the next (Out holds back what just played).
-			for _, t := range tv.KeptBy(k) {
+			// Start further along the artist's Kept tracks on every fetch, so
+			// the core moves on even before what it handed out has played
+			// (Out holds back what did play).
+			kept := tv.KeptBy(k)
+			start := 0
+			if len(kept) > 0 {
+				start = (max(j.Rotate, 0) * ComfyCorePerArtist) % len(kept)
+			}
+			for i := range kept {
+				t := kept[(start+i)%len(kept)]
 				if len(out) >= ComfyCoreMax || n >= ComfyCorePerArtist {
 					break
 				}

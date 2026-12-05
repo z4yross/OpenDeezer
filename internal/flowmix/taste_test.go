@@ -129,6 +129,7 @@ func TestTasteSaveLoad(t *testing.T) {
 		Kept:       []deezer.Track{tr("k1", "fav")},
 		Related:    map[string][]deezer.Artist{"id:fav": {{ID: "rel"}}},
 	}, t0)
+	taste.Seeds = "a1,t2"
 	if err := SaveTaste(path, taste); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestTasteSaveLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !back.Built.Equal(t0) || !near(back.ArtistAffinity("id:fav"), taste.ArtistAffinity("id:fav")) ||
-		!back.Kept("k1") || !back.Adjacent("id:rel") || back.TrackAffinity("k1") != 1 {
+		!back.Kept("k1") || !back.Adjacent("id:rel") || back.TrackAffinity("k1") != 1 || back.Seeds != "a1,t2" {
 		t.Fatal("the taste did not survive the file")
 	}
 	if !back.Stale(t0.Add(TasteMaxAge+time.Minute)) || back.Stale(t0.Add(time.Hour)) {

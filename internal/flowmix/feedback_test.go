@@ -11,8 +11,11 @@ func TestClassify(t *testing.T) {
 		played, dur int64
 		want        Outcome
 	}{
-		{0, 200_000, Skipped},
+		{0, 200_000, Ignored},
+		{1_999, 200_000, Ignored},
+		{2_000, 200_000, Skipped},
 		{29_999, 200_000, Skipped},
+		{1_500, 1_500, Complete}, // a 1.5 s jingle played through
 		{30_000, 200_000, Neutral},
 		{159_999, 200_000, Neutral},
 		{160_000, 200_000, Complete},
@@ -32,6 +35,10 @@ func TestFeedbackDecayAndCap(t *testing.T) {
 	now := t0
 	f, _ := OpenFeedback("")
 	f.SetClock(func() time.Time { return now })
+	// A double tap on Next is nothing at all.
+	if o := f.Record(tr("tap", "a"), 800); o != Ignored || !f.LastPlayed("tap").IsZero() || f.ArtistAdjust("id:a") != 0 {
+		t.Fatalf("a double tap counted: %v", o)
+	}
 	f.Record(tr("1", "a"), 5_000) // skip
 	if s := f.TrackScore("1"); s != -1 {
 		t.Fatalf("a fresh skip scores %v", s)
@@ -71,7 +78,7 @@ func TestFeedbackPersistAndBound(t *testing.T) {
 	f.SetClock(func() time.Time { return now })
 	for i := 0; i < feedbackMaxTracks+10; i++ {
 		now = now.Add(time.Second)
-		f.Record(tr("t"+itoa(i), "a"+itoa(i%(feedbackMaxArtists+5))), 1_000)
+		f.Record(tr("t"+itoa(i), "a"+itoa(i%(feedbackMaxArtists+5))), 5_000)
 	}
 	if err := f.Flush(); err != nil {
 		t.Fatal(err)

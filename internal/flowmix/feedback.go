@@ -17,6 +17,9 @@ import (
 // main signal.
 
 const (
+	// IgnoreBelowMS: a song stopped before this (a double tap on Next, a
+	// track passed over) says nothing: neither a skip nor a play.
+	IgnoreBelowMS = 2_000
 	// SkipBeforeMS: a song stopped before this is a skip.
 	SkipBeforeMS = 30_000
 	// CompleteShare of a song's length played is a complete play.
@@ -48,11 +51,16 @@ const (
 	Skipped  Outcome = -1
 	Neutral  Outcome = 0
 	Complete Outcome = 1
+	// Ignored is not recorded at all.
+	Ignored Outcome = 2
 )
 
-// Classify reads a play of playedMS of a song of durationMS (0: unknown).
+// Classify reads a play of playedMS (audio actually heard, seeks left out)
+// of a song of durationMS (0: unknown).
 func Classify(playedMS, durationMS int64) Outcome {
 	switch {
+	case playedMS < IgnoreBelowMS && (durationMS <= 0 || playedMS < durationMS):
+		return Ignored
 	case playedMS < SkipBeforeMS && (durationMS <= 0 || playedMS < durationMS):
 		return Skipped
 	case durationMS > 0 && float64(playedMS) >= CompleteShare*float64(durationMS):
@@ -164,6 +172,9 @@ func (f *Feedback) Record(t deezer.Track, playedMS int64) Outcome {
 		return Neutral
 	}
 	o := Classify(playedMS, t.DurationMS)
+	if o == Ignored {
+		return o
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := f.now()

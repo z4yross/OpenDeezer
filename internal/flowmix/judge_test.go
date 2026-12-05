@@ -1,6 +1,7 @@
 package flowmix
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -57,14 +58,63 @@ func TestDiscoverDropsKeptAndDownWeightsFamiliar(t *testing.T) {
 	if len(got) != 4 || got[0].ID != "u1" || got[3].ID != "f1" || has(got, "l1") || has(got, "l2") {
 		t.Fatalf("discover order: %v", ids(got))
 	}
-	// Relaxed: no cap at level 1, Kept tracks back from level 2.
+	// Relaxed: no cap from level 1; Kept tracks back only when fully relaxed.
 	j.Level = 1
 	if got := j.Discover(batch); !has(got, "l2") || has(got, "kl1") {
 		t.Fatalf("level 1: %v", ids(got))
 	}
 	j.Level = 2
+	if got := j.Discover(batch); has(got, "kl1") {
+		t.Fatalf("level 2 let a Kept track in: %v", ids(got))
+	}
+	j.Level = MaxLevel
 	if got := j.Discover(batch); !has(got, "kl1") {
-		t.Fatalf("level 2: %v", ids(got))
+		t.Fatalf("level 3: %v", ids(got))
+	}
+}
+
+// Every Kept track stays out of Discover and can be un-kept, however long
+// the library (the tracks kept whole for the core are bounded, the ids not).
+func TestKeptBeyondTheCoreBound(t *testing.T) {
+	var sig Signals
+	for i := 0; i < maxKeptIndexed+1500; i++ {
+		sig.Kept = append(sig.Kept, tr("k"+itoa(i), "a"+itoa(i%300)))
+	}
+	taste := BuildTaste(sig, t0)
+	last := "k" + itoa(maxKeptIndexed+1499)
+	if !taste.Kept(last) {
+		t.Fatal("a Kept track past the bound is not Kept")
+	}
+	j := Judge{Mode: ModeDiscover, Taste: taste, Now: t0, Level: 1}
+	if got := j.Discover([]deezer.Track{tr(last, "a1"), tr("new", "zz")}); has(got, last) {
+		t.Fatal("Discover sent a Kept track past the bound")
+	}
+	less := taste.WithKept(tr(last, "a1"), false)
+	if less.Kept(last) {
+		t.Fatal("un-Keep past the bound did not count")
+	}
+	// The ids survive the file.
+	path := filepath.Join(t.TempDir(), "flowtaste-1.json")
+	if err := SaveTaste(path, less); err != nil {
+		t.Fatal(err)
+	}
+	back, err := LoadTaste(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Kept(last) || !back.Kept("k"+itoa(maxKeptIndexed+10)) || !back.Kept("k0") {
+		t.Fatal("the Kept ids did not survive the file")
+	}
+}
+
+// The known core moves along an artist's Kept tracks from fetch to fetch.
+func TestComfyCoreRotates(t *testing.T) {
+	j := Judge{Mode: ModeComfy, Taste: judgeTaste(), Now: t0}
+	first := j.ComfyCore([]string{"id:fav"}, map[string]bool{}, false)
+	j.Rotate = 1
+	second := j.ComfyCore([]string{"id:fav"}, map[string]bool{}, false)
+	if len(first) != ComfyCorePerArtist || len(second) != ComfyCorePerArtist || first[0].ID == second[0].ID {
+		t.Fatalf("core did not move: %v then %v", ids(first), ids(second))
 	}
 }
 
@@ -141,10 +191,13 @@ func (f fakeFeedback) LastPlayed(id string) time.Time  { return f.played[id] }
 
 func TestCooldownAndSkipsInBothModes(t *testing.T) {
 	fb := fakeFeedback{
-		score:  map[string]float64{"skipped": -1, "old-skip": -0.2},
-		played: map[string]time.Time{"recent": t0.Add(-10 * time.Hour), "days": t0.Add(-30 * time.Hour), "long": t0.Add(-100 * time.Hour)},
+		score: map[string]float64{"skipped": -1, "old-skip": -0.2},
+		played: map[string]time.Time{
+			"today": t0.Add(-10 * time.Hour), "recent": t0.Add(-30 * time.Hour),
+			"days": t0.Add(-60 * time.Hour), "long": t0.Add(-100 * time.Hour),
+		},
 	}
-	batch := []deezer.Track{tr("skipped", "fav"), tr("old-skip", "fav"), tr("recent", "fav"), tr("days", "fav"), tr("long", "fav")}
+	batch := []deezer.Track{tr("skipped", "fav"), tr("old-skip", "fav"), tr("today", "fav"), tr("recent", "fav"), tr("days", "fav"), tr("long", "fav")}
 	for _, mode := range []Mode{ModeComfy, ModeDiscover} {
 		j := Judge{Mode: mode, Taste: judgeTaste(), Feedback: fb, Now: t0}
 		var got []deezer.Track
@@ -157,7 +210,7 @@ func TestCooldownAndSkipsInBothModes(t *testing.T) {
 		if has(got, "skipped") || has(got, "recent") || has(got, "days") || !has(got, "old-skip") || !has(got, "long") {
 			t.Fatalf("%s level 0/1: %v", mode, ids(got))
 		}
-		// Relaxed: the cooldown shrinks to 24 h then 6 h.
+		// Relaxed: the cooldown shrinks to 48 h then 24 h, never less.
 		j.Level = 2
 		if mode == ModeComfy {
 			got, _, _ = j.ComfySplit(batch)
@@ -173,7 +226,7 @@ func TestCooldownAndSkipsInBothModes(t *testing.T) {
 		} else {
 			got = j.Discover(batch)
 		}
-		if !has(got, "recent") || has(got, "skipped") {
+		if !has(got, "recent") || has(got, "skipped") || has(got, "today") {
 			t.Fatalf("%s level 3: %v", mode, ids(got))
 		}
 	}
@@ -194,8 +247,29 @@ func TestFeedbackNudgesButDoesNotDecide(t *testing.T) {
 }
 
 func TestRelaxationLevels(t *testing.T) {
-	if NextLevel(0, 0) != 1 || NextLevel(3, 0) != 3 || NextLevel(2, 5) != 2 || NextLevel(2, TightenFrom) != 1 || NextLevel(0, 50) != 0 {
-		t.Fatal("NextLevel")
+	r := Relax{}
+	for i := 0; i < 5; i++ {
+		r = r.Next(0)
+	}
+	if r.Level != MaxLevel {
+		t.Fatalf("dry fetches: %+v", r)
+	}
+	// A full fetch tightens at once.
+	if got := r.Next(TightenFrom); got.Level != MaxLevel-1 {
+		t.Fatalf("a full fetch: %+v", got)
+	}
+	// Middling fetches (a Comfy flow lane adds 3 to 5) tighten after a few in
+	// a row, all the way back to the strict rules.
+	for i := 0; i < MaxLevel*TightenAfter; i++ {
+		r = r.Next(RelaxBelow)
+	}
+	if r.Level != 0 {
+		t.Fatalf("a healthy lane did not tighten back: %+v", r)
+	}
+	// A dry fetch breaks the streak.
+	r = Relax{Level: 2, Streak: TightenAfter - 1}.Next(1)
+	if r.Level != 3 || r.Streak != 0 {
+		t.Fatalf("dry after a streak: %+v", r)
 	}
 	thin := BuildTaste(Signals{FavArtists: []deezer.Artist{{ID: "a"}}}, t0)
 	if StartLevel(ModeComfy, KindFlow, thin) != MaxLevel || StartLevel(ModeComfy, KindSeeds, thin) != 0 || StartLevel(ModeDiscover, KindFlow, thin) != 0 {

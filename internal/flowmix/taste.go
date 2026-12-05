@@ -43,8 +43,12 @@ const (
 const (
 	maxTasteArtists = 8000
 	maxTasteTracks  = 20000
-	maxKeptIndexed  = 5000
-	maxAdjacent     = 400
+	// maxKeptIDs bounds the Kept ids, far above any real library (Deezer
+	// lists at most a few thousand); maxKeptIndexed bounds the Kept tracks
+	// kept whole for the known core.
+	maxKeptIDs     = 100_000
+	maxKeptIndexed = 5000
+	maxAdjacent    = 400
 	// AdjacentFrom: the adjacent set is the related artists of this many
 	// artists of highest affinity.
 	AdjacentFrom = 20
@@ -72,7 +76,10 @@ type Signals struct {
 // Taste is the familiarity model of one user. It is not changed once built
 // (WithKept returns a copy), so it is safe to share between goroutines.
 type Taste struct {
-	Built    time.Time
+	Built time.Time
+	// Seeds is a signature of the mixes' seeds the taste was built with
+	// (set by the caller): a taste of other seeds is rebuilt.
+	Seeds    string
 	points   map[string]float64 // artist key -> points
 	tracks   map[string]float64 // track id -> affinity
 	kept     map[string]bool
@@ -125,6 +132,7 @@ func BuildTaste(sig Signals, now time.Time) *Taste {
 	t.boundArtists()
 
 	// Tracks, strongest signal first so the bound drops the weakest.
+	indexed := 0
 	setTrack := func(id string, a float64) {
 		if id == "" || (len(t.tracks) >= maxTasteTracks && t.tracks[id] == 0) {
 			return
@@ -136,11 +144,15 @@ func BuildTaste(sig Signals, now time.Time) *Taste {
 			continue
 		}
 		setTrack(tr.ID, trackKept)
-		if !t.kept[tr.ID] && len(t.kept) < maxKeptIndexed {
-			t.kept[tr.ID] = true
-			if k := ArtistKey(tr); k != "" {
-				t.keptBy[k] = append(t.keptBy[k], slimTrack(tr))
-			}
+		if t.kept[tr.ID] || len(t.kept) >= maxKeptIDs {
+			continue
+		}
+		t.kept[tr.ID] = true
+		// The tracks themselves (for the known core) only up to a bound; the
+		// ids above are all of them, so Discover leaves every Kept track out.
+		if k := ArtistKey(tr); k != "" && indexed < maxKeptIndexed {
+			t.keptBy[k] = append(t.keptBy[k], slimTrack(tr))
+			indexed++
 		}
 	}
 	for _, s := range sig.SeedTracks {
@@ -290,8 +302,8 @@ func (t *Taste) WithKept(tr deezer.Track, on bool) *Taste {
 		return t
 	}
 	n := &Taste{
-		Built: t.Built, points: cloneFloats(t.points), tracks: cloneFloats(t.tracks),
-		kept: map[string]bool{}, keptBy: map[string][]deezer.Track{}, adjacent: t.adjacent,
+		Built: t.Built, Seeds: t.Seeds, points: cloneFloats(t.points), tracks: cloneFloats(t.tracks),
+		kept: make(map[string]bool, len(t.kept)+1), keptBy: map[string][]deezer.Track{}, adjacent: t.adjacent,
 	}
 	for k, v := range t.kept {
 		n.kept[k] = v
@@ -422,8 +434,10 @@ func (ts Tastes) KeptArtists() []string {
 type tasteFile struct {
 	Version  int                       `json:"version"`
 	Built    time.Time                 `json:"built"`
+	Seeds    string                    `json:"seeds"`
 	Points   map[string]float64        `json:"points"`
 	Tracks   map[string]float64        `json:"tracks"`
+	Kept     []string                  `json:"kept"`
 	KeptBy   map[string][]deezer.Track `json:"keptBy"`
 	Adjacent []string                  `json:"adjacent"`
 }
@@ -441,11 +455,16 @@ func SaveTaste(path string, t *Taste) error {
 	if t == nil || path == "" {
 		return nil
 	}
-	f := tasteFile{Version: 1, Built: t.Built, Points: t.points, Tracks: t.tracks, KeptBy: t.keptBy}
+	f := tasteFile{Version: 2, Built: t.Built, Seeds: t.Seeds, Points: t.points, Tracks: t.tracks, KeptBy: t.keptBy}
 	for k := range t.adjacent {
 		f.Adjacent = append(f.Adjacent, k)
 	}
 	sort.Strings(f.Adjacent)
+	f.Kept = make([]string, 0, len(t.kept))
+	for id := range t.kept {
+		f.Kept = append(f.Kept, id)
+	}
+	sort.Strings(f.Kept)
 	b, err := json.Marshal(f)
 	if err != nil {
 		return err
@@ -464,8 +483,13 @@ func LoadTaste(path string) (*Taste, error) {
 		return nil, err
 	}
 	t := &Taste{
-		Built: f.Built, points: map[string]float64{}, tracks: map[string]float64{},
+		Built: f.Built, Seeds: f.Seeds, points: map[string]float64{}, tracks: map[string]float64{},
 		kept: map[string]bool{}, keptBy: map[string][]deezer.Track{}, adjacent: map[string]bool{},
+	}
+	for _, id := range f.Kept {
+		if id != "" && len(t.kept) < maxKeptIDs {
+			t.kept[id] = true
+		}
 	}
 	for k, p := range f.Points {
 		if k != "" && p > 0 && !math.IsInf(p, 0) && !math.IsNaN(p) {
@@ -478,13 +502,19 @@ func LoadTaste(path string) (*Taste, error) {
 			t.tracks[id] = a
 		}
 	}
+	indexed := 0
+	seen := map[string]bool{}
 	for k, ts := range f.KeptBy {
 		for _, tr := range ts {
-			if tr.ID == "" || t.kept[tr.ID] || len(t.kept) >= maxKeptIndexed || ArtistKey(tr) != k {
+			if tr.ID == "" || seen[tr.ID] || indexed >= maxKeptIndexed || ArtistKey(tr) != k {
 				continue
 			}
-			t.kept[tr.ID] = true
+			seen[tr.ID] = true
+			indexed++
 			t.keptBy[k] = append(t.keptBy[k], slimTrack(tr))
+			if len(t.kept) < maxKeptIDs {
+				t.kept[tr.ID] = true // a file without the id list
+			}
 		}
 	}
 	for _, k := range f.Adjacent {
