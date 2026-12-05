@@ -762,6 +762,7 @@ func (e *webEngine) MixCreate(w webapi.Mix) (webapi.Mix, error) {
 	if err != nil {
 		return webapi.Mix{}, mixErr(err)
 	}
+	tasteWarm(c, saved)
 	notifyWebState()
 	return mixToWire(saved), nil
 }
@@ -788,6 +789,7 @@ func (e *webEngine) MixUpdate(id string, w webapi.Mix) (webapi.Mix, error) {
 	}
 	if before.EffectiveMode() != saved.EffectiveMode() {
 		odlog.Info("flow mix: %q now plays %s", saved.Name, saved.EffectiveMode())
+		tasteWarm(c, saved)
 		lanesDropUpcoming(id)
 	}
 	notifyWebState()

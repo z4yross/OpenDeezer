@@ -332,15 +332,30 @@ func tasteKept(c *deezer.Client, t deezer.Track, on bool) {
 	}
 }
 
-// laneJudge is the judge of one lane fetch. A Comfy lane waits for a first
-// taste; a Discover lane takes what is known.
+// laneJudge is the judge of one lane fetch. A Comfy flow/profile lane waits
+// for a first taste (it cannot tell familiar from unknown without one); a
+// Comfy seeds lane and a Discover lane take what is known.
 func laneJudge(c *deezer.Client, l flowmix.Lane, mode flowmix.Mode, level int) flowmix.Judge {
-	wait := mode == flowmix.ModeComfy
+	wait := mode == flowmix.ModeComfy && l.Kind != flowmix.KindSeeds
 	tv := flowmix.Tastes{tasteFor(c, c.UserID(), wait)}
 	if l.Kind == flowmix.KindProfile && l.ProfileID != c.UserID() {
 		tv = append(tv, tasteFor(c, l.ProfileID, wait))
 	}
 	return flowmix.Judge{Mode: mode, Taste: tv, Feedback: feedbackFor(c), Now: lanesNow(), Level: level}
+}
+
+// tasteWarm starts building the tastes a Comfy mix will need (the session's,
+// and its profile lanes'), so its first refill does not wait for them.
+func tasteWarm(c *deezer.Client, m flowmix.Mix) {
+	if m.EffectiveMode() != flowmix.ModeComfy {
+		return
+	}
+	tasteFor(c, c.UserID(), false)
+	for _, l := range m.Lanes {
+		if l.Kind == flowmix.KindProfile && l.ProfileID != c.UserID() {
+			tasteFor(c, l.ProfileID, false)
+		}
+	}
 }
 
 // laneArtistTopCached is an artist's top tracks, cached for laneTopTTL.
