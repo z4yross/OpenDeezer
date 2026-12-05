@@ -225,10 +225,13 @@ const INTERLUDE = '♪';
 
 /** Index of the line being sung, or -1 before the first one. */
 function activeLine(lines: LyricLine[], position: number): number {
+  // Lines are in sung order: stop at the first one still to come, so a stray
+  // early time further down (an untimed break) cannot pull the highlight there.
   let active = -1;
-  lines.forEach((line, i) => {
-    if (position >= line.t) active = i;
-  });
+  for (let i = 0; i < lines.length; i++) {
+    if (position < lines[i].t) break;
+    active = i;
+  }
   return active;
 }
 

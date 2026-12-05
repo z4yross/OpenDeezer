@@ -156,6 +156,7 @@ func (c *Client) Lyrics(trackID string) (*Lyrics, error) {
 			LyricsText string `json:"LYRICS_TEXT"`
 			Sync       []struct {
 				Milliseconds json.Number `json:"milliseconds"`
+				Duration     json.Number `json:"duration"`
 				Line         string      `json:"line"`
 			} `json:"LYRICS_SYNC_JSON"`
 		} `json:"results"`
@@ -164,12 +165,43 @@ func (c *Client) Lyrics(trackID string) (*Lyrics, error) {
 		return nil, err
 	}
 	lyr := &Lyrics{Plain: r.Results.LyricsText, Source: "deezer"}
-	for _, s := range r.Results.Sync {
-		ms, _ := s.Milliseconds.Int64()
-		// Sync arrays include blank separator entries; keep timing, drop noise.
-		lyr.Synced = append(lyr.Synced, LyricLine{TimeMS: ms, Text: s.Line})
-	}
+	lyr.Synced = syncedLines(r.Results.Sync)
 	return lyr, nil
+}
+
+// syncLine is one entry of Deezer's LYRICS_SYNC_JSON.
+type syncLine = struct {
+	Milliseconds json.Number `json:"milliseconds"`
+	Duration     json.Number `json:"duration"`
+	Line         string      `json:"line"`
+}
+
+// syncedLines turns Deezer's sync entries into timed lines. The blank
+// separator entries (instrumental breaks) come without a time; left at 0 they
+// would sort before every sung line and make the player think the break at
+// the end is always the current line. A break starts when the line before it
+// ends (its time plus its duration), and never before that line.
+func syncedLines(sync []syncLine) []LyricLine {
+	out := make([]LyricLine, 0, len(sync))
+	var last int64
+	for _, s := range sync {
+		ms, err := s.Milliseconds.Int64()
+		if err != nil || (ms == 0 && len(out) > 0) {
+			ms = last
+			if n := len(out); n > 0 {
+				d, _ := sync[n-1].Duration.Int64()
+				if d > 0 {
+					ms = out[n-1].TimeMS + d
+				}
+			}
+		}
+		if ms < last {
+			ms = last
+		}
+		last = ms
+		out = append(out, LyricLine{TimeMS: ms, Text: s.Line})
+	}
+	return out
 }
 
 // AlbumGenres returns the genres of an album from the public REST API
