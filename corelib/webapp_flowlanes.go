@@ -133,6 +133,7 @@ type lanesRun struct {
 	stale    int
 	status   map[string]laneStatus // lane id -> its last fetch
 	logged   map[string]laneStatus // lane id -> the last result logged
+	levels   map[string]int        // lane id -> relaxation level (docs/flow-modes.md)
 }
 
 // laneStatus is the result of a lane's last fetch.
@@ -313,6 +314,7 @@ func lanesResetLocked(c *deezer.Client, mixID string) error {
 		pending:  map[string]bool{},
 		status:   map[string]laneStatus{},
 		logged:   map[string]laneStatus{},
+		levels:   map[string]int{},
 	}
 	return nil
 }
@@ -339,25 +341,19 @@ func sameLanes(a, b flowmix.Mix) bool {
 	return true
 }
 
-// laneJob is one lane fetch planned under lanesMu and run without it.
+// laneJob is one lane fetch planned under lanesMu and run without it
+// (laneJob.run, webapp_flowtaste.go).
 type laneJob struct {
-	lane    flowmix.Lane
-	step    int
+	lane flowmix.Lane
+	step int
+	mode flowmix.Mode
+	// level is the lane's relaxation level (flowmix.NextLevel); fresh: the
+	// lane's first fetch of the run, whose level the run decides.
+	level   int
+	fresh   bool
 	fetched int
 	ts      []deezer.Track
 	err     error
-}
-
-// run fetches the lane and passes the batch through the "not for me" list
-// and the versions preference (both may look things up). No lock is held.
-func (j *laneJob) run(c *deezer.Client) {
-	ts, err := laneFetch(c, j.lane, j.step)
-	if err != nil {
-		j.err = err
-		return
-	}
-	j.fetched = len(ts)
-	j.ts = versionFilter(c, blockFilter(c, ts, ""), "")
 }
 
 // lanesApplyLocked feeds a finished job to its lane (found by id: the mix
@@ -383,6 +379,9 @@ func lanesApplyLocked(j *laneJob, now time.Time) {
 		j.ts[k].Lane = label
 	}
 	added := lanes.mixer.Feed(at, j.ts)
+	if j.mode == lanes.mix.EffectiveMode() {
+		lanes.levels[j.lane.ID] = flowmix.NextLevel(j.level, added)
+	}
 	st := laneStatus{state: webapi.LaneOK, fetched: j.fetched, kept: len(j.ts), added: added, at: now}
 	switch {
 	case j.fetched == 0:
@@ -432,8 +431,12 @@ func lanesSyncLocked(c *deezer.Client, mixID string) error {
 	if err := laneProfilesCheck(c, st, m); err != nil {
 		return err
 	}
-	if !sameLanes(lanes.mix, m) {
+	if !sameLanes(lanes.mix, m) || m.EffectiveMode() != lanes.mix.EffectiveMode() {
+		// Another mode starts the lanes over: what they hold was chosen for
+		// the other one.
 		lanes.mixer = flowmix.NewMixer(laneWeights(m))
+		lanes.levels = map[string]int{}
+		lanes.stale = 0
 	} else {
 		lanes.mixer.SetWeights(laneWeights(m))
 	}
@@ -471,12 +474,16 @@ func lanesNext(c *deezer.Client, mixID string) ([]deezer.Track, error) {
 			warming = true
 		}
 	}
+	if lanes.levels == nil {
+		lanes.levels = map[string]int{}
+	}
 	plan := func(i int) *laneJob {
 		l := lanes.mix.Lanes[i]
 		step := lanes.steps[l.ID]
 		lanes.steps[l.ID] = step + 1
 		lanes.pending[l.ID] = true
-		return &laneJob{lane: l, step: step}
+		level, known := lanes.levels[l.ID]
+		return &laneJob{lane: l, step: step, mode: lanes.mix.EffectiveMode(), level: level, fresh: !known}
 	}
 	var now1 *laneJob
 	var later []*laneJob
@@ -528,6 +535,10 @@ func lanesNext(c *deezer.Client, mixID string) ([]deezer.Track, error) {
 		if lanes.stale++; lanes.stale >= lanesStaleAfter {
 			lanes.mixer.Forget()
 			lanes.stale = 0
+			// Nothing left to hand out: every lane relaxes all the way.
+			for _, l := range lanes.mix.Lanes {
+				lanes.levels[l.ID] = flowmix.MaxLevel
+			}
 		}
 		return nil, nil
 	}
@@ -592,9 +603,14 @@ func lanesPlaying() *webapi.MixPlaying {
 	if lanes.mixID != src.ID || lanes.mixer == nil {
 		return nil
 	}
-	out := &webapi.MixPlaying{MixID: lanes.mixID, Lanes: make([]webapi.MixLaneStatus, len(lanes.mix.Lanes))}
+	out := &webapi.MixPlaying{
+		MixID: lanes.mixID, Mode: string(lanes.mix.EffectiveMode()),
+		Lanes: make([]webapi.MixLaneStatus, len(lanes.mix.Lanes)),
+	}
 	for i, l := range lanes.mix.Lanes {
-		w := webapi.MixLaneStatus{ID: l.ID, Label: l.Label, State: webapi.LaneIdle, Waiting: lanes.mixer.Buffered(i)}
+		w := webapi.MixLaneStatus{
+			ID: l.ID, Label: l.Label, State: webapi.LaneIdle, Waiting: lanes.mixer.Buffered(i), Relax: lanes.levels[l.ID],
+		}
 		if st, ok := lanes.status[l.ID]; ok {
 			w.State, w.Fetched, w.Kept, w.Added, w.Error = st.state, st.fetched, st.kept, st.added, st.err
 			w.At = st.at.UTC().Format(time.RFC3339)
@@ -610,7 +626,7 @@ func lanesPlaying() *webapi.MixPlaying {
 // ---- webapi.FlowMixes ----
 
 func mixToWire(m flowmix.Mix) webapi.Mix {
-	w := webapi.Mix{ID: m.ID, Name: m.Name, Learn: m.Learn, Lanes: lanesToWire(m.Lanes)}
+	w := webapi.Mix{ID: m.ID, Name: m.Name, Learn: m.Learn, Mode: string(m.EffectiveMode()), Lanes: lanesToWire(m.Lanes)}
 	if !m.CreatedAt.IsZero() {
 		w.CreatedAt = m.CreatedAt.UTC().Format(time.RFC3339)
 	}
@@ -643,7 +659,7 @@ func seedsToWire(in []flowmix.Seed) []webapi.MixSeed {
 }
 
 func mixFromWire(w webapi.Mix) flowmix.Mix {
-	m := flowmix.Mix{Name: w.Name, Learn: w.Learn, Lanes: make([]flowmix.Lane, len(w.Lanes))}
+	m := flowmix.Mix{Name: w.Name, Learn: w.Learn, Mode: flowmix.Mode(w.Mode), Lanes: make([]flowmix.Lane, len(w.Lanes))}
 	for i, l := range w.Lanes {
 		m.Lanes[i] = flowmix.Lane{
 			ID: l.ID, Kind: flowmix.LaneKind(l.Kind), Label: l.Label, ProfileID: l.ProfileID,
@@ -765,12 +781,42 @@ func (e *webEngine) MixUpdate(id string, w webapi.Mix) (webapi.Mix, error) {
 	if err := laneProfilesCheck(c, st, m); err != nil {
 		return webapi.Mix{}, err
 	}
+	before, _ := st.Get(id)
 	saved, err := st.Update(id, m)
 	if err != nil {
 		return webapi.Mix{}, mixErr(err)
 	}
+	if before.EffectiveMode() != saved.EffectiveMode() {
+		odlog.Info("flow mix: %q now plays %s", saved.Name, saved.EffectiveMode())
+		lanesDropUpcoming(id)
+	}
 	notifyWebState()
 	return mixToWire(saved), nil
+}
+
+// lanesDropUpcoming takes out of the queue the upcoming rows the mix with
+// that id handed out, when the queue plays it: its mode changed, so they were
+// chosen by the other one. The next row stays (it may be preloaded already),
+// and so do rows the listener added. The refiller then fills the queue in the
+// new mode. Nothing happens while playback is on another device.
+func lanesDropUpcoming(mixID string) (removed int) {
+	if routedRemote() != nil {
+		return 0
+	}
+	queueMu.Lock()
+	if engineQ.Source() == (queue.Source{Kind: queue.SourceFlowLanes, ID: mixID}) {
+		for i := engineQ.Len() - 1; i > engineQ.Index()+1 && i >= 0; i-- {
+			if engineQ.Tracks()[i].Lane != "" && engineQ.Remove(i) {
+				removed++
+			}
+		}
+	}
+	queueMu.Unlock()
+	if removed > 0 {
+		clearEnginePreload()
+		kickEndless()
+	}
+	return removed
 }
 
 // MixDelete answers DELETE /api/mixes/{id}. A queue playing the mix keeps

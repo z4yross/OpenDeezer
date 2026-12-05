@@ -1641,6 +1641,12 @@ func listenEntry(prev deezer.Track, kind string, playedMS int64) (history.Entry,
 // web build sets it (webapp_private.go); elsewhere nothing is private.
 var listenPrivate = func(deezer.Track) bool { return false }
 
+// listenFeedback hears every play recordListen keeps on the record, even one
+// too short for the history (a skip is feedback too). The web build sets it
+// (webapp_flowtaste.go): it feeds the Comfy and Discover modes. It runs on
+// recordListen's own goroutine.
+var listenFeedback = func(t deezer.Track, kind string, playedMS int64) {}
+
 // recordListen appends the outgoing track to the local listening history,
 // tagged with its media kind so replay can route (song -> DZPlay, episode ->
 // DZPlayEpisode). The file write (append + fsync) runs on its own goroutine so
@@ -1648,6 +1654,12 @@ var listenPrivate = func(deezer.Track) bool { return false }
 func recordListen(prev deezer.Track, kind string, playedMS int64) {
 	if listenPrivate(prev) {
 		return // private mode, or a mix that does not learn (webapp_private.go)
+	}
+	if prev.ID != "" {
+		if prev.DurationMS > 0 && playedMS > prev.DurationMS {
+			playedMS = prev.DurationMS
+		}
+		go listenFeedback(prev, kind, playedMS)
 	}
 	e, ok := listenEntry(prev, kind, playedMS)
 	if !ok {

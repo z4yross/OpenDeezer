@@ -94,6 +94,7 @@ func lanesTest(t *testing.T) (*webEngine, *laneSource, func(time.Duration)) {
 	prevFetch, prevProfiles, prevNow, prevLanesNow := laneFetch, lanesProfiles, endlessNow, lanesNow
 	prevSleep := lanesSleep
 	lanesSleep = func(time.Duration) {}
+	tasteTest(t, func(*deezer.Client, string) (flowmix.Signals, error) { return flowmix.Signals{}, nil })
 	laneFetch = src.fetch
 	lanesProfiles = func(*deezer.Client) []deezer.Profile {
 		return []deezer.Profile{{ID: "1", Name: "Andrés", Admin: true, Current: true}, {ID: "2", Name: "bot"}, {ID: "4", Name: "Mercurio"}, {ID: "5", Name: "zayda"}}
@@ -305,7 +306,7 @@ func TestFlowLanesBigMixEveryLanePlays(t *testing.T) {
 	var releaseOnce sync.Once
 	open := func() { releaseOnce.Do(func() { close(release) }) }
 	defer open()
-	laneFetch =func(c *deezer.Client, l flowmix.Lane, step int) ([]deezer.Track, error) {
+	laneFetch = func(c *deezer.Client, l flowmix.Lane, step int) ([]deezer.Track, error) {
 		if l.Label != "My Flow" && l.Label != "Techno" {
 			<-release // slow lanes: a profile signing in, radios
 		}

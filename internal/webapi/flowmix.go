@@ -46,12 +46,15 @@ type MixLane struct {
 }
 
 // Mix is one saved varied Flow. Learn false means playing it is not reported
-// to Deezer nor written to the local history (see PrivateState).
+// to Deezer nor written to the local history (see PrivateState). Mode is
+// "comfy" or "discover" (docs/flow-modes.md); absent from a request it is
+// "discover", and answers always carry it.
 type Mix struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	Lanes     []MixLane `json:"lanes"`
 	Learn     bool      `json:"learn"`
+	Mode      string    `json:"mode,omitempty"`
 	CreatedAt string    `json:"createdAt,omitempty"` // RFC 3339, UTC
 	UpdatedAt string    `json:"updatedAt,omitempty"`
 }
@@ -103,7 +106,9 @@ const (
 
 // MixPlaying is the state of each lane of the mix the queue plays.
 type MixPlaying struct {
-	MixID string          `json:"mixId"`
+	MixID string `json:"mixId"`
+	// Mode is the mode the lanes play in ("comfy" or "discover").
+	Mode  string          `json:"mode"`
 	Lanes []MixLaneStatus `json:"lanes"`
 }
 
@@ -118,8 +123,11 @@ type MixLaneStatus struct {
 	Kept    int    `json:"kept"`
 	Added   int    `json:"added"`
 	Waiting int    `json:"waiting"`
-	Error   string `json:"error,omitempty"`
-	At      string `json:"at,omitempty"` // RFC 3339, UTC: when the last fetch ended
+	// Relax is the lane's relaxation level, 0 (strict) to 3: how far the
+	// mode's rules gave way because the lane had too little.
+	Relax int    `json:"relax"`
+	Error string `json:"error,omitempty"`
+	At    string `json:"at,omitempty"` // RFC 3339, UTC: when the last fetch ended
 }
 
 // MixProfilePatch is the body of PATCH /api/mixes/profiles/{id}.

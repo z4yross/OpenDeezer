@@ -497,9 +497,15 @@ func (e *webEngine) SetFavorite(trackID string, liked bool) error {
 		return err
 	}
 	if liked {
-		return c.AddFavoriteTrack(trackID)
+		err = c.AddFavoriteTrack(trackID)
+	} else {
+		err = c.RemoveFavoriteTrack(trackID)
 	}
-	return c.RemoveFavoriteTrack(trackID)
+	if err == nil {
+		// The mixes' Comfy and Discover modes follow at once.
+		tasteKept(c, blockKnownTrack(trackID), liked)
+	}
+	return err
 }
 
 func (e *webEngine) CreatePlaylist(title string) (any, error) {
