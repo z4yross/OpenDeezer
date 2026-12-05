@@ -997,7 +997,7 @@ Mix {
   "name": "Metal + Techno + Chill", // 1..80 characters
   "lanes": [MixLane, …],          // 1..8
   "learn": true,                  // false: plays are not reported nor recorded (see Private mode)
-  "mode": "comfy|discover",       // how familiar it plays; absent in a request = "discover", always in answers
+  "mode": "comfy|discover",       // how familiar it plays; absent: "discover" on POST, unchanged on PUT; always in answers
   "createdAt": "…", "updatedAt": "…"  // RFC 3339, UTC
 }
 
@@ -1080,7 +1080,8 @@ MixLaneStatus {
   the mode of the mix that plays restarts its lanes in the new mode and drops
   its upcoming rows except the next one (rows the listener added stay); the
   refills then follow the new mode. The UI's switch sends the whole mix with
-  `PUT`, so a client that omits `mode` in a `PUT` sets it back to `discover`.
+  `PUT`. A `PUT` without `mode` (a client that does not know modes) keeps
+  the mix's stored mode.
 - **Edits** apply to a mix that is playing from its next refill. Deleting it
   makes the queue finite (its tracks stay).
 - **Profiles.** `profiles` lists the plan's profiles other than the session's

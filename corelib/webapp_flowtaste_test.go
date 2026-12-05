@@ -331,10 +331,24 @@ func TestMixModeSwitchRestartsTheLanes(t *testing.T) {
 	if _, err := eng.MixUpdate(m.ID, m); err == nil {
 		t.Fatal("an unknown mode was saved")
 	}
-	// Omitted is Discover.
+	// A client that does not know modes keeps the stored one, and a stored
+	// file with no mode is read as Discover.
+	m.Mode = ""
+	m.Name = "Me renamed"
+	if saved, err := eng.MixUpdate(m.ID, m); err != nil || saved.Mode != "comfy" || saved.Name != "Me renamed" {
+		t.Fatalf("omitted mode: %q %q %v", saved.Mode, saved.Name, err)
+	}
+	if got, _ := mixStore(c).Get(m.ID); got.EffectiveMode() != flowmix.ModeComfy {
+		t.Fatalf("stored mode after a PUT without mode: %q", got.Mode)
+	}
+	// Saying discover switches back.
+	m.Mode = "discover"
+	if saved, err := eng.MixUpdate(m.ID, m); err != nil || saved.Mode != "discover" {
+		t.Fatalf("explicit discover: %q %v", saved.Mode, err)
+	}
 	m.Mode = ""
 	if saved, err := eng.MixUpdate(m.ID, m); err != nil || saved.Mode != "discover" {
-		t.Fatalf("omitted mode: %+v %v", saved.Mode, err)
+		t.Fatalf("omitted mode on a discover mix: %q %v", saved.Mode, err)
 	}
 }
 

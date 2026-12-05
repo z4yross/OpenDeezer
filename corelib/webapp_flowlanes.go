@@ -776,13 +776,18 @@ func (e *webEngine) MixUpdate(id string, w webapi.Mix) (webapi.Mix, error) {
 	}
 	st := mixStore(c)
 	m := mixFromWire(w)
+	before, _ := st.Get(id)
+	if w.Mode == "" {
+		// A client that does not know modes (an older app, an integration)
+		// keeps the mix's mode: an edit must not flip a Comfy mix.
+		m.Mode = before.Mode
+	}
 	if err := flowmix.Validate(&m); err != nil {
 		return webapi.Mix{}, mixErr(err)
 	}
 	if err := laneProfilesCheck(c, st, m); err != nil {
 		return webapi.Mix{}, err
 	}
-	before, _ := st.Get(id)
 	saved, err := st.Update(id, m)
 	if err != nil {
 		return webapi.Mix{}, mixErr(err)

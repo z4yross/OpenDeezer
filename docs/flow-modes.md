@@ -206,7 +206,8 @@ Each lane has a **relaxation level** 0..3, kept for the run:
 ## 6. Switching modes
 
 - `PUT /api/mixes/{id}` with `"mode"` changes it (the UI sends the whole mix,
-  as for any edit).
+  as for any edit). A `PUT` without `mode` keeps the stored mode, so older
+  clients that do not know modes never flip a Comfy mix back.
 - When the mix that plays changes mode, its run starts over (new mixer, lanes
   back to level 0) and the upcoming queue rows that came from the mix are
   dropped, except the next one (it may be preloaded already). Rows the
