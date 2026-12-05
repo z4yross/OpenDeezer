@@ -722,9 +722,12 @@ html[data-phone-fx~='grain'] .backdrop::after {
 }
 
 .lyrics-sync button {
+  display: inline-grid;
+  place-items: center;
   min-width: 32px;
   min-height: 32px;
   padding: 0 8px;
+  line-height: 1;
   border-radius: var(--radius-chip);
   background: var(--glass-chip);
   color: var(--text-soft);
