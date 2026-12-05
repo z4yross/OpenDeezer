@@ -10,6 +10,7 @@ import { titleParts, versionLine } from '../data/titleParts';
 import { Cover, coverReady } from '../components/Cover';
 import { CoverSwipe } from '../components/CoverSwipe';
 import { Icon } from '../components/Icon';
+import { MixModeSwitch } from '../components/MixMode';
 import { NotForMeChip } from '../components/NotForMe';
 import { PrivateChip } from '../components/PrivateChip';
 import { AlbumNotes, PosterStage, useSharpCover } from './FlowPoster';
@@ -114,6 +115,7 @@ function FlowDesktop() {
       {poster && <Bleed cover={bleed} className="flow-poster-bleed" />}
       <div className="flow-top">
         <MoodChips />
+        <MixModeSwitch />
         <PrivateChip />
         <NotForMeChip />
         {narrowTall && <SheetButtons />}
@@ -388,9 +390,13 @@ function FlowMobile() {
           )}
         </div>
       </div>
-      {(track.reasonShort || track.lane || idle) && (
-        <p className="flow-mobile-eyebrow">{idle ? 'Start Flow and it sends music you like.' : track.reasonShort || `from ${track.lane}`}</p>
-      )}
+      {/* Where the track comes from, and while a saved mix plays, its Comfy / Discover switch. */}
+      <div className="flow-mobile-eyerow">
+        {(track.reasonShort || track.lane || idle) && (
+          <p className="flow-mobile-eyebrow">{idle ? 'Start Flow and it sends music you like.' : track.reasonShort || `from ${track.lane}`}</p>
+        )}
+        <MixModeSwitch compact />
+      </div>
       <FitTitle text={parts.main} full={track.title} />
       <div className="flow-mobile-meta">
         <div className="flow-by">

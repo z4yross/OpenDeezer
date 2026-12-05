@@ -997,6 +997,7 @@ Mix {
   "name": "Metal + Techno + Chill", // 1..80 characters
   "lanes": [MixLane, …],          // 1..8
   "learn": true,                  // false: plays are not reported nor recorded (see Private mode)
+  "mode": "comfy|discover",       // how familiar it plays; absent: "discover" on POST, unchanged on PUT; always in answers
   "createdAt": "…", "updatedAt": "…"  // RFC 3339, UTC
 }
 
@@ -1021,7 +1022,7 @@ Mixes {
 
 MixProfile {"id","name","picture","label","hidden"}
 MixImport  {"source":"spotify","at","lanes":[MixLane],"artists","tracks","unmatched"}
-MixPlaying {"mixId","lanes":[MixLaneStatus]}  // in the mix's lane order
+MixPlaying {"mixId","mode":"comfy|discover","lanes":[MixLaneStatus]}  // lanes in the mix's lane order
 
 MixLaneStatus {
   "id": "l1", "label": "Chill",
@@ -1030,6 +1031,7 @@ MixLaneStatus {
   "kept": 23,                     // of those, left by Not for me and the versions preference
   "added": 20,                    // of those, new to the mix
   "waiting": 31,                  // tracks waiting in the lane for the next refills
+  "relax": 0,                     // 0..3: how far the mode's rules gave way for lack of tracks
   "error": "…",                   // state failed only
   "at": "…"                       // RFC 3339, UTC: when the last fetch ended; absent before it
 }
@@ -1064,6 +1066,26 @@ MixLaneStatus {
   (`"noLearn": true` on the queue row) even if the mix is edited or deleted
   before they play. Whether a track is reported and recorded is decided when
   it starts.
+- **Modes** (design: [flow-modes.md](flow-modes.md)). `discover` (the
+  default, and every mix saved before modes) plays what the lanes send minus
+  the tracks the listener keeps, tracks skipped lately and tracks played in
+  the last 72 h, with very familiar artists capped. `comfy` plays mostly
+  familiar artists and tracks (taste from Kept tracks, favorite artists,
+  saved albums, playlists, the mixes' seeds and long-term top tracks; never
+  the recent history), about 15% artists related to favorites, nothing
+  unknown; its seeds lanes play the seeds' own top tracks instead of radios.
+  Skips (under 30 s heard) and complete plays (80% heard) of songs played
+  from Flow or a mix, recorded from now on, nudge both; plays under 2 s
+  count for nothing. A lane that finds too little relaxes its rules step by
+  step rather than stop, and tightens back once it does well. A value other
+  than `comfy` or `discover` is `400`. Changing the mode of the mix that
+  plays restarts its lanes in the new mode at once (fetches in flight for the
+  old mode are dropped) and the next refill drops its upcoming rows except
+  the one the queue goes to next (rows the listener added stay); the refills
+  then follow the new mode. No request waits for the taste the modes use: it
+  is built in the background. The UI's switch sends the whole mix with
+  `PUT`. A `PUT` without `mode` (a client that does not know modes) keeps
+  the mix's stored mode.
 - **Edits** apply to a mix that is playing from its next refill. Deleting it
   makes the queue finite (its tracks stay).
 - **Profiles.** `profiles` lists the plan's profiles other than the session's

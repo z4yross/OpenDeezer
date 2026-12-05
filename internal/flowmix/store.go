@@ -97,7 +97,10 @@ type Mix struct {
 	Lanes []Lane `json:"lanes"`
 	// Learn false: playing this mix is not reported to Deezer and not
 	// written to the local history, like private mode.
-	Learn     bool      `json:"learn"`
+	Learn bool `json:"learn"`
+	// Mode is how familiar the mix plays (see Mode). Stored "" for
+	// ModeDiscover, so mixes saved before modes existed read the same.
+	Mode      Mode      `json:"mode,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
@@ -381,16 +384,22 @@ func (s *Store) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(s.path)
+	return writeAtomic(s.path, append(b, '\n'))
+}
+
+// writeAtomic writes b to path through a temporary file renamed over it, so
+// a reader never sees half a file. The file is created 0600.
+func writeAtomic(path string, b []byte) error {
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, filepath.Base(s.path)+".tmp*") // created 0600
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp*") // created 0600
 	if err != nil {
 		return err
 	}
 	name := tmp.Name()
-	_, werr := tmp.Write(append(b, '\n'))
+	_, werr := tmp.Write(b)
 	if werr == nil {
 		werr = tmp.Sync()
 	}
@@ -398,7 +407,7 @@ func (s *Store) saveLocked() error {
 		werr = cerr
 	}
 	if werr == nil {
-		werr = os.Rename(name, s.path)
+		werr = os.Rename(name, path)
 	}
 	if werr != nil {
 		_ = os.Remove(name)
@@ -414,6 +423,11 @@ func Validate(m *Mix) error {
 	if m.Name == "" {
 		return fmt.Errorf("%w: a name is required", ErrInvalid)
 	}
+	mode, ok := ParseMode(string(m.Mode))
+	if !ok {
+		return fmt.Errorf("%w: mode is comfy or discover", ErrInvalid)
+	}
+	m.Mode = mode.stored()
 	if len(m.Lanes) == 0 || len(m.Lanes) > MaxLanes {
 		return fmt.Errorf("%w: a mix has 1 to %d lanes", ErrInvalid, MaxLanes)
 	}

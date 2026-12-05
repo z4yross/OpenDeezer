@@ -229,6 +229,9 @@ func endlessStart(c *deezer.Client, src queue.Source) ([]deezer.Track, error) {
 	}
 	for attempt := 0; attempt < blockStartAttempts; attempt++ {
 		batch, err := endlessFetch(c, src, "")
+		if errors.Is(err, errLanesReplaced) {
+			return nil, nil // the mix changed under the start: nothing to start with
+		}
 		if err != nil || len(batch) == 0 {
 			return nil, err
 		}

@@ -180,3 +180,48 @@ span.private-badge {
 .queue-lane {
   color: var(--text-soft);
 }
+
+/* ---------- Comfy / Discover (components/MixMode.tsx) ---------- */
+
+/* The tabs look (base.css), sized to sit in a row of chips. */
+.mode-switch {
+  position: relative; /* holds its screen-reader description */
+  flex: none;
+}
+
+.mode-switch button {
+  padding: 6px 14px;
+}
+
+.mode-switch.is-compact {
+  padding: 3px;
+}
+
+.mode-switch.is-compact button {
+  min-height: 32px;
+  padding: 4px 12px;
+  font-size: var(--fs-micro);
+}
+
+/* The phone's line above the title: where the track comes from, and the switch at its end. */
+.flow-mobile-eyerow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: 0 0 8px;
+}
+
+.flow-mobile-eyerow:empty {
+  display: none;
+}
+
+.flow-mobile-eyerow > .flow-mobile-eyebrow {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.flow-mobile-eyerow > .mode-switch {
+  margin-left: auto;
+}

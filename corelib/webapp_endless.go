@@ -39,6 +39,7 @@ package main
 //     rows are excluded from the first batch like any queued row.
 
 import (
+	"errors"
 	"sync"
 	"time"
 
@@ -205,6 +206,9 @@ type endlessOutcome struct {
 func endlessRefill(requested bool) endlessOutcome {
 	endlessMu.Lock()
 	defer endlessMu.Unlock()
+	// A mix that changed mode drops the rows it handed out in the other one
+	// (webapp_flowlanes.go); under endlessMu, so no refill is mid-append.
+	lanesDropSwitched()
 
 	c := curClient()
 	queueMu.Lock()
@@ -244,6 +248,13 @@ func endlessRefill(requested bool) endlessOutcome {
 	}
 	relaxed := endless.stale >= endlessStaleAfter
 	ts, err := endlessFetch(c, src, seed)
+	if errors.Is(err, errLanesReplaced) {
+		// A mix's run was replaced mid-fetch (its mode changed): nothing was
+		// wrong with the source and nothing is waited for; the new run fills
+		// in on the next pass, at once.
+		kickEndless()
+		return endlessOutcome{reason: webapi.MoreChanged}
+	}
 	added := 0
 	if err == nil {
 		// The listener's "not for me" list (webapp_blocklist.go). A batch

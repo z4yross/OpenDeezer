@@ -497,9 +497,15 @@ func (e *webEngine) SetFavorite(trackID string, liked bool) error {
 		return err
 	}
 	if liked {
-		return c.AddFavoriteTrack(trackID)
+		err = c.AddFavoriteTrack(trackID)
+	} else {
+		err = c.RemoveFavoriteTrack(trackID)
 	}
-	return c.RemoveFavoriteTrack(trackID)
+	if err == nil {
+		// The mixes' Comfy and Discover modes follow at once.
+		tasteKept(c, blockKnownTrack(trackID), liked)
+	}
+	return err
 }
 
 func (e *webEngine) CreatePlaylist(title string) (any, error) {
@@ -1122,6 +1128,8 @@ func engineTrackStarted(t deezer.Track) {
 	// (webapp_private.go); likes are separate and still go out. The decision
 	// is taken now and kept for the track's history entry.
 	private := stampPrivate(t)
+	// The Comfy and Discover feedback counts from here (webapp_flowtaste.go).
+	feedbackStampTrack(t)
 	// An episode is no track for Deezer's listen log (DZPlayEpisode reports
 	// none either).
 	if c := curClient(); c != nil && t.ID != "" && !private && !t.Episode {

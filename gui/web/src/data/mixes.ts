@@ -1,5 +1,5 @@
 /** The varied Flow: wording and the editor's draft, kept apart from React so they can be tested. */
-import type { ApiMix, ApiMixLane, ApiMixProfile, ApiMixSeed, ApiPrivate, ApiSpotifyStatus } from '../api/types';
+import type { ApiMix, ApiMixLane, ApiMixPlaying, ApiMixProfile, ApiMixSeed, ApiPrivate, ApiSpotifyStatus, MixMode } from '../api/types';
 
 /** Limits the engine enforces too (internal/flowmix). */
 export const MAX_LANES = 100;
@@ -13,9 +13,95 @@ export interface MixDraft {
   name: string;
   lanes: ApiMixLane[];
   learn: boolean;
+  mode: MixMode;
 }
 
-export const emptyDraft = (): MixDraft => ({ name: '', lanes: [{ kind: 'flow', label: 'My Flow' }], learn: true });
+export const emptyDraft = (): MixDraft => ({ name: '', lanes: [{ kind: 'flow', label: 'My Flow' }], learn: true, mode: 'discover' });
+
+/** A mix's mode: absent (older engines, mixes saved before modes) is Discover. */
+export const mixMode = (mix: Pick<ApiMix, 'mode'> | null | undefined): MixMode => (mix?.mode === 'comfy' ? 'comfy' : 'discover');
+
+/** The two modes, in the order the switch shows them, with what each does. */
+export const MIX_MODES: readonly { mode: MixMode; label: string; hint: string }[] = [
+  { mode: 'comfy', label: 'Comfy', hint: 'Mostly artists and songs you know, a few close to them.' },
+  { mode: 'discover', label: 'Discover', hint: 'New music from every lane, without the songs you keep.' },
+];
+
+/**
+ * The saved mix the queue plays, by id only: the queue's source names it, else the engine's report on the lanes.
+ * Names are not unique, so a mix is never found by its name; unknown means no switch.
+ */
+export function playingMix(saved: ApiMix[] | null, queueMixId: string, playing?: ApiMixPlaying | null): ApiMix | null {
+  const id = queueMixId || playing?.mixId || '';
+  if (!id) return null;
+  return (saved ?? []).find((m) => m.id === id) ?? null;
+}
+
+/**
+ * Mode changes of one mix, sent one at a time: a click while a request is out only records the wish, and the
+ * latest wish is sent when it is back. A failure puts back the last mode the engine confirmed, unless a later
+ * click already changed the wish.
+ */
+export class ModeSender {
+  private wish: MixMode;
+  private confirmed: MixMode;
+  private busy = false;
+  private readonly send: (mode: MixMode) => Promise<unknown>;
+  private readonly show: (mode: MixMode) => void;
+  private readonly failed: (error: unknown) => void;
+
+  constructor(
+    current: MixMode,
+    send: (mode: MixMode) => Promise<unknown>,
+    show: (mode: MixMode) => void,
+    failed: (error: unknown) => void,
+  ) {
+    this.wish = current;
+    this.confirmed = current;
+    this.send = send;
+    this.show = show;
+    this.failed = failed;
+  }
+
+  get pending(): boolean {
+    return this.busy;
+  }
+
+  /** The listener picked a mode: shown at once, sent when nothing else is out. */
+  set(mode: MixMode): Promise<void> {
+    this.wish = mode;
+    this.show(mode);
+    return this.busy ? Promise.resolve() : this.flush();
+  }
+
+  private async flush(): Promise<void> {
+    this.busy = true;
+    try {
+      while (this.wish !== this.confirmed) {
+        const sent = this.wish;
+        try {
+          await this.send(sent);
+          this.confirmed = sent;
+        } catch (error) {
+          if (this.wish === sent) {
+            // Nothing newer was asked for: show what the engine has.
+            this.wish = this.confirmed;
+            this.show(this.confirmed);
+            this.failed(error);
+          }
+          // Else the newer wish is sent next.
+        }
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+}
+
+/** The body that saves a mix with another mode, everything else as it is. */
+export function withMode(mix: ApiMix, mode: MixMode): Omit<ApiMix, 'id'> {
+  return draftBody({ ...draftOf(mix), mode });
+}
 
 /** A copy of a saved mix (or of the suggestion) to edit. */
 export function draftOf(mix: ApiMix | null): MixDraft {
@@ -23,6 +109,7 @@ export function draftOf(mix: ApiMix | null): MixDraft {
   return {
     name: mix.name,
     learn: mix.learn,
+    mode: mixMode(mix),
     lanes: mix.lanes.map((l) => ({ ...l, artists: l.artists ? [...l.artists] : undefined, tracks: l.tracks ? [...l.tracks] : undefined })),
   };
 }
@@ -98,6 +185,7 @@ export function draftBody(d: MixDraft): Omit<ApiMix, 'id'> {
   return {
     name: d.name.trim(),
     learn: d.learn,
+    mode: d.mode,
     lanes: d.lanes.map((l) => {
       const lane: ApiMixLane = { kind: l.kind, label: l.label.trim() };
       if (l.id) lane.id = l.id;
@@ -129,10 +217,11 @@ export function laneLine(l: ApiMixLane, profiles: ApiMixProfile[]): string {
   }
 }
 
-/** The line under a saved mix: its lanes, and that it does not learn. */
+/** The line under a saved mix: its lanes, that it plays Comfy, and that it does not learn. */
 export function mixLine(m: ApiMix): string {
-  const lanes = m.lanes.map((l) => l.label).join(' · ');
-  return m.learn ? lanes : `${lanes} · not learned from`;
+  let line = m.lanes.map((l) => l.label).join(' · ');
+  if (mixMode(m) === 'comfy') line += ' · Comfy';
+  return m.learn ? line : `${line} · not learned from`;
 }
 
 /** The private badge's words: when it ends, at the listener's clock. */

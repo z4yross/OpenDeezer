@@ -391,6 +391,9 @@ export interface ApiMixSeed {
 
 export type MixLaneKind = 'flow' | 'profile' | 'seeds';
 
+/** Comfy: mostly what the listener knows. Discover: new music, minus what is kept already. */
+export type MixMode = 'comfy' | 'discover';
+
 export interface ApiMixLane {
   id?: string;
   kind: MixLaneKind;
@@ -408,6 +411,8 @@ export interface ApiMix {
   lanes: ApiMixLane[];
   /** false: plays are not reported to Deezer nor written to the history. */
   learn: boolean;
+  /** How familiar the mix plays (docs/flow-modes.md). Absent is 'discover' (older engines, older requests). */
+  mode?: MixMode;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -455,6 +460,8 @@ export interface ApiMixLaneStatus {
   added: number;
   /** Tracks waiting in the lane for the next refills. */
   waiting: number;
+  /** 0 (strict) to 3: how far the mode's rules gave way because the lane had too little. */
+  relax?: number;
   error?: string;
   /** RFC 3339: when the last fetch ended. */
   at?: string;
@@ -462,6 +469,8 @@ export interface ApiMixLaneStatus {
 
 export interface ApiMixPlaying {
   mixId: string;
+  /** The mode the lanes play in. Absent from older engines. */
+  mode?: MixMode;
   lanes: ApiMixLaneStatus[];
 }
 

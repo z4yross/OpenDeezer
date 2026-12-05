@@ -7,10 +7,14 @@
 import { useSyncExternalStore } from 'react';
 import { api, errorText } from '../api/client';
 import { isMock } from '../api/config';
-import type { ApiMix, ApiMixes, ApiPrivate, ApiSpotifyStatus } from '../api/types';
+import type { ApiMix, ApiMixes, ApiPrivate, ApiSpotifyStatus, MixMode } from '../api/types';
+import { ModeSender, mixMode, withMode } from '../data/mixes';
 import { openExternal } from '../desktop/shell';
 import { notify } from './notice';
 import { isDevice } from './role';
+
+/** The mode requests in flight, per mix (see ModeSender). */
+const modeSenders = new Map<string, ModeSender>();
 
 export interface MixesState {
   status: 'idle' | 'loading' | 'ready' | 'error';
@@ -106,6 +110,37 @@ export const mixes = {
       fail('The mix was not saved')(error);
       return null;
     }
+  },
+
+  /**
+   * Comfy or Discover for one saved mix (the Flow screen's switch). It shows at once; the engine saves it in the
+   * mix and, when the mix plays, refills the queue in that mode. A failure puts the old mode back.
+   */
+  setMode(mix: ApiMix, mode: MixMode): void {
+    const show = (to: MixMode) =>
+      set({ data: { ...state.data, mixes: (state.data.mixes ?? []).map((m) => (m.id === mix.id ? { ...m, mode: to } : m)) } });
+    if (isMock) {
+      show(mode);
+      return;
+    }
+    // One request at a time per mix, the latest click last; each sends the mix as it is now with that mode.
+    let sender = modeSenders.get(mix.id);
+    if (!sender?.pending) {
+      if (mixMode(mix) === mode) return;
+      sender = new ModeSender(
+        mixMode(mix),
+        (to) => {
+          const latest = (state.data.mixes ?? []).find((m) => m.id === mix.id) ?? mix;
+          return api.mixUpdate(mix.id, withMode(latest, to));
+        },
+        show,
+        fail('The mode was not changed'),
+      );
+      modeSenders.set(mix.id, sender);
+    }
+    void sender.set(mode).then(() => {
+      if (!modeSenders.get(mix.id)?.pending) mixes.reload();
+    });
   },
 
   async remove(id: string): Promise<boolean> {
