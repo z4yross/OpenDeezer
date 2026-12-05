@@ -429,18 +429,22 @@ type Settings struct {
 	MediaCacheMB int    `json:"mediaCacheMb"`
 	DownloadDir  string `json:"downloadDir"`
 	AudioDevice  string `json:"audioDevice"` // "" = system default
+	// LyricsFallback: lyrics are looked up on LRCLIB when Deezer has none or
+	// only unsynced ones (on by default).
+	LyricsFallback bool `json:"lyricsFallback"`
 }
 
 // SettingsPatch is the body of PATCH /api/settings; absent keys are untouched.
 type SettingsPatch struct {
-	Quality      *int    `json:"quality"`
-	ReplayGain   *bool   `json:"replayGain"`
-	Gapless      *bool   `json:"gapless"`
-	CrossfadeMS  *int    `json:"crossfadeMs"`
-	AdsDisabled  *bool   `json:"adsDisabled"`
-	MediaCacheMB *int    `json:"mediaCacheMb"`
-	DownloadDir  *string `json:"downloadDir"`
-	AudioDevice  *string `json:"audioDevice"`
+	Quality        *int    `json:"quality"`
+	ReplayGain     *bool   `json:"replayGain"`
+	Gapless        *bool   `json:"gapless"`
+	CrossfadeMS    *int    `json:"crossfadeMs"`
+	AdsDisabled    *bool   `json:"adsDisabled"`
+	MediaCacheMB   *int    `json:"mediaCacheMb"`
+	DownloadDir    *string `json:"downloadDir"`
+	AudioDevice    *string `json:"audioDevice"`
+	LyricsFallback *bool   `json:"lyricsFallback"`
 }
 
 // Limits enforced by SettingsPatch.Validate.

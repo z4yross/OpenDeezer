@@ -691,6 +691,66 @@ html[data-phone-fx~='grain'] .backdrop::after {
   margin-top: 18px;
 }
 
+/* Under the lyrics: the LRCLIB credit and the timing shift. It does not scroll with the lines. */
+.lyrics-foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 12px;
+  font-size: var(--fs-note);
+  color: var(--text-dim);
+}
+
+.lyrics-credit {
+  color: inherit;
+  text-decoration: none;
+}
+
+.lyrics-credit:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.lyrics-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.lyrics-sync button {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-chip);
+  background: var(--glass-chip);
+  color: var(--text-soft);
+  font-weight: 600;
+}
+
+.lyrics-sync button:disabled {
+  opacity: 0.4;
+}
+
+.lyrics-sync .lyrics-sync-reset {
+  background: none;
+  font-weight: 500;
+}
+
+.lyrics-sync output {
+  min-width: 8.5ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.app[data-bp='mobile'] .lyrics-sync button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
 .lyrics-sheet {
   display: flex;
   flex-direction: column;

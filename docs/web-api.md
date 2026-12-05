@@ -353,11 +353,30 @@ WebLoginStatus {
 | GET | `/api/podcasts/popular` | `{"podcasts":[Podcast]}`, Deezer's podcast chart (up to 50; `episodeCount` is 0 here) |
 | GET | `/api/podcasts/latest` | `{"episodes":[Episode]}`, the newest episodes of the followed shows, newest first (up to 20); episodes Deezer no longer serves are left out |
 | GET | `/api/podcasts/progress` | `{"progress":[{"episode":Episode,"positionMs":N,"played":bool}]}`, where the account stopped in each episode it started (up to 100 bookmarks read; those of episodes Deezer no longer serves are left out) |
-| GET | `/api/lyrics/{trackId}` | `{"plain":"...","synced":[{"timeMs","text"}],"isSynced":bool}` |
+| GET | `/api/lyrics/{trackId}` | `{"plain":"...","synced":[{"timeMs","text"}],"isSynced":bool,"source":"deezer"\|"lrclib"}` (see Lyrics below) |
 | GET | `/api/track/{id}` | `{"id","title","artist","album","coverUrl","durationMs"}` (the `track` of `NowPlaying`); `404 {"error":"no_such_track"}` |
 | GET | `/api/album/{id}/header` | `Header`; `404 {"error":"no_such_album"}` |
 | GET | `/api/playlist/{id}/header` | `Header`; `404 {"error":"no_such_playlist"}` |
 | GET | `/api/tracks/{id}/album-facts` | `AlbumFacts` of the track's album (below); never an error for an unknown track, only empty facts |
+
+**Lyrics.** Deezer is asked first. When it has no lyrics for the track, or
+only unsynced ones, and `lyricsFallback` is on (Settings, the default), the
+engine asks [LRCLIB](https://lrclib.net): `GET /api/get` with the track's
+title, main artist, album and length, then `GET /api/search` (title and
+artist) when that finds nothing. A candidate is used only when its length is
+within 2 s of the track's and its normalized title and artist match; an
+instrumental match means no lyrics. LRCLIB's synced lyrics (LRC, with
+repeated timestamps and an `[offset:]` tag honoured) win over Deezer's plain
+ones; LRCLIB's plain lyrics are used only when Deezer has none. `source`
+says which one answered (`"deezer"` or `"lrclib"`; older engines leave it
+out, read that as Deezer). Nothing else is sent to LRCLIB: no account, no
+user data; the User-Agent names the app and its repository. Answers, found
+or not, are cached on disk per track (`<config dir>/lyricscache`, found
+lyrics for 30 days, misses for 3, at most 2000 tracks); a lookup is bounded
+to a few seconds, and any LRCLIB failure (timeout, HTTP error) is not cached
+and leaves Deezer's answer, or its error, as it was. A track with no lyrics
+anywhere is still an error, as before. The TUI and the mobile binding use the
+same fallback and the same switch (`lyrics-lrclib.txt` in the config dir).
 
 ```jsonc
 Header {
@@ -1434,7 +1453,8 @@ Settings {
   "adsDisabled": false,   // free accounts: stop play reporting/ads (persisted)
   "mediaCacheMb": 0,      // 0..1048576; on-disk stream cache budget (persisted; applies at next launch)
   "downloadDir": "…",     // absolute path, stored cleaned; "" resets to the default (persisted)
-  "audioDevice": ""       // an id from /api/audio/devices; "" = system default
+  "audioDevice": "",      // an id from /api/audio/devices; "" = system default
+  "lyricsFallback": true  // look lyrics up on LRCLIB when Deezer has none or only unsynced ones (persisted; default on)
 }
 ```
 

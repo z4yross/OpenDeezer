@@ -80,6 +80,7 @@
  "Logged in · %s": "Connecté · %s",
  "Login failed: %s": "Échec de la connexion : %s",
  "Lyrics: %s": "Paroles : %s",
+ "Lyrics: LRCLIB": "Paroles : LRCLIB",
  "Mono downmix off": "Audio mono désactivé",
  "Mono downmix on": "Audio mono activé",
  "My Playlists": "Mes playlists",

@@ -283,3 +283,22 @@ func TestAmbientSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestLyricsFallbackDefaultsOn(t *testing.T) {
+	isolateConfigDir(t)
+	if !LoadLyricsFallback() {
+		t.Fatal("the LRCLIB fallback should be on when never set")
+	}
+	if err := SaveLyricsFallback(false); err != nil {
+		t.Fatal(err)
+	}
+	if LoadLyricsFallback() {
+		t.Fatal("saved off, read on")
+	}
+	if err := SaveLyricsFallback(true); err != nil {
+		t.Fatal(err)
+	}
+	if !LoadLyricsFallback() {
+		t.Fatal("saved on, read off")
+	}
+}

@@ -532,6 +532,23 @@ func LoadAdsDisabled() bool {
 	return v == "1" || strings.EqualFold(v, "on") || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes")
 }
 
+// LoadLyricsFallback reports whether lyrics may be looked up on LRCLIB when
+// Deezer has none or only unsynced ones (lyrics-lrclib.txt; on unless it
+// holds "0", "off", "false" or "no").
+func LoadLyricsFallback() bool {
+	v := strings.ToLower(readFile("lyrics-lrclib.txt"))
+	return v != "0" && v != "off" && v != "false" && v != "no"
+}
+
+// SaveLyricsFallback persists the LRCLIB lyrics fallback switch.
+func SaveLyricsFallback(on bool) error {
+	v := "0"
+	if on {
+		v = "1"
+	}
+	return writeFile("lyrics-lrclib.txt", v)
+}
+
 // LoadProfile returns the Deezer Family profile to enter after login, from
 // <config dir>/profile.txt: the user id the ARL signs in as (owner) and the
 // profile's user id. Both are empty when no profile is selected. The owner is

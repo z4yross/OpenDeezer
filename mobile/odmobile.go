@@ -34,6 +34,7 @@ import (
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/discovery"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/history"
 	odlog "github.com/Cycl0o0/OpenDeezer/v3/internal/log"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/lrclib"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/mediacache"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/queue"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/update"
@@ -619,8 +620,13 @@ func ArtistTop(id string) string {
 func ArtistProfile(id string) string {
 	return withClient(func(c *deezer.Client) (any, error) { return c.ArtistProfile(id) })
 }
+
+// Lyrics returns a track's lyrics: Deezer's, or LRCLIB's when Deezer has
+// none or only unsynced ones (Source says which).
 func Lyrics(id string) string {
-	return withClient(func(c *deezer.Client) (any, error) { return c.Lyrics(id) })
+	return withClient(func(c *deezer.Client) (any, error) {
+		return lrclib.Resolve(context.Background(), c, lrclib.IfEnabled(), id, nil)
+	})
 }
 
 func Search(q string) string {

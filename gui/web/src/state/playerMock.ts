@@ -80,7 +80,7 @@ export function startMockPlayer(): void {
     eq: eqOf('warm', true),
     format: streamFormat,
     sleep: sleepTimer,
-    settings: { quality: 2, qualities: [1, 2], gapless: true, replayGain: false, crossfade: 4, crossfadeMax: 10, downloadDir: 'D:\\Music\\OpenDeezer' },
+    settings: { quality: 2, qualities: [1, 2], gapless: true, replayGain: false, crossfade: 4, crossfadeMax: 10, downloadDir: 'D:\\Music\\OpenDeezer', lyricsFallback: true },
   });
 }
 

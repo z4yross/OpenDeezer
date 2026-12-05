@@ -7,6 +7,7 @@ import (
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/audio"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/i18n"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/lrclib"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/version"
 
 	"github.com/charmbracelet/lipgloss"
@@ -406,6 +407,9 @@ func (m *Model) lyricsView(bodyRows int) string {
 		return padTo([]string{header, "", dim.Render(i18n.T("(loading lyrics…)"))}, bodyRows)
 	}
 	rows := max(3, bodyRows-2)
+	if m.lyrics.Source == lrclib.SourceLRCLIB {
+		header += dim.Render(" · " + i18n.T("Lyrics: LRCLIB")) // credit the source
+	}
 
 	if m.lyrics.IsSynced() {
 		active := 0

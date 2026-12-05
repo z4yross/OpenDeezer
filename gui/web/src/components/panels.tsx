@@ -11,6 +11,7 @@ import { Link } from '../router';
 import { player, useCurrentTrack, useEqPreset, useOutput, useOutputMode, usePlayer } from '../state/player';
 import { useControlled } from '../state/connect';
 import { useShowsLyrics } from '../state/lyricsOnScreen';
+import { OFFSET_MAX, lyricsPosition, offsetLabel, setOffset, stepOffset, useLyricsOffset } from '../state/lyricsOffset';
 import { shiftFor } from '../state/reorder';
 import { useIsDevice } from '../state/session';
 import { titleParts } from '../data/titleParts';
@@ -188,15 +189,15 @@ export function QueueList() {
 /** Several views show the same lyrics at once; they share one request per track. */
 const lyricsInFlight = new Map<string, Load<LyricsData>>();
 
-function loadLyrics(trackId: string, signal: AbortSignal): Load<LyricsData> {
-  const known = lyricsInFlight.get(trackId);
+function loadLyrics(trackId: string, key: string, signal: AbortSignal): Load<LyricsData> {
+  const known = lyricsInFlight.get(key);
   if (known) return known;
   // The shared request must outlive whichever view asked first, so it does not take that view's signal.
   void signal;
   const job = source.lyrics(trackId, new AbortController().signal);
   if (job instanceof Promise) {
-    lyricsInFlight.set(trackId, job);
-    const forget = () => lyricsInFlight.delete(trackId);
+    lyricsInFlight.set(key, job);
+    const forget = () => lyricsInFlight.delete(key);
     job.then(() => window.setTimeout(forget, 60_000), forget);
   }
   return job;
@@ -205,8 +206,11 @@ function loadLyrics(trackId: string, signal: AbortSignal): Load<LyricsData> {
 /** Lyrics of the playing track. Nothing is asked for while nothing plays, or for a podcast episode. */
 export function useLyrics(): Resource<LyricsData> {
   const track = useCurrentTrack();
+  // Part of the key: turning the LRCLIB fallback on or off asks again instead of showing the old answer.
+  const fallback = usePlayer((s) => s.settings.lyricsFallback);
   const wanted = track.id !== '' && track.kind !== 'episode';
-  return useResource(wanted ? `lyrics:${track.id}` : null, (signal) => loadLyrics(track.id, signal));
+  const key = `lyrics:${track.id}:${fallback ? 'lrclib' : 'deezer'}`;
+  return useResource(wanted ? key : null, (signal) => loadLyrics(track.id, key, signal));
 }
 
 /** "Synced", "Lyrics" (untimed) or `none`. */
@@ -228,8 +232,59 @@ function activeLine(lines: LyricLine[], position: number): number {
   return active;
 }
 
+/** The sung line, with the listener's timing shift for this track applied (see state/lyricsOffset). */
 function useActiveLine(lines: LyricLine[] | null | undefined): number {
-  return usePlayer((s) => (lines ? Math.max(0, activeLine(lines, s.position)) : -1));
+  const offset = useLyricsOffset(useCurrentTrack().id);
+  return usePlayer((s) => (lines ? Math.max(0, activeLine(lines, lyricsPosition(s.position, offset))) : -1));
+}
+
+/**
+ * Under the lyrics: the LRCLIB credit when they come from there, and for synced lyrics the timing shift
+ * (earlier / later by 0.1 s, back to on time). The shift is kept per track.
+ */
+function LyricsFoot({ data }: { data: LyricsData | undefined }) {
+  const trackId = useCurrentTrack().id;
+  const offset = useLyricsOffset(trackId);
+  const synced = (data?.lines?.length ?? 0) > 0;
+  const credit = data?.source === 'lrclib' && (synced || Boolean(data.plain));
+  if (!credit && !synced) return null;
+  return (
+    <div className="lyrics-foot">
+      {credit && (
+        <a className="lyrics-credit" href="https://lrclib.net" target="_blank" rel="noreferrer">
+          Lyrics: LRCLIB
+        </a>
+      )}
+      {synced && (
+        <div className="lyrics-sync" role="group" aria-label="Lyrics timing">
+          <button
+            type="button"
+            aria-label="Show lyrics 0.1 seconds earlier"
+            title="Earlier"
+            disabled={offset <= -OFFSET_MAX}
+            onClick={() => setOffset(trackId, stepOffset(offset, -1))}
+          >
+            <span aria-hidden="true">−</span>
+          </button>
+          <output aria-live="polite">{offsetLabel(offset)}</output>
+          <button
+            type="button"
+            aria-label="Show lyrics 0.1 seconds later"
+            title="Later"
+            disabled={offset >= OFFSET_MAX}
+            onClick={() => setOffset(trackId, stepOffset(offset, 1))}
+          >
+            <span aria-hidden="true">+</span>
+          </button>
+          {offset !== 0 && (
+            <button type="button" className="lyrics-sync-reset" aria-label="Reset lyrics timing" onClick={() => setOffset(trackId, 0)}>
+              Reset
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function useCurrentLyric(): { previous?: string; current?: string; next?: string; has: boolean } {
@@ -278,9 +333,12 @@ export function LyricsView({ className }: { className?: string }) {
   }
 
   return (
-    <div className={`lyrics${className ? ` ${className}` : ''}`} ref={scroller}>
-      {body}
-    </div>
+    <>
+      <div className={`lyrics${className ? ` ${className}` : ''}`} ref={scroller}>
+        {body}
+      </div>
+      {track.id !== '' && lyrics.status === 'ready' && <LyricsFoot data={lyrics.data} />}
+    </>
   );
 }
 

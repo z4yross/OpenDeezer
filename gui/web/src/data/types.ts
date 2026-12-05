@@ -234,4 +234,6 @@ export interface SoundSettings {
   crossfade: number;
   crossfadeMax: number;
   downloadDir: string;
+  /** Lyrics from LRCLIB when Deezer has none or only unsynced ones. */
+  lyricsFallback: boolean;
 }
