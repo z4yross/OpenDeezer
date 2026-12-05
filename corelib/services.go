@@ -914,12 +914,12 @@ func engineCommands() control.Commands {
 		Stop: func() { withPlayerNotify(func(p *audio.Player) { noteTrackTransition(p); p.Stop() }) },
 		Restart: func() {
 			if !engineSeekPending(0) {
-				withPlayerNotify(func(p *audio.Player) { p.SeekMS(0) })
+				withPlayerNotify(func(p *audio.Player) { seekPlayer(p, 0) })
 			}
 		},
 		Seek: func(ms int64) {
 			if !engineSeekPending(ms) {
-				withPlayerNotify(func(p *audio.Player) { p.SeekMS(ms) })
+				withPlayerNotify(func(p *audio.Player) { seekPlayer(p, ms) })
 			}
 		},
 		SetVolume:    func(v float64) { withPlayerNotify(func(p *audio.Player) { p.SetVolume(v) }) },
@@ -1642,10 +1642,22 @@ func listenEntry(prev deezer.Track, kind string, playedMS int64) (history.Entry,
 var listenPrivate = func(deezer.Track) bool { return false }
 
 // listenFeedback hears every play recordListen keeps on the record, even one
-// too short for the history (a skip is feedback too). The web build sets it
-// (webapp_flowtaste.go): it feeds the Comfy and Discover modes. It runs on
-// recordListen's own goroutine.
-var listenFeedback = func(t deezer.Track, kind string, playedMS int64) {}
+// too short for the history (a skip is feedback too), with the position it
+// stopped at. The web build sets it (webapp_flowtaste.go): it feeds the Comfy
+// and Discover modes. It runs on the caller's goroutine, before the next
+// track starts, and must not block.
+var listenFeedback = func(t deezer.Track, kind string, positionMS int64) {}
+
+// noteSeek hears every seek of the playing track (from, to), so the feedback
+// counts the audio heard rather than the position reached. Set by the web
+// build; it must not block.
+var noteSeek = func(fromMS, toMS int64) {}
+
+// seekPlayer is a listener's seek of the playing track: noted, then done.
+func seekPlayer(p *audio.Player, ms int64) {
+	noteSeek(p.PositionMS(), ms)
+	p.SeekMS(ms)
+}
 
 // recordListen appends the outgoing track to the local listening history,
 // tagged with its media kind so replay can route (song -> DZPlay, episode ->
@@ -1656,10 +1668,11 @@ func recordListen(prev deezer.Track, kind string, playedMS int64) {
 		return // private mode, or a mix that does not learn (webapp_private.go)
 	}
 	if prev.ID != "" {
-		if prev.DurationMS > 0 && playedMS > prev.DurationMS {
-			playedMS = prev.DurationMS
+		pos := playedMS
+		if prev.DurationMS > 0 && pos > prev.DurationMS {
+			pos = prev.DurationMS
 		}
-		go listenFeedback(prev, kind, playedMS)
+		listenFeedback(prev, kind, pos)
 	}
 	e, ok := listenEntry(prev, kind, playedMS)
 	if !ok {

@@ -477,7 +477,7 @@ func shellCommand(name string, arg int64) bool {
 			arg = 0
 		}
 		if !engineSeekPending(arg) {
-			withPlayerNotify(func(p *audio.Player) { p.SeekMS(arg) })
+			withPlayerNotify(func(p *audio.Player) { seekPlayer(p, arg) })
 		}
 	// From the media session while it shows another device's player
 	// (shellNowPlaying.Remote): to that device. A resume there plays the

@@ -131,9 +131,9 @@ type lanesRun struct {
 	downTill map[string]time.Time // lane id -> set aside until
 	pending  map[string]bool      // lane id -> a fetch is in flight
 	stale    int
-	status   map[string]laneStatus // lane id -> its last fetch
-	logged   map[string]laneStatus // lane id -> the last result logged
-	levels   map[string]int        // lane id -> relaxation level (docs/flow-modes.md)
+	status   map[string]laneStatus    // lane id -> its last fetch
+	logged   map[string]laneStatus    // lane id -> the last result logged
+	relax    map[string]flowmix.Relax // lane id -> its relaxation (docs/flow-modes.md)
 }
 
 // laneStatus is the result of a lane's last fetch.
@@ -290,8 +290,13 @@ func laneProfilesCheck(c *deezer.Client, st *flowmix.Store, m flowmix.Mix) error
 // lanesStart resets the lanes for a mix about to play. It fetches nothing.
 func lanesStart(c *deezer.Client, mixID string) error {
 	lanesMu.Lock()
-	defer lanesMu.Unlock()
-	return lanesResetLocked(c, mixID)
+	err := lanesResetLocked(c, mixID)
+	m := lanes.mix
+	lanesMu.Unlock()
+	if err == nil {
+		tasteWarm(c, m) // in the background: the first refill does not wait
+	}
+	return err
 }
 
 func lanesResetLocked(c *deezer.Client, mixID string) error {
@@ -314,7 +319,7 @@ func lanesResetLocked(c *deezer.Client, mixID string) error {
 		pending:  map[string]bool{},
 		status:   map[string]laneStatus{},
 		logged:   map[string]laneStatus{},
-		levels:   map[string]int{},
+		relax:    map[string]flowmix.Relax{},
 	}
 	return nil
 }
@@ -360,6 +365,9 @@ type laneJob struct {
 // may have been edited meanwhile). Callers hold lanesMu.
 func lanesApplyLocked(j *laneJob, now time.Time) {
 	delete(lanes.pending, j.lane.ID)
+	if j.mode != lanes.mix.EffectiveMode() {
+		return // chosen for the other mode (the run was synced meanwhile)
+	}
 	at := -1
 	for i, l := range lanes.mix.Lanes {
 		if l.ID == j.lane.ID {
@@ -379,9 +387,9 @@ func lanesApplyLocked(j *laneJob, now time.Time) {
 		j.ts[k].Lane = label
 	}
 	added := lanes.mixer.Feed(at, j.ts)
-	if j.mode == lanes.mix.EffectiveMode() {
-		lanes.levels[j.lane.ID] = flowmix.NextLevel(j.level, added)
-	}
+	r := lanes.relax[j.lane.ID]
+	r.Level = j.level // a fresh lane's level is the job's to decide
+	lanes.relax[j.lane.ID] = r.Next(added)
 	st := laneStatus{state: webapi.LaneOK, fetched: j.fetched, kept: len(j.ts), added: added, at: now}
 	switch {
 	case j.fetched == 0:
@@ -431,12 +439,18 @@ func lanesSyncLocked(c *deezer.Client, mixID string) error {
 	if err := laneProfilesCheck(c, st, m); err != nil {
 		return err
 	}
-	if !sameLanes(lanes.mix, m) || m.EffectiveMode() != lanes.mix.EffectiveMode() {
-		// Another mode starts the lanes over: what they hold was chosen for
-		// the other one.
+	if m.EffectiveMode() != lanes.mix.EffectiveMode() {
+		// Another mode starts the run over: what the lanes hold, and every
+		// fetch in flight (a new generation drops their results, here and in
+		// lanesNext), was chosen for the other one.
+		lanesGen++
+		lanes.gen = lanesGen
+		lanes.pending = map[string]bool{}
 		lanes.mixer = flowmix.NewMixer(laneWeights(m))
-		lanes.levels = map[string]int{}
+		lanes.relax = map[string]flowmix.Relax{}
 		lanes.stale = 0
+	} else if !sameLanes(lanes.mix, m) {
+		lanes.mixer = flowmix.NewMixer(laneWeights(m))
 	} else {
 		lanes.mixer.SetWeights(laneWeights(m))
 	}
@@ -474,16 +488,16 @@ func lanesNext(c *deezer.Client, mixID string) ([]deezer.Track, error) {
 			warming = true
 		}
 	}
-	if lanes.levels == nil {
-		lanes.levels = map[string]int{}
+	if lanes.relax == nil {
+		lanes.relax = map[string]flowmix.Relax{}
 	}
 	plan := func(i int) *laneJob {
 		l := lanes.mix.Lanes[i]
 		step := lanes.steps[l.ID]
 		lanes.steps[l.ID] = step + 1
 		lanes.pending[l.ID] = true
-		level, known := lanes.levels[l.ID]
-		return &laneJob{lane: l, step: step, mode: lanes.mix.EffectiveMode(), level: level, fresh: !known}
+		r, known := lanes.relax[l.ID]
+		return &laneJob{lane: l, step: step, mode: lanes.mix.EffectiveMode(), level: r.Level, fresh: !known}
 	}
 	var now1 *laneJob
 	var later []*laneJob
@@ -537,7 +551,7 @@ func lanesNext(c *deezer.Client, mixID string) ([]deezer.Track, error) {
 			lanes.stale = 0
 			// Nothing left to hand out: every lane relaxes all the way.
 			for _, l := range lanes.mix.Lanes {
-				lanes.levels[l.ID] = flowmix.MaxLevel
+				lanes.relax[l.ID] = flowmix.Relax{Level: flowmix.MaxLevel}
 			}
 		}
 		return nil, nil
@@ -609,7 +623,7 @@ func lanesPlaying() *webapi.MixPlaying {
 	}
 	for i, l := range lanes.mix.Lanes {
 		w := webapi.MixLaneStatus{
-			ID: l.ID, Label: l.Label, State: webapi.LaneIdle, Waiting: lanes.mixer.Buffered(i), Relax: lanes.levels[l.ID],
+			ID: l.ID, Label: l.Label, State: webapi.LaneIdle, Waiting: lanes.mixer.Buffered(i), Relax: lanes.relax[l.ID].Level,
 		}
 		if st, ok := lanes.status[l.ID]; ok {
 			w.State, w.Fetched, w.Kept, w.Added, w.Error = st.state, st.fetched, st.kept, st.added, st.err
@@ -795,33 +809,75 @@ func (e *webEngine) MixUpdate(id string, w webapi.Mix) (webapi.Mix, error) {
 	if before.EffectiveMode() != saved.EffectiveMode() {
 		odlog.Info("flow mix: %q now plays %s", saved.Name, saved.EffectiveMode())
 		tasteWarm(c, saved)
-		lanesDropUpcoming(id)
+		lanesModeSwitched(c, id)
 	}
 	notifyWebState()
 	return mixToWire(saved), nil
 }
 
-// lanesDropUpcoming takes out of the queue the upcoming rows the mix with
-// that id handed out, when the queue plays it: its mode changed, so they were
-// chosen by the other one. The next row stays (it may be preloaded already),
-// and so do rows the listener added. The refiller then fills the queue in the
-// new mode. Nothing happens while playback is on another device.
-func lanesDropUpcoming(mixID string) (removed int) {
+var (
+	// lanesSwitchMu guards lanesSwitched: the mixes whose mode changed and
+	// whose upcoming rows the refiller has still to drop.
+	lanesSwitchMu sync.Mutex
+	lanesSwitched = map[string]bool{}
+)
+
+// lanesModeSwitched follows a change of a mix's mode. If its run is the
+// current one, the run starts over at once (a new generation: fetches in
+// flight for the old mode are dropped, and a refill waiting on one returns
+// nothing). Its upcoming queue rows are dropped by the refiller
+// (lanesDropSwitched), under endlessMu: a refill of the old mode that is
+// already appending finishes first, and its rows go too. Nothing here waits
+// for a fetch or for the refiller.
+func lanesModeSwitched(c *deezer.Client, mixID string) {
+	lanesMu.Lock()
+	if lanes.c == c && lanes.mixID == mixID && lanes.mixer != nil {
+		if err := lanesSyncLocked(c, mixID); err != nil {
+			odlog.Debug("flow mix: mode switch: %v", err)
+		}
+	}
+	lanesMu.Unlock()
+	lanesSwitchMu.Lock()
+	lanesSwitched[mixID] = true
+	lanesSwitchMu.Unlock()
+	kickEndless()
+}
+
+// lanesDropSwitched runs at the start of every refill, under endlessMu: when
+// the queue plays a mix whose mode changed, it takes out the upcoming rows
+// that mix handed out. The row the queue goes to next stays (it may be
+// preloaded already; under shuffle nothing is), and so do rows the listener
+// added. Nothing happens while playback is on another device (the flag waits).
+func lanesDropSwitched() (removed int) {
+	lanesSwitchMu.Lock()
+	if len(lanesSwitched) == 0 {
+		lanesSwitchMu.Unlock()
+		return 0
+	}
+	lanesSwitchMu.Unlock()
 	if routedRemote() != nil {
 		return 0
 	}
 	queueMu.Lock()
-	if engineQ.Source() == (queue.Source{Kind: queue.SourceFlowLanes, ID: mixID}) {
-		for i := engineQ.Len() - 1; i > engineQ.Index()+1 && i >= 0; i-- {
-			if engineQ.Tracks()[i].Lane != "" && engineQ.Remove(i) {
+	src := engineQ.Source()
+	lanesSwitchMu.Lock()
+	switched := src.Kind == queue.SourceFlowLanes && lanesSwitched[src.ID]
+	lanesSwitched = map[string]bool{} // another mix's switch has nothing left to drop
+	lanesSwitchMu.Unlock()
+	if switched {
+		keep := ""
+		if next, ok := engineQ.PeekNext(); ok {
+			keep = next.ID
+		}
+		for i := engineQ.Len() - 1; i > engineQ.Index() && i >= 0; i-- {
+			if t := engineQ.Tracks()[i]; t.Lane != "" && t.ID != keep && engineQ.Remove(i) {
 				removed++
 			}
 		}
 	}
 	queueMu.Unlock()
 	if removed > 0 {
-		clearEnginePreload()
-		kickEndless()
+		notifyControlState()
 	}
 	return removed
 }

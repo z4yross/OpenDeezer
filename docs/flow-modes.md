@@ -98,24 +98,45 @@ tracks) for the "known core" below.
   which may include followed ones and the Loved tracks playlist; both are
   explicit choices of the listener, and the per-artist cap keeps a double
   count small.
-- Bounded: at most 8000 artists and 20000 tracks scored, 5000 Kept tracks
-  indexed, 400 adjacent artists.
-- One build at a time per user; a failed build is retried after a minute at
-  the earliest. Comfy waits for a first build (up to 20 s); Discover never
-  waits (until the first build ends it plays without the taste filters, as
-  before).
+- Bounded: at most 8000 artists and 20000 tracks scored, 400 adjacent
+  artists. Every Kept id is indexed (up to 100 000, far above any real
+  library), so Discover leaves every Kept track out and un-Keep always
+  works; only the tracks kept whole for the known core stop at 5000.
+- A Keep made while a rebuild runs is applied again on top of the rebuilt
+  taste (the rebuild may have read the Kept list before it), and the patched
+  taste is saved.
+- The file stores a signature of the seeds it was built with: a taste read
+  back after the seeds were edited while the app was closed is rebuilt. Seed
+  edits are built in once they have stayed the same for 30 s (an editing
+  session is one rebuild).
+- One build at a time per user, its requests paced (150 ms apart); a failed
+  build is retried after a minute at the earliest.
+- **Nothing ever waits for a taste**: not `POST /api/player/play`, not the
+  refiller. A build runs in the background (started when a mix is switched
+  to Comfy, created as Comfy, or played) and later refills use it once
+  ready. Until then Discover plays without the taste filters, and a Comfy
+  flow/profile lane plays its Flow as sent, 3 tracks a fetch (enough to keep
+  playing, not a stock of unknown tracks that would outlive the wait).
 
 ## 2. Implicit feedback (from now on)
 
-Every song that stops playing (natural end, skip, another pick) is reported
-to a small local store, `<config dir>/flowfeedback-<user id>.json`, unless it
-is off the record (private mode, a mix that does not learn): the same rule as
-the listening history.
+Every song played **from Flow or a mix** (the queue's source when it
+started) that stops playing (natural end, skip, another pick) is reported to
+a small local store, `<config dir>/flowfeedback-<user id>.json`, unless it is
+off the record (private mode, a mix that does not learn): the same rule as
+the listening history. Albums, playlists and searches say nothing of the
+modes and are not recorded.
 
-| Play | Event |
+What counts is the audio **heard**, not the position reached: every seek
+closes a stretch of listening (`noteSeek`), and the total is never more than
+the time since the song started. A seek to the end then Next is a skip, not a
+complete play.
+
+| Heard | Event |
 | --- | --- |
-| stopped before 30 s | skip: −1 |
-| reached 80% of its length (4 min when the length is unknown) | complete: +1 |
+| under 2 s (a double tap on Next) | nothing at all |
+| under 30 s | skip: −1 |
+| 80% of its length (4 min when the length is unknown) | complete: +1 |
 | anything between | neutral (only its play time is kept) |
 
 - Scores are kept per track and per artist, with **exponential decay**,
@@ -147,7 +168,9 @@ file is never read.
   at or above the lane's threshold. Up to **3 Flow pages** are fetched per
   refill while fewer than 6 tracks passed. Then a **known core** from the
   lane's vibe: Kept tracks (at most 2 per artist, 4 in all) of the familiar
-  artists that appeared in what the lane's Flow just sent. Finally adjacent
+  artists that appeared in what the lane's Flow just sent, starting further
+  along each artist's Kept tracks on every fetch, so the core moves on even
+  before what it handed out has played. Finally adjacent
   tracks (artists in the adjacent set) up to the adjacent share of what was
   kept: 15% by default.
 - Ranking inside a batch: familiarity + feedback, highest first.
@@ -185,21 +208,27 @@ Each lane has a **relaxation level** 0..3, kept for the run:
 | --- | --- | --- | --- | --- |
 | 0 | 0.45 | 15% | 72 h | very familiar capped at 20%, Kept out |
 | 1 | 0.30 | 20% | 72 h | no cap on very familiar |
-| 2 | 0.15 | 25% | 24 h | Kept tracks allowed back |
-| 3 | any known (> 0) | 30% | 6 h | as 2 |
+| 2 | 0.15 | 25% | 48 h | as 1 |
+| 3 | any known (> 0) | 30% | 24 h | Kept tracks allowed back |
 
 - A fetch of a lane that adds fewer than 3 new tracks to it raises its level
-  by one; one that adds 12 or more lowers it by one. `Mixes.playing` reports
-  each lane's level as `relax`.
+  by one. One that adds 6 or more (half a full fetch: a Flow page and a Comfy
+  seeds fetch bring about 12) lowers it by one, and so do 3 fetches in a row
+  that add at least 3: a lane that is doing fine goes back to the strict
+  rules. `Mixes.playing` reports each lane's level as `relax`.
+- Even fully relaxed, a lane never replays a song heard in the last 24 h,
+  and Discover only lets Kept tracks back when the lane is fully relaxed
+  (dry fetch after fetch, or the whole mix dry).
 - At level 2 and up, a Comfy flow/profile lane that still has too little
   takes up to 4 Kept tracks of any artist (the known core without the vibe),
   so a Comfy mix never runs dry while the listener keeps anything at all.
 - When the whole mix hands nothing out for 3 refills in a row, every lane
   goes to level 3 and the mixer forgets what it handed out (as before).
 - A taste with fewer than 10 familiar artists (a new account) starts every
-  Comfy flow/profile lane at level 3; a taste with no signal at all (or none
-  built within 20 s) lets a Comfy flow/profile lane play its Flow as sent,
-  minus skipped and cooled-down tracks, since nothing better can be known.
+  Comfy flow/profile lane at level 3 (from which it tightens as its fetches
+  go well); a taste with no signal at all, or none built yet, lets a Comfy
+  flow/profile lane play its Flow as sent, 3 tracks a fetch, minus skipped
+  and cooled-down tracks, since nothing better can be known.
 - Nothing ever stops the mix: a lane that keeps nothing rests as before (the
   mixer's dry rule) and the other lanes play.
 
@@ -208,10 +237,21 @@ Each lane has a **relaxation level** 0..3, kept for the run:
 - `PUT /api/mixes/{id}` with `"mode"` changes it (the UI sends the whole mix,
   as for any edit). A `PUT` without `mode` keeps the stored mode, so older
   clients that do not know modes never flip a Comfy mix back.
-- When the mix that plays changes mode, its run starts over (new mixer, lanes
-  back to level 0) and the upcoming queue rows that came from the mix are
-  dropped, except the next one (it may be preloaded already). Rows the
-  listener added stay. The refiller then fills the queue in the new mode.
+- When the mix that plays changes mode, its run starts over at once, without
+  waiting for anything: a new generation (fetches in flight for the old mode
+  are dropped when they land, and a refill waiting on one hands out
+  nothing), a new mixer, lanes back to level 0.
+- Its upcoming queue rows are dropped by the refiller at the start of its
+  next pass, under the refiller's lock: a refill of the old mode that was
+  already appending finishes first, and its rows go too. The row the queue
+  goes to next stays (the one `PeekNext` names, which may be preloaded; under
+  shuffle nothing is preloaded and no row is kept), and the preload is left
+  alone. Rows the listener added stay. The same pass then fills the queue in
+  the new mode.
+- The UI sends one mode request at a time per mix, the latest click last; a
+  failed request puts back the engine's mode only if no later click changed
+  the wish. The switch finds the playing mix by the queue's source id, never
+  by name.
 
 ## 7. Constants
 

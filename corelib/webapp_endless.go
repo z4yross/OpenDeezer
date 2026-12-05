@@ -205,6 +205,9 @@ type endlessOutcome struct {
 func endlessRefill(requested bool) endlessOutcome {
 	endlessMu.Lock()
 	defer endlessMu.Unlock()
+	// A mix that changed mode drops the rows it handed out in the other one
+	// (webapp_flowlanes.go); under endlessMu, so no refill is mid-append.
+	lanesDropSwitched()
 
 	c := curClient()
 	queueMu.Lock()

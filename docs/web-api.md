@@ -1074,12 +1074,16 @@ MixLaneStatus {
   saved albums, playlists, the mixes' seeds and long-term top tracks; never
   the recent history), about 15% artists related to favorites, nothing
   unknown; its seeds lanes play the seeds' own top tracks instead of radios.
-  Skips (under 30 s) and complete plays (80%) recorded from now on nudge
-  both. A lane that finds too little relaxes its rules step by step rather
-  than stop. A value other than `comfy` or `discover` is `400`. Changing
-  the mode of the mix that plays restarts its lanes in the new mode and drops
-  its upcoming rows except the next one (rows the listener added stay); the
-  refills then follow the new mode. The UI's switch sends the whole mix with
+  Skips (under 30 s heard) and complete plays (80% heard) of songs played
+  from Flow or a mix, recorded from now on, nudge both; plays under 2 s
+  count for nothing. A lane that finds too little relaxes its rules step by
+  step rather than stop, and tightens back once it does well. A value other
+  than `comfy` or `discover` is `400`. Changing the mode of the mix that
+  plays restarts its lanes in the new mode at once (fetches in flight for the
+  old mode are dropped) and the next refill drops its upcoming rows except
+  the one the queue goes to next (rows the listener added stay); the refills
+  then follow the new mode. No request waits for the taste the modes use: it
+  is built in the background. The UI's switch sends the whole mix with
   `PUT`. A `PUT` without `mode` (a client that does not know modes) keeps
   the mix's stored mode.
 - **Edits** apply to a mix that is playing from its next refill. Deleting it

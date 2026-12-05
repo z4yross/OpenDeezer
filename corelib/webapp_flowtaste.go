@@ -6,20 +6,24 @@ package main
 //
 // This file holds what the modes need from the engine:
 //   - the taste of each user (flowmix.Taste): the session's, and each Family
-//     profile's that a profile lane plays. Built from durable signals read
-//     from Deezer (tasteSignals), cached in memory and on disk
-//     (<config dir>/flowtaste-<user id>.json), rebuilt in the background when
-//     older than flowmix.TasteMaxAge or when the mixes' seeds change, and
-//     patched at once on a Keep / un-Keep (tasteKept);
+//     profile's that a profile lane plays. Built in the background from
+//     durable signals read from Deezer (tasteSignals), cached in memory and on
+//     disk (<config dir>/flowtaste-<user id>.json), rebuilt when older than
+//     flowmix.TasteMaxAge or when the mixes' seeds changed (and then stayed so
+//     for tasteSeedSettle), and patched at once on a Keep / un-Keep
+//     (tasteKept), patches that survive a rebuild running meanwhile. Nothing
+//     ever waits for a taste: a lane uses what is known, and a Comfy
+//     flow/profile lane without one plays as sent until it is ready;
 //   - the implicit feedback (flowmix.Feedback, <config dir>/flowfeedback-<user
-//     id>.json): every song that stops playing, unless it is off the record,
-//     through listenFeedback (services.go);
+//     id>.json): songs played from Flow or a mix, unless off the record, as
+//     audio actually heard (seeks left out), through listenFeedback and
+//     noteSeek (services.go);
 //   - fetching a lane in a mode (laneJob.run): Discover filters what the lane
 //     sends; Comfy filters a flow/profile lane's Flow (more pages when short,
 //     plus the known core) and plays a seeds lane from the seeds' own top
 //     tracks instead of radios.
 //
-// No lock of this file is held while Deezer is asked.
+// No lock of this file is held while Deezer is asked or a file is read.
 
 import (
 	"path/filepath"
@@ -32,17 +36,25 @@ import (
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/flowmix"
 	odlog "github.com/Cycl0o0/OpenDeezer/v3/internal/log"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/queue"
 )
 
 const (
-	// tasteWait bounds how long a Comfy lane waits for a first taste.
-	tasteWait = 20 * time.Second
 	// tastePlaylists, tastePlaylistTracks bound the playlists read.
 	tastePlaylists      = 10
 	tastePlaylistTracks = 300
-	// laneTopTTL, laneTopMax: the artists' top tracks cached for Comfy seeds.
-	laneTopTTL = 6 * time.Hour
-	laneTopMax = 300
+	// tasteSeedSettle: seeds edited are only built into the taste once they
+	// stayed the same this long (an editing session is one rebuild).
+	tasteSeedSettle = 30 * time.Second
+	// tasteRetry: a failed build is not tried again before.
+	tasteRetry = time.Minute
+	// tastePatchMax bounds the Keep patches remembered for a rebuild.
+	tastePatchMax = 500
+	// laneTopTTL, laneTopMax: the artists' top tracks cached for Comfy seeds;
+	// a failed lookup is remembered for laneTopFailTTL.
+	laneTopTTL     = 6 * time.Hour
+	laneTopFailTTL = 10 * time.Minute
+	laneTopMax     = 300
 	// laneTrackMax: seed tracks looked up, cached.
 	laneTrackMax = 500
 )
@@ -54,9 +66,14 @@ var (
 	tasteSignals = loadTasteSignals
 	// tasteRelated lists an artist's related artists (the adjacent set).
 	tasteRelated = func(c *deezer.Client, id string) ([]deezer.Artist, error) { return c.ArtistRelated(id) }
+	// tastePace separates the requests of a build, so a build does not burst
+	// against Deezer (tests set 0).
+	tastePace = 150 * time.Millisecond
 	// laneArtistTop, laneTrack: a Comfy seeds lane's sources (tests).
 	laneArtistTop = func(c *deezer.Client, id string) ([]deezer.Track, error) { return c.ArtistTop(id) }
 	laneTrack     = func(c *deezer.Client, id string) (deezer.Track, error) { return c.Track(id) }
+	// feedbackNow is the feedback's wall clock (tests).
+	feedbackNow = time.Now
 
 	tasteMu    sync.Mutex
 	tasteSlots = map[string]*tasteSlot{} // by user id
@@ -66,37 +83,112 @@ var (
 	feedbackMu    sync.Mutex
 	feedbackStore = map[string]*flowmix.Feedback{} // by file path (or "memory|uid")
 
+	// listenStamp is the playing song as the feedback sees it: whether it
+	// plays from Flow or a mix, and how much of it was heard before the last
+	// seek (see noteSeek).
+	listenStamp struct {
+		sync.Mutex
+		id       string
+		flow     bool
+		started  time.Time
+		segStart int64 // position where the current stretch of listening began
+		heard    int64 // ms heard before it
+	}
+
 	laneTopMu  sync.Mutex
 	laneTops   = map[string]laneTopEntry{}
 	laneTracks = map[string]deezer.Track{}
 )
 
 type laneTopEntry struct {
-	ts []deezer.Track
-	at time.Time
+	ts     []deezer.Track
+	at     time.Time
+	failed bool
 }
 
 // tasteSlot is the taste of one user and its build.
 type tasteSlot struct {
-	taste    *flowmix.Taste
-	loaded   bool          // the disk cache was read
-	done     chan struct{} // non-nil while a build runs; closed when it ends
-	seeds    string        // the seeds the taste was built with (session only)
-	lastFail time.Time
+	taste   *flowmix.Taste
+	loading bool          // the disk cache is being read (once)
+	loaded  bool          // it was
+	done    chan struct{} // non-nil while a build runs; closed when it ends
+	// The seeds signature seen differing from the taste's, and since when.
+	pendingSeeds string
+	pendingAt    time.Time
+	lastFail     time.Time
+	// patches are the Keeps since the oldest build still running: a build
+	// that read the Kept list before them would undo them.
+	patches []keptPatch
+}
+
+type keptPatch struct {
+	t  deezer.Track
+	on bool
+	at time.Time
 }
 
 func init() {
-	// recordListen (services.go) reports every song that stops playing.
-	listenFeedback = func(t deezer.Track, kind string, playedMS int64) {
-		if kind != "" || t.ID == "" {
-			return // episodes are not music taste
-		}
-		if c := curClient(); c != nil {
-			if fb := feedbackFor(c); fb != nil {
-				fb.Record(t, playedMS)
-			}
-		}
+	// recordListen (services.go) reports every song that stops playing, and
+	// every seek passes by noteSeek: what the feedback needs.
+	listenFeedback = feedbackListen
+	noteSeek = feedbackSeek
+}
+
+// feedbackStampTrack starts the feedback's account of a song that starts
+// (engineTrackStarted): it counts only when the queue plays Flow or a mix.
+func feedbackStampTrack(t deezer.Track) {
+	queueMu.Lock()
+	kind := engineQ.Source().Kind
+	queueMu.Unlock()
+	listenStamp.Lock()
+	defer listenStamp.Unlock()
+	listenStamp.id = t.ID
+	listenStamp.flow = !t.Episode && (kind == queue.SourceFlowLanes || kind == queue.SourceFlow)
+	listenStamp.started = feedbackNow()
+	listenStamp.segStart, listenStamp.heard = 0, 0
+}
+
+// feedbackSeek is noteSeek: the stretch heard before a seek counts, the jump
+// does not.
+func feedbackSeek(fromMS, toMS int64) {
+	listenStamp.Lock()
+	defer listenStamp.Unlock()
+	if d := fromMS - listenStamp.segStart; d > 0 {
+		listenStamp.heard += d
 	}
+	listenStamp.segStart = toMS
+}
+
+// feedbackListen is listenFeedback. It runs on recordListen's goroutine
+// before the next song is stamped; the store is written off it.
+func feedbackListen(t deezer.Track, kind string, positionMS int64) {
+	if kind != "" || t.ID == "" {
+		return // episodes are not music taste
+	}
+	listenStamp.Lock()
+	ok := listenStamp.id == t.ID && listenStamp.flow
+	heard := listenStamp.heard
+	if d := positionMS - listenStamp.segStart; d > 0 {
+		heard += d
+	}
+	// Never more than the time since it started: covers a seek no hook saw
+	// (a restored position) and a seek that landed before the stamp.
+	if wall := feedbackNow().Sub(listenStamp.started).Milliseconds() + 1000; heard > wall {
+		heard = wall
+	}
+	listenStamp.Unlock()
+	if !ok {
+		return // not played from Flow or a mix: says nothing of the modes
+	}
+	c := curClient()
+	if c == nil {
+		return
+	}
+	go func() {
+		if fb := feedbackFor(c); fb != nil {
+			fb.Record(t, heard)
+		}
+	}()
 }
 
 // tastePath is where a user's taste is cached; "" keeps it in memory.
@@ -163,57 +255,60 @@ func mixSeeds(c *deezer.Client) (artists, tracks []flowmix.Seed, sig string) {
 }
 
 // tasteFor returns the taste of user uid (the session's, or a Family
-// profile's), starting a build when there is none, it is stale or (for the
-// session) the seeds changed. With wait, a caller that has no taste at all
-// waits for the build, up to tasteWait. nil while none is known.
-func tasteFor(c *deezer.Client, uid string, wait bool) *flowmix.Taste {
+// profile's) as it is now, nil while none is known, and starts a build in
+// the background when there is none, it is stale, or (for the session) the
+// seeds changed and settled. It never waits for Deezer.
+func tasteFor(c *deezer.Client, uid string) *flowmix.Taste {
 	session := uid == c.UserID()
 	seeds := ""
 	if session {
 		_, _, seeds = mixSeeds(c)
 	}
-	now := lanesNow()
 	tasteMu.Lock()
 	slot := tasteSlots[uid]
 	if slot == nil {
 		slot = &tasteSlot{}
 		tasteSlots[uid] = slot
 	}
-	if !slot.loaded {
-		slot.loaded = true
+	if !slot.loaded && !slot.loading {
+		// The disk cache, read once, without the lock.
+		slot.loading = true
+		tasteMu.Unlock()
+		var disk *flowmix.Taste
 		if p := tastePath(uid); p != "" {
-			if t, err := flowmix.LoadTaste(p); err == nil {
-				slot.taste = t
-				slot.seeds = seeds // the file does not say; the next stale build catches up
-			}
+			disk, _ = flowmix.LoadTaste(p)
+		}
+		tasteMu.Lock()
+		slot.loading, slot.loaded = false, true
+		if slot.taste == nil && disk != nil {
+			slot.taste = disk
 		}
 	}
-	due := slot.taste == nil || slot.taste.Stale(now) || (session && slot.seeds != seeds)
-	// A failed build is not retried at once by every refill.
-	if due && slot.done == nil && now.Sub(slot.lastFail) > lanesLaneRetry {
+	now := lanesNow()
+	due := slot.taste == nil || slot.taste.Stale(now)
+	if session && slot.taste != nil && slot.taste.Seeds != seeds {
+		if slot.pendingSeeds != seeds {
+			slot.pendingSeeds, slot.pendingAt = seeds, now
+		}
+		due = due || now.Sub(slot.pendingAt) >= tasteSeedSettle
+	}
+	if due && !slot.loading && slot.done == nil && now.Sub(slot.lastFail) > tasteRetry {
 		slot.done = make(chan struct{})
 		tasteBuilds.Add(1)
-		go tasteBuild(c, uid, seeds, slot.done, tasteSignals, tasteRelated)
+		go tasteBuild(c, uid, seeds, now, slot.done, tasteSignals, tasteRelated)
 	}
-	t, done := slot.taste, slot.done
+	t := slot.taste
 	tasteMu.Unlock()
-	if t != nil || !wait || done == nil {
-		return t
-	}
-	select {
-	case <-done:
-	case <-time.After(tasteWait):
-	}
-	tasteMu.Lock()
-	defer tasteMu.Unlock()
-	return slot.taste
+	return t
 }
 
-// tasteBuild builds a taste and publishes it.
-func tasteBuild(c *deezer.Client, uid, seeds string, done chan struct{},
+// tasteBuild builds a taste and publishes it, with the Keeps made while it
+// ran applied on top.
+func tasteBuild(c *deezer.Client, uid, seeds string, started time.Time, done chan struct{},
 	signals func(*deezer.Client, string) (flowmix.Signals, error),
 	related func(*deezer.Client, string) ([]deezer.Artist, error)) {
 	defer tasteBuilds.Done()
+	defer close(done)
 	sig, err := signals(c, uid)
 	var t *flowmix.Taste
 	if err == nil {
@@ -224,31 +319,50 @@ func tasteBuild(c *deezer.Client, uid, seeds string, done chan struct{},
 			if !ok {
 				continue
 			}
+			tasteSleep()
 			if rel, rerr := related(c, id); rerr == nil {
 				sig.Related[k] = rel
 			}
 		}
 		t = flowmix.BuildTaste(sig, lanesNow())
-		if p := tastePath(uid); p != "" {
-			if serr := flowmix.SaveTaste(p, t); serr != nil {
-				odlog.Debug("flow taste: save: %v", serr)
-			}
-		}
+		t.Seeds = seeds
 		odlog.Info("flow taste: built for %s: %d familiar artists, %d kept tracks", tasteWho(c, uid), t.Familiar(), len(sig.Kept))
 	} else {
 		odlog.Warn("flow taste: %s: %v", tasteWho(c, uid), err)
 	}
 	tasteMu.Lock()
-	if slot := tasteSlots[uid]; slot != nil && slot.done == done {
-		if t != nil {
-			slot.taste, slot.seeds = t, seeds
-		} else {
-			slot.lastFail = lanesNow()
-		}
-		slot.done = nil
+	slot := tasteSlots[uid]
+	if slot == nil || slot.done != done {
+		tasteMu.Unlock()
+		return
 	}
+	slot.done = nil
+	if t == nil {
+		slot.lastFail = lanesNow()
+		tasteMu.Unlock()
+		return
+	}
+	// Keeps made after the build started may be missing from what it read.
+	var keep []keptPatch
+	for _, p := range slot.patches {
+		if !p.at.Before(started) {
+			t = t.WithKept(p.t, p.on)
+			keep = append(keep, p)
+		}
+	}
+	slot.patches = keep
+	slot.taste = t
 	tasteMu.Unlock()
-	close(done)
+	tasteSave(uid, t)
+}
+
+// tasteSave writes a taste to its cache file (off any lock).
+func tasteSave(uid string, t *flowmix.Taste) {
+	if p := tastePath(uid); p != "" {
+		if err := flowmix.SaveTaste(p, t); err != nil {
+			odlog.Debug("flow taste: save: %v", err)
+		}
+	}
 }
 
 func tasteWho(c *deezer.Client, uid string) string {
@@ -258,9 +372,16 @@ func tasteWho(c *deezer.Client, uid string) string {
 	return "a profile"
 }
 
+// tasteSleep paces a build (see tastePace).
+func tasteSleep() {
+	if tastePace > 0 {
+		time.Sleep(tastePace)
+	}
+}
+
 // loadTasteSignals reads a user's durable signals. Each signal that fails is
-// logged and left out; only a session that cannot even list its Kept tracks
-// fails (a model of nothing would be worse than the last one).
+// logged and left out; only a user whose Kept tracks cannot be listed fails
+// (a model of nothing would be worse than the last one).
 func loadTasteSignals(c *deezer.Client, uid string) (flowmix.Signals, error) {
 	var sig flowmix.Signals
 	src := c
@@ -276,11 +397,13 @@ func loadTasteSignals(c *deezer.Client, uid string) (flowmix.Signals, error) {
 		return sig, err
 	}
 	sig.Kept = kept
+	tasteSleep()
 	if a, err := src.FavoriteArtists(); err == nil {
 		sig.FavArtists = a
 	} else {
 		odlog.Debug("flow taste: favorite artists: %v", err)
 	}
+	tasteSleep()
 	if albums, err := src.FavoriteAlbums(); err == nil {
 		for _, al := range albums {
 			if len(al.Artists) > 0 {
@@ -290,11 +413,13 @@ func loadTasteSignals(c *deezer.Client, uid string) (flowmix.Signals, error) {
 	} else {
 		odlog.Debug("flow taste: saved albums: %v", err)
 	}
+	tasteSleep()
 	if pls, err := src.Playlists(); err == nil {
 		for i, p := range pls {
 			if i >= tastePlaylists {
 				break
 			}
+			tasteSleep()
 			ts, err := src.PlaylistTracks(p.ID)
 			if err != nil {
 				continue
@@ -307,6 +432,7 @@ func loadTasteSignals(c *deezer.Client, uid string) (flowmix.Signals, error) {
 	} else {
 		odlog.Debug("flow taste: playlists: %v", err)
 	}
+	tasteSleep()
 	if top, err := src.UserTopTracks(); err == nil {
 		sig.TopTracks = top
 	} else {
@@ -323,60 +449,81 @@ func loadTasteSignals(c *deezer.Client, uid string) (flowmix.Signals, error) {
 }
 
 // tasteKept patches the session's taste after a Keep (on) or an un-Keep, so
-// Discover stops (or starts) sending the track at once.
+// Discover stops (or starts) sending the track at once. The patch is kept
+// while a rebuild runs (it may have read the Kept list before) and saved.
 func tasteKept(c *deezer.Client, t deezer.Track, on bool) {
+	uid := c.UserID()
 	tasteMu.Lock()
-	defer tasteMu.Unlock()
-	if slot := tasteSlots[c.UserID()]; slot != nil && slot.taste != nil {
+	slot := tasteSlots[uid]
+	if slot == nil {
+		tasteMu.Unlock()
+		return
+	}
+	if slot.done != nil {
+		slot.patches = append(slot.patches, keptPatch{t: t, on: on, at: lanesNow()})
+		if over := len(slot.patches) - tastePatchMax; over > 0 {
+			slot.patches = append([]keptPatch(nil), slot.patches[over:]...)
+		}
+	}
+	var saved *flowmix.Taste
+	if slot.taste != nil {
 		slot.taste = slot.taste.WithKept(t, on)
+		saved = slot.taste
 	}
-}
-
-// laneJudge is the judge of one lane fetch. A Comfy flow/profile lane waits
-// for a first taste (it cannot tell familiar from unknown without one); a
-// Comfy seeds lane and a Discover lane take what is known.
-func laneJudge(c *deezer.Client, l flowmix.Lane, mode flowmix.Mode, level int) flowmix.Judge {
-	wait := mode == flowmix.ModeComfy && l.Kind != flowmix.KindSeeds
-	tv := flowmix.Tastes{tasteFor(c, c.UserID(), wait)}
-	if l.Kind == flowmix.KindProfile && l.ProfileID != c.UserID() {
-		tv = append(tv, tasteFor(c, l.ProfileID, wait))
+	tasteMu.Unlock()
+	if saved != nil {
+		go tasteSave(uid, saved)
 	}
-	return flowmix.Judge{Mode: mode, Taste: tv, Feedback: feedbackFor(c), Now: lanesNow(), Level: level}
 }
 
 // tasteWarm starts building the tastes a Comfy mix will need (the session's,
-// and its profile lanes'), so its first refill does not wait for them.
+// and its profile lanes'), so its first refills find them ready.
 func tasteWarm(c *deezer.Client, m flowmix.Mix) {
 	if m.EffectiveMode() != flowmix.ModeComfy {
 		return
 	}
-	tasteFor(c, c.UserID(), false)
+	tasteFor(c, c.UserID())
 	for _, l := range m.Lanes {
 		if l.Kind == flowmix.KindProfile && l.ProfileID != c.UserID() {
-			tasteFor(c, l.ProfileID, false)
+			tasteFor(c, l.ProfileID)
 		}
 	}
 }
 
-// laneArtistTopCached is an artist's top tracks, cached for laneTopTTL.
+// laneJudge is the judge of one lane fetch, with the tastes known now.
+func laneJudge(c *deezer.Client, l flowmix.Lane, mode flowmix.Mode, level, step int) flowmix.Judge {
+	tv := flowmix.Tastes{tasteFor(c, c.UserID())}
+	if l.Kind == flowmix.KindProfile && l.ProfileID != c.UserID() {
+		tv = append(tv, tasteFor(c, l.ProfileID))
+	}
+	return flowmix.Judge{Mode: mode, Taste: tv, Feedback: feedbackFor(c), Now: lanesNow(), Level: level, Rotate: step}
+}
+
+// laneArtistTopCached is an artist's top tracks, cached for laneTopTTL (a
+// failure for laneTopFailTTL).
 func laneArtistTopCached(c *deezer.Client, id string) []deezer.Track {
 	now := lanesNow()
 	laneTopMu.Lock()
-	if e, ok := laneTops[id]; ok && now.Sub(e.at) < laneTopTTL {
-		laneTopMu.Unlock()
-		return e.ts
+	if e, ok := laneTops[id]; ok {
+		ttl := laneTopTTL
+		if e.failed {
+			ttl = laneTopFailTTL
+		}
+		if now.Sub(e.at) < ttl {
+			laneTopMu.Unlock()
+			return e.ts
+		}
 	}
 	laneTopMu.Unlock()
 	ts, err := laneArtistTop(c, id)
 	if err != nil {
 		odlog.Debug("flow mix: top tracks of %s: %v", id, err)
-		return nil
 	}
 	laneTopMu.Lock()
 	defer laneTopMu.Unlock()
 	if len(laneTops) >= laneTopMax {
 		for k, e := range laneTops {
-			if now.Sub(e.at) >= laneTopTTL {
+			if now.Sub(e.at) >= laneTopTTL || e.failed {
 				delete(laneTops, k)
 			}
 		}
@@ -384,7 +531,7 @@ func laneArtistTopCached(c *deezer.Client, id string) []deezer.Track {
 			laneTops = map[string]laneTopEntry{}
 		}
 	}
-	laneTops[id] = laneTopEntry{ts: ts, at: now}
+	laneTops[id] = laneTopEntry{ts: ts, at: now, failed: err != nil}
 	return ts
 }
 
@@ -451,11 +598,11 @@ func (j *laneJob) run(c *deezer.Client) {
 			return
 		}
 		j.fetched = len(ts)
-		judge := laneJudge(c, j.lane, flowmix.ModeDiscover, j.level)
+		judge := laneJudge(c, j.lane, flowmix.ModeDiscover, j.level, j.step)
 		j.ts = judge.Discover(filter(ts))
 		return
 	}
-	judge := laneJudge(c, j.lane, flowmix.ModeComfy, j.level)
+	judge := laneJudge(c, j.lane, flowmix.ModeComfy, j.level, j.step)
 	if j.fresh {
 		j.level = flowmix.StartLevel(flowmix.ModeComfy, j.lane.Kind, judge.Taste)
 		judge.Level = j.level
@@ -470,8 +617,9 @@ func (j *laneJob) run(c *deezer.Client) {
 		return
 	}
 	if judge.Passthrough() {
-		// Nothing is known of the listener's taste: Comfy cannot tell, so the
-		// lane plays as sent (minus skipped and cooled-down tracks).
+		// No taste yet (it is being built) or none at all: Comfy cannot tell
+		// familiar from unknown, so the lane plays as sent (minus skipped and
+		// cooled-down tracks) until it can.
 		ts, err := laneFetch(c, j.lane, j.step)
 		if err != nil {
 			j.err = err
@@ -479,7 +627,9 @@ func (j *laneJob) run(c *deezer.Client) {
 		}
 		j.fetched = len(ts)
 		for _, t := range filter(ts) {
-			if !judge.Out(t) {
+			// A few at a time: enough to keep playing, not a stock of unknown
+			// tracks that would still play once the taste is ready.
+			if !judge.Out(t) && len(j.ts) < flowmix.MaxRun {
 				j.ts = append(j.ts, t)
 			}
 		}

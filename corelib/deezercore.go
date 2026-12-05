@@ -516,7 +516,7 @@ func DZSeek(ms C.longlong) {
 	if engineSeekPending(int64(ms)) { // restored, not started yet: move its position
 		return
 	}
-	withPlayerNotify(func(p *audio.Player) { p.SeekMS(int64(ms)) })
+	withPlayerNotify(func(p *audio.Player) { seekPlayer(p, int64(ms)) })
 }
 
 // DZSetRepeat sets the repeat mode (mode: 0=off, 1=all, 2=one). The mode is
