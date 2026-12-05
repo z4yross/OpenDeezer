@@ -91,13 +91,18 @@ tracks) for the "known core" below.
   taste and the profile's (the higher affinity wins).
 - Kept in memory and on disk (`<config dir>/flowtaste-<user id>.json`), so a
   restart has it at once. Rebuilt in the background when older than
-  **6 hours**, when the mixes' seeds change, and after a Keep / un-Keep (the
-  Kept set is also patched at once, so a just-kept track leaves Discover
-  immediately).
+  **6 hours** and when the mixes' seeds change. A Keep / un-Keep patches the
+  taste at once (the track and its artist's points), without a rebuild, so a
+  just-kept track leaves Discover immediately.
+- `deezer.pageProfile` tab `playlists` lists the playlists on the profile,
+  which may include followed ones and the Loved tracks playlist; both are
+  explicit choices of the listener, and the per-artist cap keeps a double
+  count small.
 - Bounded: at most 8000 artists and 20000 tracks scored, 5000 Kept tracks
   indexed, 400 adjacent artists.
-- One build at a time per user. Comfy waits for a first build (up to 20 s);
-  Discover never waits (until the first build ends it plays unfiltered, as
+- One build at a time per user; a failed build is retried after a minute at
+  the earliest. Comfy waits for a first build (up to 20 s); Discover never
+  waits (until the first build ends it plays without the taste filters, as
   before).
 
 ## 2. Implicit feedback (from now on)
@@ -121,8 +126,9 @@ the listening history.
   again by either mode while it holds.
 - Last play time per track drives the **cooldown** (section 4).
 - Bounded: 5000 tracks, 2000 artists; the least recently touched go first.
-  Saved at most once every 30 s and on shutdown of the store (a crash loses
-  at most the last half minute).
+  Written atomically within 5 s of an event, events batched (a crash loses at
+  most the last 5 seconds).
+- Episodes are not recorded (they say nothing of music taste).
 
 Only events after this ships count: the store starts empty and the history
 file is never read.
@@ -182,17 +188,18 @@ Each lane has a **relaxation level** 0..3, kept for the run:
 | 2 | 0.15 | 25% | 24 h | Kept tracks allowed back |
 | 3 | any known (> 0) | 30% | 6 h | as 2 |
 
-- A refill of a lane that keeps fewer than 3 tracks raises its level by one;
-  one that keeps 12 or more lowers it by one.
+- A fetch of a lane that adds fewer than 3 new tracks to it raises its level
+  by one; one that adds 12 or more lowers it by one. `Mixes.playing` reports
+  each lane's level as `relax`.
 - At level 2 and up, a Comfy flow/profile lane that still has too little
   takes up to 4 Kept tracks of any artist (the known core without the vibe),
   so a Comfy mix never runs dry while the listener keeps anything at all.
 - When the whole mix hands nothing out for 3 refills in a row, every lane
   goes to level 3 and the mixer forgets what it handed out (as before).
 - A taste with fewer than 10 familiar artists (a new account) starts every
-  Comfy flow/profile lane at level 3; a taste with no signal at all lets a
-  Comfy flow/profile lane play its Flow unfiltered (logged once), since
-  nothing better can be known.
+  Comfy flow/profile lane at level 3; a taste with no signal at all (or none
+  built within 20 s) lets a Comfy flow/profile lane play its Flow as sent,
+  minus skipped and cooled-down tracks, since nothing better can be known.
 - Nothing ever stops the mix: a lane that keeps nothing rests as before (the
   mixer's dry rule) and the other lanes play.
 
@@ -208,5 +215,19 @@ Each lane has a **relaxation level** 0..3, kept for the run:
 ## 7. Constants
 
 All in `internal/flowmix/judge.go`, `taste.go` and `feedback.go`, named as in
-this document (`ComfyThresholds`, `AdjacentShares`, `TrackCooldown`,
-`FeedbackHalfLife`, …).
+this document (`ComfyThresholds`, `AdjacentShares`, `TrackCooldowns`,
+`FeedbackHalfLife`, `FeedbackWeight`, `ComfyMaxPages`, …). The engine's
+bounds (taste wait, playlists read, top-tracks cache) are at the top of
+`corelib/webapp_flowtaste.go`.
+
+## 8. Known limits
+
+- The favorite-artist and saved-album gw tabs and the REST top tracks were
+  not run against a live account when this was written; each is optional.
+- Comfy seeds lanes do not add album tracks of loved artists (only the seeds'
+  own top tracks); the known core uses Kept tracks instead.
+- The feedback counts a play cut short by picking something else as a skip,
+  like one skipped with Next; its weight is capped for that reason.
+- Feedback and cooldown start empty: the first days of Comfy may repeat a
+  favorite already heard yesterday, since plays before this shipped are not
+  read.
