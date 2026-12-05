@@ -9,12 +9,12 @@ import { api, errorText } from '../api/client';
 import { isMock } from '../api/config';
 import type { ApiMix, ApiMixes, ApiPrivate, ApiSpotifyStatus, MixMode } from '../api/types';
 import { ModeSender, mixMode, withMode } from '../data/mixes';
-
-/** The mode requests in flight, per mix (see ModeSender). */
-const modeSenders = new Map<string, ModeSender>();
 import { openExternal } from '../desktop/shell';
 import { notify } from './notice';
 import { isDevice } from './role';
+
+/** The mode requests in flight, per mix (see ModeSender). */
+const modeSenders = new Map<string, ModeSender>();
 
 export interface MixesState {
   status: 'idle' | 'loading' | 'ready' | 'error';
