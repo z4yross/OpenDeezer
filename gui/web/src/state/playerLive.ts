@@ -138,7 +138,8 @@ function commitQueue(queue: ApiQueue): void {
   }
   const before = store.get().queue;
   const same = before.length === ids.length && before.every((id, i) => id === ids[i]);
-  store.set({ queue: same ? before : ids, index: queue.index, endless: queue.source?.endless === true });
+  const mixId = queue.source?.kind === 'flow_lanes' ? (queue.source.id ?? '') : '';
+  store.set({ queue: same ? before : ids, index: queue.index, endless: queue.source?.endless === true, mixId });
 }
 
 /** One request for more at a time: every caller gets the same answer. */

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ApiMix, ApiMixProfile } from '../api/types.ts';
+import type { ApiMix, ApiMixProfile, MixMode } from '../api/types.ts';
 import {
   MIX_MODES,
+  ModeSender,
   addArtist,
   addSeedLane,
   draftBody,
@@ -130,17 +131,72 @@ test('the switch saves the whole mix with only its mode changed', () => {
   assert.ok(!('id' in body));
 });
 
-test('the switch follows the saved mix that plays', () => {
+test('the switch follows the saved mix that plays, by id only', () => {
   const a: ApiMix = { id: 'a', name: 'Me', learn: true, lanes: [] };
-  const b: ApiMix = { id: 'b', name: 'Public', learn: true, lanes: [] };
-  // The engine names the mix while it reports its lanes.
-  assert.equal(playingMix([a, b], 'Flow', { mixId: 'b', lanes: [] })?.id, 'b');
-  // Until then the player's source label does.
-  assert.equal(playingMix([a, b], 'Me', null)?.id, 'a');
-  // Flow, an album, a deleted mix: no switch.
-  assert.equal(playingMix([a, b], 'Flow', null), null);
-  assert.equal(playingMix([a], '', { mixId: 'gone', lanes: [] }), null);
-  assert.equal(playingMix(null, 'Me'), null);
+  const b: ApiMix = { id: 'b', name: 'Me', learn: true, lanes: [] }; // the same name
+  // The queue's source names it.
+  assert.equal(playingMix([a, b], 'b', null)?.id, 'b');
+  // Else the engine's report on the lanes.
+  assert.equal(playingMix([a, b], '', { mixId: 'a', lanes: [] })?.id, 'a');
+  // Flow, an album, a deleted mix, a name: no switch.
+  assert.equal(playingMix([a, b], '', null), null);
+  assert.equal(playingMix([a], 'gone', null), null);
+  assert.equal(playingMix([a, b], 'Me', null), null);
+  assert.equal(playingMix(null, 'a'), null);
+});
+
+/** A request the test answers when it wants. */
+function deferred(): { promise: Promise<unknown>; resolve: () => void; reject: (e: unknown) => void } {
+  let resolve = () => {};
+  let reject: (e: unknown) => void = () => {};
+  const promise = new Promise<unknown>((ok, ko) => {
+    resolve = () => ok(undefined);
+    reject = ko;
+  });
+  return { promise, resolve, reject };
+}
+
+test('mode clicks go out one at a time, the latest last', async () => {
+  const sent: { mode: MixMode; req: ReturnType<typeof deferred> }[] = [];
+  const shown: MixMode[] = [];
+  const failures: unknown[] = [];
+  const s = new ModeSender(
+    'discover',
+    (mode) => {
+      const req = deferred();
+      sent.push({ mode, req });
+      return req.promise;
+    },
+    (mode) => shown.push(mode),
+    (e) => failures.push(e),
+  );
+  const done = s.set('comfy');
+  void s.set('discover');
+  void s.set('comfy');
+  assert.equal(sent.length, 1, 'a second request while one is out');
+  assert.deepEqual(shown, ['comfy', 'discover', 'comfy']);
+  sent[0].req.resolve();
+  await done;
+  // The wish equals what the engine confirmed: nothing more to send.
+  assert.equal(sent.length, 1);
+  assert.equal(s.pending, false);
+
+  // A failure of an older request does not undo a newer click: Discover is
+  // asked for, then Comfy again while it is out; Discover fails.
+  const back = s.set('discover');
+  void s.set('comfy');
+  sent[1].req.reject(new Error('offline'));
+  await back;
+  assert.equal(failures.length, 0, 'the newer click was overruled by an older failure');
+  assert.equal(shown.at(-1), 'comfy');
+  assert.equal(sent.length, 2, 'Comfy is what the engine has: nothing to send');
+
+  // A failure with nothing newer asked for shows the engine's mode again.
+  const last = s.set('discover');
+  sent[2].req.reject(new Error('still offline'));
+  await last;
+  assert.equal(failures.length, 1);
+  assert.equal(shown.at(-1), 'comfy');
 });
 
 test('the Spotify line follows the import', () => {

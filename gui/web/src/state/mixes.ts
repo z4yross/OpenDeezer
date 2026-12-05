@@ -8,7 +8,10 @@ import { useSyncExternalStore } from 'react';
 import { api, errorText } from '../api/client';
 import { isMock } from '../api/config';
 import type { ApiMix, ApiMixes, ApiPrivate, ApiSpotifyStatus, MixMode } from '../api/types';
-import { mixMode, withMode } from '../data/mixes';
+import { ModeSender, mixMode, withMode } from '../data/mixes';
+
+/** The mode requests in flight, per mix (see ModeSender). */
+const modeSenders = new Map<string, ModeSender>();
 import { openExternal } from '../desktop/shell';
 import { notify } from './notice';
 import { isDevice } from './role';
@@ -114,18 +117,30 @@ export const mixes = {
    * mix and, when the mix plays, refills the queue in that mode. A failure puts the old mode back.
    */
   setMode(mix: ApiMix, mode: MixMode): void {
-    if (mixMode(mix) === mode) return;
-    const swap = (to: MixMode) =>
+    const show = (to: MixMode) =>
       set({ data: { ...state.data, mixes: (state.data.mixes ?? []).map((m) => (m.id === mix.id ? { ...m, mode: to } : m)) } });
-    swap(mode);
-    if (isMock) return;
-    api.mixUpdate(mix.id, withMode(mix, mode)).then(
-      () => mixes.reload(),
-      (error: unknown) => {
-        swap(mixMode(mix));
-        fail('The mode was not changed')(error);
-      },
-    );
+    if (isMock) {
+      show(mode);
+      return;
+    }
+    // One request at a time per mix, the latest click last; each sends the mix as it is now with that mode.
+    let sender = modeSenders.get(mix.id);
+    if (!sender?.pending) {
+      if (mixMode(mix) === mode) return;
+      sender = new ModeSender(
+        mixMode(mix),
+        (to) => {
+          const latest = (state.data.mixes ?? []).find((m) => m.id === mix.id) ?? mix;
+          return api.mixUpdate(mix.id, withMode(latest, to));
+        },
+        show,
+        fail('The mode was not changed'),
+      );
+      modeSenders.set(mix.id, sender);
+    }
+    void sender.set(mode).then(() => {
+      if (!modeSenders.get(mix.id)?.pending) mixes.reload();
+    });
   },
 
   async remove(id: string): Promise<boolean> {

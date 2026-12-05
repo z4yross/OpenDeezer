@@ -16,6 +16,8 @@ export interface PlayerState {
   source: string;
   /** The queue goes on by itself (Flow, a mix): more tracks can be asked for with `loadMore`. */
   endless: boolean;
+  /** Id of the saved mix the queue plays (its source is that mix), "" for anything else or when unknown. */
+  mixId: string;
   status: PlaybackStatus;
   playing: boolean;
   /** Seconds into the current track. */
@@ -47,6 +49,7 @@ let state: PlayerState = {
   currentId: '',
   source: '',
   endless: false,
+  mixId: '',
   status: 'stopped',
   playing: false,
   position: 0,

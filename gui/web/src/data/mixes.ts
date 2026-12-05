@@ -28,16 +28,74 @@ export const MIX_MODES: readonly { mode: MixMode; label: string; hint: string }[
 ];
 
 /**
- * The saved mix the queue plays, if any: the engine says which while it reports the lanes; until then the
- * player's source label names it (as on the mix chips).
+ * The saved mix the queue plays, by id only: the queue's source names it, else the engine's report on the lanes.
+ * Names are not unique, so a mix is never found by its name; unknown means no switch.
  */
-export function playingMix(saved: ApiMix[] | null, source: string, playing?: ApiMixPlaying | null): ApiMix | null {
-  const list = saved ?? [];
-  if (playing?.mixId) {
-    const byId = list.find((m) => m.id === playing.mixId);
-    if (byId) return byId;
+export function playingMix(saved: ApiMix[] | null, queueMixId: string, playing?: ApiMixPlaying | null): ApiMix | null {
+  const id = queueMixId || playing?.mixId || '';
+  if (!id) return null;
+  return (saved ?? []).find((m) => m.id === id) ?? null;
+}
+
+/**
+ * Mode changes of one mix, sent one at a time: a click while a request is out only records the wish, and the
+ * latest wish is sent when it is back. A failure puts back the last mode the engine confirmed, unless a later
+ * click already changed the wish.
+ */
+export class ModeSender {
+  private wish: MixMode;
+  private confirmed: MixMode;
+  private busy = false;
+  private readonly send: (mode: MixMode) => Promise<unknown>;
+  private readonly show: (mode: MixMode) => void;
+  private readonly failed: (error: unknown) => void;
+
+  constructor(
+    current: MixMode,
+    send: (mode: MixMode) => Promise<unknown>,
+    show: (mode: MixMode) => void,
+    failed: (error: unknown) => void,
+  ) {
+    this.wish = current;
+    this.confirmed = current;
+    this.send = send;
+    this.show = show;
+    this.failed = failed;
   }
-  return (source && list.find((m) => m.name === source)) || null;
+
+  get pending(): boolean {
+    return this.busy;
+  }
+
+  /** The listener picked a mode: shown at once, sent when nothing else is out. */
+  set(mode: MixMode): Promise<void> {
+    this.wish = mode;
+    this.show(mode);
+    return this.busy ? Promise.resolve() : this.flush();
+  }
+
+  private async flush(): Promise<void> {
+    this.busy = true;
+    try {
+      while (this.wish !== this.confirmed) {
+        const sent = this.wish;
+        try {
+          await this.send(sent);
+          this.confirmed = sent;
+        } catch (error) {
+          if (this.wish === sent) {
+            // Nothing newer was asked for: show what the engine has.
+            this.wish = this.confirmed;
+            this.show(this.confirmed);
+            this.failed(error);
+          }
+          // Else the newer wish is sent next.
+        }
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
 }
 
 /** The body that saves a mix with another mode, everything else as it is. */

@@ -185,6 +185,7 @@ span.private-badge {
 
 /* The tabs look (base.css), sized to sit in a row of chips. */
 .mode-switch {
+  position: relative; /* holds its screen-reader description */
   flex: none;
 }
 
@@ -197,6 +198,7 @@ span.private-badge {
 }
 
 .mode-switch.is-compact button {
+  min-height: 32px;
   padding: 4px 12px;
   font-size: var(--fs-micro);
 }
