@@ -107,6 +107,10 @@ func lanesTest(t *testing.T) (*webEngine, *laneSource, func(time.Duration)) {
 	lanes = lanesRun{}
 	lanesMu.Unlock()
 	t.Cleanup(func() {
+		// Taste builds read lanesNow: let them finish before it is put back
+		// (this cleanup runs before tasteTest's).
+		tasteBuilds.Wait()
+		tasteSaves.Wait()
 		endlessMu.Lock()
 		laneFetch, lanesProfiles, endlessNow, lanesNow = prevFetch, prevProfiles, prevNow, prevLanesNow
 		lanesSleep = prevSleep

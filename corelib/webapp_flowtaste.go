@@ -191,8 +191,11 @@ func feedbackListen(t deezer.Track, kind string, positionMS int64) {
 	}()
 }
 
-// tastePath is where a user's taste is cached; "" keeps it in memory.
-func tastePath(uid string) string {
+// tastePath is where a user's taste is cached; "" keeps it in memory. A
+// variable for tests.
+var tastePath = tasteFilePath
+
+func tasteFilePath(uid string) string {
 	dir, _ := config.Dir()
 	name, ok := flowmix.TasteFileName(uid)
 	if !ok || dir == "" {
@@ -353,16 +356,51 @@ func tasteBuild(c *deezer.Client, uid, seeds string, started time.Time, done cha
 	slot.patches = keep
 	slot.taste = t
 	tasteMu.Unlock()
-	tasteSave(uid, t)
+	tasteSave(uid)
 }
 
-// tasteSave writes a taste to its cache file (off any lock).
-func tasteSave(uid string, t *flowmix.Taste) {
-	if p := tastePath(uid); p != "" {
+var (
+	// tasteSaveLocks serialise the writes of one user's taste file.
+	tasteSaveMu    sync.Mutex
+	tasteSaveLocks = map[string]*sync.Mutex{}
+	// tasteSaves counts the saves in flight (tests wait for them).
+	tasteSaves sync.WaitGroup
+)
+
+// tasteSave writes the user's taste to its cache file in the background.
+// Writes of one user run one at a time, and each writes the taste as it is
+// when its turn comes, so the file only ever moves forward: an older taste
+// never lands after a newer one.
+func tasteSave(uid string) {
+	tasteSaves.Add(1)
+	go func() {
+		defer tasteSaves.Done()
+		p := tastePath(uid)
+		if p == "" {
+			return
+		}
+		tasteSaveMu.Lock()
+		l := tasteSaveLocks[uid]
+		if l == nil {
+			l = &sync.Mutex{}
+			tasteSaveLocks[uid] = l
+		}
+		tasteSaveMu.Unlock()
+		l.Lock()
+		defer l.Unlock()
+		tasteMu.Lock()
+		var t *flowmix.Taste
+		if slot := tasteSlots[uid]; slot != nil {
+			t = slot.taste
+		}
+		tasteMu.Unlock()
+		if t == nil {
+			return
+		}
 		if err := flowmix.SaveTaste(p, t); err != nil {
 			odlog.Debug("flow taste: save: %v", err)
 		}
-	}
+	}()
 }
 
 func tasteWho(c *deezer.Client, uid string) string {
@@ -465,14 +503,13 @@ func tasteKept(c *deezer.Client, t deezer.Track, on bool) {
 			slot.patches = append([]keptPatch(nil), slot.patches[over:]...)
 		}
 	}
-	var saved *flowmix.Taste
-	if slot.taste != nil {
+	patched := slot.taste != nil
+	if patched {
 		slot.taste = slot.taste.WithKept(t, on)
-		saved = slot.taste
 	}
 	tasteMu.Unlock()
-	if saved != nil {
-		go tasteSave(uid, saved)
+	if patched {
+		tasteSave(uid)
 	}
 }
 

@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +24,7 @@ import (
 func tasteTest(t *testing.T, signals func(*deezer.Client, string) (flowmix.Signals, error)) {
 	t.Helper()
 	prevSig, prevRel, prevTop, prevTrack, prevPace := tasteSignals, tasteRelated, laneArtistTop, laneTrack, tastePace
+	prevPath := tastePath
 	reset := func() {
 		tasteMu.Lock()
 		tasteSlots = map[string]*tasteSlot{}
@@ -41,6 +43,7 @@ func tasteTest(t *testing.T, signals func(*deezer.Client, string) (flowmix.Signa
 		listenStamp.Unlock()
 	}
 	tasteBuilds.Wait()
+	tasteSaves.Wait()
 	reset()
 	tasteSignals = signals
 	tastePace = 0
@@ -51,7 +54,9 @@ func tasteTest(t *testing.T, signals func(*deezer.Client, string) (flowmix.Signa
 	}
 	t.Cleanup(func() {
 		tasteBuilds.Wait()
+		tasteSaves.Wait()
 		tasteSignals, tasteRelated, laneArtistTop, laneTrack, tastePace = prevSig, prevRel, prevTop, prevTrack, prevPace
+		tastePath = prevPath
 		reset()
 	})
 }
@@ -342,6 +347,36 @@ func TestKeepSurvivesARebuild(t *testing.T) {
 	}
 }
 
+// Saves of a taste run one at a time and the file ends as the newest taste,
+// however many Keeps race.
+func TestTasteSavesEndWithTheNewest(t *testing.T) {
+	lanesTest(t)
+	tasteTest(t, familiarSignals)
+	path := filepath.Join(t.TempDir(), "flowtaste-test.json")
+	tastePath = func(string) string { return path }
+	c := curClient()
+	tasteReady(t, c)
+	var wg sync.WaitGroup
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			tasteKept(c, mtr(fmt.Sprintf("race-%d", i), "fav1"), true)
+		}(i)
+	}
+	wg.Wait()
+	tasteSaves.Wait()
+	back, err := flowmix.LoadTaste(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 40; i++ {
+		if !back.Kept(fmt.Sprintf("race-%d", i)) {
+			t.Fatalf("the file lost race-%d: an older save landed last", i)
+		}
+	}
+}
+
 // Seeds edited are built into the taste once they settle, and a taste read
 // back from disk knows which seeds it was built with.
 func TestTasteSeedsSettleAndPersist(t *testing.T) {
@@ -473,8 +508,8 @@ func TestMixModeSwitchDropsTheOldModeInFlight(t *testing.T) {
 			fb.gate, fb.entered = gate, entered
 			fb.mu.Unlock()
 			advance(endlessMinGap)
-			refilled := make(chan struct{})
-			go func() { endlessStep(); close(refilled) }()
+			refilled := make(chan endlessOutcome, 1)
+			go func() { refilled <- endlessRefill(false) }()
 			<-entered
 
 			m.Mode = "comfy"
@@ -492,9 +527,21 @@ func TestMixModeSwitchDropsTheOldModeInFlight(t *testing.T) {
 			fb.gate = nil
 			fb.mu.Unlock()
 			close(gate)
-			<-refilled
+			// The dropped fetch is "changed", not an empty batch: no back-off.
+			if out := <-refilled; out.reason != webapi.MoreChanged || out.wait != 0 || out.added != 0 {
+				t.Fatalf("the refill of the replaced run: %+v", out)
+			}
+			// It counted as no failure. (It kicked the refiller, which may have
+			// refilled already: a success, whose normal gap is no back-off.)
+			endlessMu.Lock()
+			fails := endless.fails
+			endlessMu.Unlock()
+			if fails != 0 {
+				t.Fatalf("the replaced run's refill counted as a failure: %d", fails)
+			}
 
-			// The next refill drops what the old mode handed out and fills in the new.
+			// The next refill drops what the old mode handed out and fills in
+			// the new (or the refiller did so already).
 			advance(endlessMinGap)
 			endlessStep()
 			queueMu.Lock()

@@ -527,7 +527,9 @@ func lanesNext(c *deezer.Client, mixID string) ([]deezer.Track, error) {
 	lanesMu.Lock()
 	defer lanesMu.Unlock()
 	if lanes.gen != gen {
-		return nil, nil // replaced meanwhile (another mix, a logout)
+		// Replaced meanwhile (a mode switch, another mix, a logout): what was
+		// fetched belongs to the old run. Not an empty fetch: no back-off.
+		return nil, errLanesReplaced
 	}
 	if now1 != nil {
 		lanesApplyLocked(now1, lanesNow())
@@ -814,6 +816,11 @@ func (e *webEngine) MixUpdate(id string, w webapi.Mix) (webapi.Mix, error) {
 	notifyWebState()
 	return mixToWire(saved), nil
 }
+
+// errLanesReplaced: the run was replaced while a refill fetched for it (a
+// mode switch, another mix, a logout). The refiller reports "changed" and
+// tries again at once (webapp_endless.go); a start sees an empty batch.
+var errLanesReplaced = errors.New("the mix's run was replaced")
 
 var (
 	// lanesSwitchMu guards lanesSwitched: the mixes whose mode changed and

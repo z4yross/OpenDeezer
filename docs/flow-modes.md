@@ -228,7 +228,10 @@ Each lane has a **relaxation level** 0..3, kept for the run:
   Comfy flow/profile lane at level 3 (from which it tightens as its fetches
   go well); a taste with no signal at all, or none built yet, lets a Comfy
   flow/profile lane play its Flow as sent, 3 tracks a fetch, minus skipped
-  and cooled-down tracks, since nothing better can be known.
+  and cooled-down tracks, since nothing better can be known. The few
+  unknown songs handed out this way before the taste is ready stay in the
+  queue (they are not taken back when it arrives); only what is fetched
+  afterwards is filtered.
 - Nothing ever stops the mix: a lane that keeps nothing rests as before (the
   mixer's dry rule) and the other lanes play.
 
