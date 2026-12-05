@@ -372,9 +372,10 @@ export const liveSource: DataSource = {
     try {
       const lyrics = await api.lyrics(trackId, signal);
       const synced = lyrics.isSynced ? (lyrics.synced ?? []) : [];
-      if (synced.length > 0) return { lines: synced.map((line) => ({ t: line.timeMs / 1000, text: line.text })), plain: null };
+      const { source } = lyrics;
+      if (synced.length > 0) return { lines: synced.map((line) => ({ t: line.timeMs / 1000, text: line.text })), plain: null, source };
       const plain = lyrics.plain.split(/\r?\n/).map((line) => line.trim());
-      return { lines: null, plain: plain.some(Boolean) ? plain : null };
+      return { lines: null, plain: plain.some(Boolean) ? plain : null, source };
     } catch (error) {
       // A track without lyrics is answered with an error; that is "no lyrics", not a broken screen.
       if (error instanceof ApiError && !error.unreachable && !error.unauthorized) return { lines: null, plain: null };

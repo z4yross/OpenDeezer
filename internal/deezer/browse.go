@@ -163,7 +163,7 @@ func (c *Client) Lyrics(trackID string) (*Lyrics, error) {
 	if err := json.Unmarshal(b, &r); err != nil {
 		return nil, err
 	}
-	lyr := &Lyrics{Plain: r.Results.LyricsText}
+	lyr := &Lyrics{Plain: r.Results.LyricsText, Source: "deezer"}
 	for _, s := range r.Results.Sync {
 		ms, _ := s.Milliseconds.Int64()
 		// Sync arrays include blank separator entries; keep timing, drop noise.

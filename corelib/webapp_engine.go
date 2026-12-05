@@ -964,9 +964,10 @@ func (e *webEngine) AudioDevices() (any, error) {
 
 func (e *webEngine) Settings() webapi.Settings {
 	s := webapi.Settings{
-		AdsDisabled:  config.LoadAdsDisabled(),
-		MediaCacheMB: config.LoadMedia().MediaCacheMB,
-		DownloadDir:  config.LoadDownloadDir(),
+		AdsDisabled:    config.LoadAdsDisabled(),
+		MediaCacheMB:   config.LoadMedia().MediaCacheMB,
+		DownloadDir:    config.LoadDownloadDir(),
+		LyricsFallback: config.LoadLyricsFallback(),
 	}
 	if c := curClient(); c != nil {
 		s.Quality, s.AdsDisabled = c.Quality(), c.AdsDisabled()
@@ -1048,6 +1049,13 @@ func (e *webEngine) UpdateSettings(patch webapi.SettingsPatch) error {
 			return fail(err)
 		}
 		undo = append(undo, func() { _ = config.SaveMedia(prev) })
+	}
+	if patch.LyricsFallback != nil {
+		prev := config.LoadLyricsFallback()
+		if err := config.SaveLyricsFallback(*patch.LyricsFallback); err != nil {
+			return fail(err)
+		}
+		undo = append(undo, func() { _ = config.SaveLyricsFallback(prev) })
 	}
 	if patch.DownloadDir != nil { // last fallible step: nothing after it needs undoing
 		if err := config.SaveDownloadDir(*patch.DownloadDir); err != nil {

@@ -130,6 +130,9 @@ type LyricLine struct {
 type Lyrics struct {
 	Plain  string
 	Synced []LyricLine
+	// Source is where the lyrics come from: "deezer", or "lrclib" when the
+	// LRCLIB fallback (internal/lrclib) found them. Empty means Deezer.
+	Source string `json:",omitempty"`
 }
 
 // IsSynced reports whether time-synced lyrics are present.

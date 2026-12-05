@@ -20,6 +20,7 @@ import (
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/history"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/i18n"
 	odlog "github.com/Cycl0o0/OpenDeezer/v3/internal/log"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/lrclib"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/mpris"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/queue"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/update"
@@ -833,7 +834,8 @@ func (m *Model) artistPageCmd(a deezer.ArtistInfo) tea.Cmd {
 
 func (m *Model) lyricsCmd(t deezer.Track) tea.Cmd {
 	return func() tea.Msg {
-		l, err := m.client.Lyrics(t.ID)
+		// Deezer first; LRCLIB when it has none or only unsynced lyrics.
+		l, err := lrclib.Resolve(context.Background(), m.client, lrclib.IfEnabled(), t.ID, &t)
 		return lyricsMsg{trackID: t.ID, lyrics: l, err: err}
 	}
 }

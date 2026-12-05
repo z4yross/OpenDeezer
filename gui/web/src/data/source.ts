@@ -140,6 +140,8 @@ export interface LyricsView {
   lines: LyricLine[] | null;
   /** Untimed text, when that is all there is. */
   plain: string[] | null;
+  /** Where the lyrics come from, when the engine says: LRCLIB is credited under them. */
+  source?: 'deezer' | 'lrclib';
 }
 
 export interface DownloadsView {

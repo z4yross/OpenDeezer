@@ -64,7 +64,7 @@ let state: PlayerState = {
   repeatMode: 'off',
   format: '',
   sleep: 'Off',
-  settings: { quality: 0, qualities: [0], gapless: true, replayGain: false, crossfade: 0, crossfadeMax: 12, downloadDir: '' },
+  settings: { quality: 0, qualities: [0], gapless: true, replayGain: false, crossfade: 0, crossfadeMax: 12, downloadDir: '', lyricsFallback: true },
   error: '',
 };
 

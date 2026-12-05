@@ -36,6 +36,7 @@ import (
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/config"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 	odlog "github.com/Cycl0o0/OpenDeezer/v3/internal/log"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/lrclib"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/mediacache"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/update"
 )
@@ -944,7 +945,10 @@ func DZArtistProfileJSON(id *C.char) *C.char {
 	}, nil)
 }
 
-// DZLyricsJSON returns a track's lyrics: {plain, synced:[{timeMs,text}], isSynced}.
+// DZLyricsJSON returns a track's lyrics: {plain, synced:[{timeMs,text}],
+// isSynced, source}. Deezer's come first; when it has none or only unsynced
+// ones, LRCLIB is asked (unless turned off in the settings) and source says
+// which one answered: "deezer" or "lrclib".
 //
 //export DZLyricsJSON
 func DZLyricsJSON(trackID *C.char) *C.char {
@@ -954,9 +958,16 @@ func DZLyricsJSON(trackID *C.char) *C.char {
 	if c == nil {
 		return jsonStr(nil, errNotReady)
 	}
-	l, err := c.Lyrics(C.GoString(trackID))
+	l, err := lrclib.Resolve(context.Background(), c, lrclib.IfEnabled(), C.GoString(trackID), nil)
 	if err != nil {
 		return jsonStr(nil, err)
+	}
+	if l == nil {
+		l = &deezer.Lyrics{}
+	}
+	source := l.Source
+	if source == "" {
+		source = lrclib.SourceDeezer
 	}
 	type jLine struct {
 		TimeMS int64  `json:"timeMs"`
@@ -966,7 +977,7 @@ func DZLyricsJSON(trackID *C.char) *C.char {
 	for i, s := range l.Synced {
 		synced[i] = jLine{TimeMS: s.TimeMS, Text: s.Text}
 	}
-	return jsonStr(map[string]any{"plain": l.Plain, "synced": synced, "isSynced": l.IsSynced()}, nil)
+	return jsonStr(map[string]any{"plain": l.Plain, "synced": synced, "isSynced": l.IsSynced(), "source": source}, nil)
 }
 
 // DZSetReplayGain enables (1) / disables (0) loudness normalization.

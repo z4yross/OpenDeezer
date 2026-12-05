@@ -297,6 +297,8 @@ export interface ApiLyrics {
   plain: string;
   synced: { timeMs: number; text: string }[] | null;
   isSynced: boolean;
+  /** Who answered: Deezer, or LRCLIB when Deezer had none or only unsynced lyrics. Older engines leave it out. */
+  source?: 'deezer' | 'lrclib';
 }
 
 export interface ApiHistoryEntry {
@@ -340,6 +342,8 @@ export interface ApiSettings {
   downloadDir?: string;
   /** Left out for a device that joined through the link. */
   audioDevice?: string;
+  /** Lyrics from LRCLIB when Deezer has none or only unsynced ones. Older engines leave it out. */
+  lyricsFallback?: boolean;
 }
 
 export interface ApiEq {

@@ -280,6 +280,23 @@ function AmbientSetting() {
   );
 }
 
+/**
+ * Lyrics from LRCLIB (lrclib.net) when Deezer has none or only unsynced ones. On by default; the engine keeps
+ * the switch (lyrics-lrclib.txt). Only the title, artist, album and length of the track are sent.
+ */
+function LyricsSetting() {
+  const on = usePlayer((s) => s.settings.lyricsFallback);
+  return (
+    <div className="setting">
+      <div>
+        <b>Lyrics from LRCLIB</b>
+        <small>When Deezer has no lyrics or no synced ones, look them up on LRCLIB. Sends only the title, artist, album and length.</small>
+      </div>
+      <Toggle label="Lyrics from LRCLIB" on={on} onChange={(lyricsFallback) => player.updateSettings({ lyricsFallback })} />
+    </div>
+  );
+}
+
 function Account() {
   const account = useSession((s) => s.auth?.account ?? null);
   const [leaving, setLeaving] = useState(false);
@@ -301,6 +318,7 @@ function Account() {
         <DiscordSetting />
         <AmbientSetting />
         <PodcastVideoSetting />
+        <LyricsSetting />
       </div>
     );
   }
@@ -330,6 +348,7 @@ function Account() {
       <DiscordSetting />
       <AmbientSetting />
       <PodcastVideoSetting />
+      <LyricsSetting />
     </div>
   );
 }
