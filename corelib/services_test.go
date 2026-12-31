@@ -1496,9 +1496,90 @@ func TestErroredFinishSkipsToNextTrack(t *testing.T) {
 	if engineSkipFailedOnFinish() {
 		t.Fatal("the streak limit must stop the skipping")
 	}
-	// A track that played through ends the streak.
-	resetStreamFailures()
+	// Reaching the limit starts the count over: the next time playback is
+	// started by hand, a failure is skipped again.
 	if !engineSkipFailedOnFinish() {
-		t.Fatal("after a good track the next failure is skipped again")
+		t.Fatal("after the limit the count starts over")
+	}
+}
+
+// TestStreamFailureStreakOnlyResetsOnAPlayedTrack: failures in a row count up
+// however far apart they are (a failing stream can take more than a minute to
+// give up), and only a track that played through starts the count over.
+func TestStreamFailureStreakOnlyResetsOnAPlayedTrack(t *testing.T) {
+	t.Cleanup(resetStreamFailures)
+	resetStreamFailures()
+	for want := 1; want <= autoAdvanceMaxFails; want++ {
+		if got := noteStreamFailure(); got != want {
+			t.Fatalf("streak = %d, want %d", got, want)
+		}
+	}
+	noteStreamFailure()
+	noteStreamFailure()
+	resetStreamFailures() // what onNaturalFinish does for a track that played
+	if got := noteStreamFailure(); got != 1 {
+		t.Fatalf("streak after a played track = %d, want 1", got)
+	}
+}
+
+// TestAutoAdvanceRetryHeldByPauseAndResumed: a pause (or the sleep timer)
+// during the wait before a retry stops the run, so no music starts after it,
+// and the next resume starts the held track.
+func TestAutoAdvanceRetryHeldByPauseAndResumed(t *testing.T) {
+	t.Cleanup(resetEngineQueue)
+	prev := autoAdvanceSleep
+	t.Cleanup(func() { autoAdvanceSleep = prev })
+
+	queueMu.Lock()
+	engineQ.Set([]deezer.Track{{ID: "1"}, {ID: "2"}, {ID: "3"}}, 1)
+	queueMu.Unlock()
+
+	if autoAdvanceHold() {
+		t.Fatal("nothing is retrying yet: there is nothing to hold")
+	}
+	held := false
+	autoAdvanceSleep = func(time.Duration) { held = autoAdvanceHold() } // paused while waiting
+	tries := 0
+	seq := nextPlaySeq()
+	ok := autoAdvanceRun(deezer.Track{ID: "2"}, seq, 0, func(deezer.Track, uint64) bool { tries++; return false })
+	if ok || tries != 1 || !held {
+		t.Fatalf("ok=%v tries=%d held=%v, want one try and a held run", ok, tries, held)
+	}
+	if got := engineQueueIndex(); got != 1 {
+		t.Fatalf("queue cursor = %d, want 1 (untouched)", got)
+	}
+	before := playSeq.Load()
+	if !autoAdvanceResumeHeld() {
+		t.Fatal("a resume should start the held track")
+	}
+	if playSeq.Load() == before {
+		t.Fatal("the resumed start must claim a play seq")
+	}
+	if autoAdvanceResumeHeld() {
+		t.Fatal("the held track is started once")
+	}
+}
+
+// TestAutoAdvanceRetryStopsWhenQueueMoved: the queue cursor moved while the
+// run waited (a queue set or a cursor move does not bump playSeq), so the
+// track is no longer the one to start.
+func TestAutoAdvanceRetryStopsWhenQueueMoved(t *testing.T) {
+	t.Cleanup(resetEngineQueue)
+	prev := autoAdvanceSleep
+	t.Cleanup(func() { autoAdvanceSleep = prev })
+
+	queueMu.Lock()
+	engineQ.Set([]deezer.Track{{ID: "1"}, {ID: "2"}, {ID: "3"}}, 1)
+	queueMu.Unlock()
+
+	autoAdvanceSleep = func(time.Duration) { engineQueueSetIndex(0) }
+	tries := 0
+	seq := nextPlaySeq()
+	ok := autoAdvanceRun(deezer.Track{ID: "2"}, seq, 0, func(deezer.Track, uint64) bool { tries++; return false })
+	if ok || tries != 1 {
+		t.Fatalf("ok=%v tries=%d, want one try and no retry", ok, tries)
+	}
+	if got := engineQueueIndex(); got != 0 {
+		t.Fatalf("queue cursor = %d, want 0 (where the listener put it)", got)
 	}
 }

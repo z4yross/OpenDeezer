@@ -180,6 +180,8 @@ func DZInit(arl *C.char) C.int {
 		// engine-side auto-advance vs. GUI finished-counter split, publishes the
 		// end-of-track edge to /events subscribers, and pushes a fresh snapshot.
 		player.SetOnFinish(onNaturalFinish)
+		// The sleep timer running out also ends a pending auto-advance retry.
+		player.SetOnSleepExpired(func() { autoAdvanceHold() })
 	}
 	mu.Unlock()
 
@@ -460,6 +462,12 @@ func DZPause() {
 		}
 		return
 	}
+	// An auto-advance that is retrying a failed start has the player stopped,
+	// where Pause does nothing: hold the retry instead, until a resume.
+	if autoAdvanceHold() {
+		notifyControlState()
+		return
+	}
 	withPlayerNotify(func(p *audio.Player) { p.Pause() })
 }
 
@@ -476,6 +484,9 @@ func DZResume() {
 	if engineResumePending() { // a queue restored after a restart: start it
 		return
 	}
+	if autoAdvanceResumeHeld() { // a retry a pause or the sleep timer held back
+		return
+	}
 	withPlayerNotify(func(p *audio.Player) { p.Resume() })
 }
 
@@ -488,6 +499,13 @@ func DZTogglePause() {
 		return
 	}
 	if engineResumePending() { // a queue restored after a restart: start it
+		return
+	}
+	if autoAdvanceResumeHeld() { // a retry a pause or the sleep timer held back
+		return
+	}
+	if autoAdvanceHold() { // retrying a failed start: the toggle is a pause
+		notifyControlState()
 		return
 	}
 	withPlayerNotify(func(p *audio.Player) { p.TogglePause() })

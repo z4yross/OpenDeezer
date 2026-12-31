@@ -247,6 +247,7 @@ type Player struct {
 	cbCount     atomic.Int64 // audio callbacks served (diagnostics)
 	cbUnderrun  atomic.Int64 // callbacks with a short read (ring starvation)
 	onFinish    atomic.Pointer[finishCallback]
+	onSleep     atomic.Pointer[finishCallback] // duration sleep timer ran out
 
 	// streamCache is the optional raw-stream cache (see SetStreamCache) handed
 	// to each new source. Set once at startup, before playback; read without
@@ -597,6 +598,17 @@ func (p *Player) SetOnFinish(fn func()) {
 		p.onFinish.Store(&finishCallback{fn: fn})
 	}
 }
+
+// SetOnSleepExpired sets a callback for the moment the duration sleep timer
+// runs out, whatever the player state (the player itself only pauses a
+// playing track). It runs on the manage goroutine and must not block.
+func (p *Player) SetOnSleepExpired(fn func()) {
+	if fn == nil {
+		p.onSleep.Store(nil)
+	} else {
+		p.onSleep.Store(&finishCallback{fn: fn})
+	}
+}
 func (p *Player) State() State      { return State(p.state.Load()) }
 func (p *Player) LastError() string { s, _ := p.lastErr.Load().(string); return s }
 func (p *Player) PositionMS() int64 {
@@ -744,6 +756,9 @@ func (p *Player) manage() {
 					}
 					p.clearSleep()
 					p.sleepGain.Store(math.Float64bits(1))
+					if cb := p.onSleep.Load(); cb != nil && cb.fn != nil {
+						cb.fn()
+					}
 				case remain <= sleepFadeNS:
 					p.sleepGain.Store(math.Float64bits(float64(remain) / float64(sleepFadeNS)))
 				}

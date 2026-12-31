@@ -1237,10 +1237,7 @@ const (
 	// autoAdvanceMaxFails is how many starts in a row may fail before the
 	// auto-advance gives up. With two tries per track that is three tracks.
 	autoAdvanceMaxFails = 6
-	// autoAdvanceFailWindow: a stream failure older than this no longer counts
-	// toward the streak (see noteStreamFailure).
-	autoAdvanceFailWindow = time.Minute
-	autoAdvanceMaxWait    = 15 * time.Second
+	autoAdvanceMaxWait  = 15 * time.Second
 )
 
 // autoAdvanceWait is the pause before the attempt that follows fails failures
@@ -1285,11 +1282,18 @@ func autoAdvanceLaunch(t deezer.Track, seq uint64, fails int) {
 // further, or after autoAdvanceMaxFails failures in a row. It reports whether
 // a track started. Blocking; run it off the player's manage goroutine.
 func autoAdvanceRun(t deezer.Track, seq uint64, fails int, try func(deezer.Track, uint64) bool) bool {
+	defer autoAdvanceRetryDone(seq)
 	retried := false
 	for {
 		if fails > 0 {
+			// From here a pause or the sleep timer can hold the run
+			// (autoAdvanceHold): the player is stopped, so they would
+			// otherwise do nothing and the music would start after them.
+			autoAdvanceRetrySet(t, seq)
 			autoAdvanceSleep(autoAdvanceWait(fails))
-			if playSuperseded(seq) {
+			// The queue may have been edited while waiting (a queue set or a
+			// cursor move does not supersede seq): t must still be its row.
+			if playSuperseded(seq) || !engineQueueCurrentIs(t.ID) {
 				return false
 			}
 		}
@@ -1318,6 +1322,78 @@ func autoAdvanceRun(t deezer.Track, seq uint64, fails int, try func(deezer.Track
 	}
 }
 
+// engineQueueCurrentIs reports whether the queue's current row is track id.
+func engineQueueCurrentIs(id string) bool {
+	queueMu.Lock()
+	defer queueMu.Unlock()
+	cur, ok := engineQ.Current()
+	return ok && cur.ID != "" && cur.ID == id
+}
+
+// autoAdvanceRetry is the auto-advance run that is between attempts (active,
+// with its seq and the track it is about to try) and the track a pause or the
+// sleep timer held back (held), which the next resume starts.
+var autoAdvanceRetry struct {
+	sync.Mutex
+	active  bool
+	seq     uint64
+	track   deezer.Track
+	held    deezer.Track
+	hasHeld bool
+}
+
+func autoAdvanceRetrySet(t deezer.Track, seq uint64) {
+	autoAdvanceRetry.Lock()
+	autoAdvanceRetry.active, autoAdvanceRetry.seq, autoAdvanceRetry.track = true, seq, t
+	autoAdvanceRetry.Unlock()
+}
+
+func autoAdvanceRetryDone(seq uint64) {
+	autoAdvanceRetry.Lock()
+	if autoAdvanceRetry.active && autoAdvanceRetry.seq == seq {
+		autoAdvanceRetry.active = false
+	}
+	autoAdvanceRetry.Unlock()
+}
+
+// autoAdvanceHold stops an auto-advance run that is retrying, for a pause or
+// an expired sleep timer, and remembers its track so a resume starts it
+// (autoAdvanceResumeHeld). It reports whether there was such a run. Cheap and
+// non-blocking: the sleep timer calls it from the player's manage goroutine.
+func autoAdvanceHold() bool {
+	autoAdvanceRetry.Lock()
+	defer autoAdvanceRetry.Unlock()
+	if !autoAdvanceRetry.active || playSuperseded(autoAdvanceRetry.seq) {
+		return false
+	}
+	playSeq.Add(1) // the run drops out at its next check
+	autoAdvanceRetry.active = false
+	autoAdvanceRetry.held, autoAdvanceRetry.hasHeld = autoAdvanceRetry.track, true
+	return true
+}
+
+// autoAdvanceResumeHeld starts the track autoAdvanceHold held back, when the
+// queue still sits on it and nothing else was started meanwhile. It reports
+// whether it took the resume.
+func autoAdvanceResumeHeld() bool {
+	autoAdvanceRetry.Lock()
+	t, ok := autoAdvanceRetry.held, autoAdvanceRetry.hasHeld
+	autoAdvanceRetry.held, autoAdvanceRetry.hasHeld = deezer.Track{}, false
+	autoAdvanceRetry.Unlock()
+	if !ok || !engineQueueCurrentIs(t.ID) {
+		return false
+	}
+	if p := curPlayer(); p != nil {
+		switch p.State() {
+		case audio.Playing, audio.Paused, audio.Loading:
+			return false // something else is on the player already
+		}
+	}
+	seq := nextPlaySeq()
+	go autoAdvanceLaunch(t, seq, 0)
+	return true
+}
+
 // engineQueueSkipFailed moves the queue cursor past the row failedID, which
 // could not be played, and returns the row to try instead. It moves only while
 // failedID is still the queue's current row (the listener did not change the
@@ -1333,24 +1409,26 @@ func engineQueueSkipFailed(failedID string) (deezer.Track, bool) {
 }
 
 // streamFailStreak counts stream failures in a row for engineSkipFailedOnFinish: a
-// track whose stream resolved but died before any audio. A track that plays
-// through resets it, and so does autoAdvanceFailWindow without a failure.
+// track whose stream resolved but died before any audio. Only a track that
+// played through resets it (onNaturalFinish). Time does not: one failing
+// stream can take well over a minute to give up (idle timeouts plus resume
+// attempts), so failures in a row are far apart. Reaching the limit starts
+// the count over, for the next time the listener starts playback.
 var streamFailStreak struct {
 	sync.Mutex
-	n    int
-	last time.Time
+	n int
 }
 
 // noteStreamFailure records one more failure and returns the streak length.
-func noteStreamFailure(now time.Time) int {
+func noteStreamFailure() int {
 	streamFailStreak.Lock()
 	defer streamFailStreak.Unlock()
-	if now.Sub(streamFailStreak.last) > autoAdvanceFailWindow {
+	streamFailStreak.n++
+	n := streamFailStreak.n
+	if n >= autoAdvanceMaxFails {
 		streamFailStreak.n = 0
 	}
-	streamFailStreak.n++
-	streamFailStreak.last = now
-	return streamFailStreak.n
+	return n
 }
 
 func resetStreamFailures() {
@@ -1369,7 +1447,7 @@ func engineSkipFailedOnFinish() bool {
 	if failedID == "" {
 		return false
 	}
-	fails := noteStreamFailure(time.Now())
+	fails := noteStreamFailure()
 	if fails >= autoAdvanceMaxFails {
 		odlog.Warn("auto-advance: %d streams in a row failed; stopping", fails)
 		return false
