@@ -503,6 +503,8 @@ func DZStop() {
 	}
 	// Record the in-progress listen before halting: the next Play sees the
 	// player Stopped and skips recording, so this is the only chance.
+	// A stop also ends an auto-advance that is still resolving or retrying.
+	playSeq.Add(1)
 	withPlayerNotify(func(p *audio.Player) { noteTrackTransition(p); p.Stop() })
 }
 

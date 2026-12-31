@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1337,5 +1338,167 @@ func TestFetchCiphertextToCache(t *testing.T) {
 	}
 	if string(got) != string(want) {
 		t.Fatalf("cached body = %q, want %q", got, want)
+	}
+}
+
+// noAutoAdvanceSleep makes autoAdvanceRun's pauses instant and returns them.
+func noAutoAdvanceSleep(t *testing.T) *[]time.Duration {
+	t.Helper()
+	var waits []time.Duration
+	prev := autoAdvanceSleep
+	autoAdvanceSleep = func(d time.Duration) { waits = append(waits, d) }
+	t.Cleanup(func() { autoAdvanceSleep = prev })
+	return &waits
+}
+
+// TestAutoAdvanceRetriesThenSkipsFailedTrack: a next track that does not start
+// is tried once more and then skipped, so playback goes on by itself instead
+// of staying stopped until someone presses next.
+func TestAutoAdvanceRetriesThenSkipsFailedTrack(t *testing.T) {
+	t.Cleanup(resetEngineQueue)
+	waits := noAutoAdvanceSleep(t)
+
+	queueMu.Lock()
+	engineQ.Set([]deezer.Track{{ID: "1"}, {ID: "2"}, {ID: "3"}}, 1) // the advance already moved to 2
+	queueMu.Unlock()
+
+	var tried []string
+	seq := nextPlaySeq()
+	ok := autoAdvanceRun(deezer.Track{ID: "2"}, seq, 0, func(tr deezer.Track, _ uint64) bool {
+		tried = append(tried, tr.ID)
+		return tr.ID == "3"
+	})
+	if !ok {
+		t.Fatal("the run should end with a started track")
+	}
+	if got := strings.Join(tried, ","); got != "2,2,3" {
+		t.Fatalf("tried %s, want 2,2,3", got)
+	}
+	if got := engineQueueIndex(); got != 2 {
+		t.Fatalf("queue cursor = %d, want 2 (the track that started)", got)
+	}
+	if len(*waits) != 2 || (*waits)[0] != time.Second || (*waits)[1] != 2*time.Second {
+		t.Fatalf("waits = %v, want [1s 2s]", *waits)
+	}
+}
+
+// TestAutoAdvanceGivesUpAfterFailStreak: during an outage the run stops after
+// autoAdvanceMaxFails attempts instead of running through the whole queue.
+func TestAutoAdvanceGivesUpAfterFailStreak(t *testing.T) {
+	t.Cleanup(resetEngineQueue)
+	noAutoAdvanceSleep(t)
+
+	ts := make([]deezer.Track, 20)
+	for i := range ts {
+		ts[i] = deezer.Track{ID: strconv.Itoa(i + 1)}
+	}
+	queueMu.Lock()
+	engineQ.Set(ts, 0)
+	queueMu.Unlock()
+
+	tries := 0
+	seq := nextPlaySeq()
+	if autoAdvanceRun(ts[0], seq, 0, func(deezer.Track, uint64) bool { tries++; return false }) {
+		t.Fatal("nothing started, the run must report that")
+	}
+	if tries != autoAdvanceMaxFails {
+		t.Fatalf("tried %d times, want %d", tries, autoAdvanceMaxFails)
+	}
+	if got := engineQueueIndex(); got != 2 {
+		t.Fatalf("queue cursor = %d, want 2 (two tries per track)", got)
+	}
+}
+
+// TestAutoAdvanceRunStopsWhenSuperseded: a newer play (or a stop) ends the
+// retries, and the queue is left alone.
+func TestAutoAdvanceRunStopsWhenSuperseded(t *testing.T) {
+	t.Cleanup(resetEngineQueue)
+	noAutoAdvanceSleep(t)
+
+	queueMu.Lock()
+	engineQ.Set([]deezer.Track{{ID: "1"}, {ID: "2"}, {ID: "3"}}, 1)
+	queueMu.Unlock()
+
+	tries := 0
+	seq := nextPlaySeq()
+	ok := autoAdvanceRun(deezer.Track{ID: "2"}, seq, 0, func(deezer.Track, uint64) bool {
+		tries++
+		playSeq.Add(1) // the listener started something else meanwhile
+		return false
+	})
+	if ok || tries != 1 {
+		t.Fatalf("ok=%v tries=%d, want a single try and no start", ok, tries)
+	}
+	if got := engineQueueIndex(); got != 1 {
+		t.Fatalf("queue cursor = %d, want 1 (untouched)", got)
+	}
+}
+
+// TestSkipFailedIgnoresRepeatOneAndForeignTrack: repeat-one does not hold the
+// queue on a track that cannot play, and a track the queue does not own is
+// not skipped.
+func TestSkipFailedIgnoresRepeatOneAndForeignTrack(t *testing.T) {
+	t.Cleanup(resetEngineQueue)
+
+	queueMu.Lock()
+	engineQ.Set([]deezer.Track{{ID: "1"}, {ID: "2"}}, 0)
+	engineQ.SetRepeat(queue.RepeatOne)
+	queueMu.Unlock()
+
+	if _, ok := engineQueueSkipFailed("9"); ok {
+		t.Fatal("a track that is not the queue's current row must not move the queue")
+	}
+	next, ok := engineQueueSkipFailed("1")
+	if !ok || next.ID != "2" {
+		t.Fatalf("skip = %q, %v; want track 2", next.ID, ok)
+	}
+}
+
+// TestErroredFinishSkipsToNextTrack: a stream that failed with nothing heard
+// moves the engine queue on (it used to leave playback stopped), up to the
+// failure streak limit; a track that played through resets the streak.
+func TestErroredFinishSkipsToNextTrack(t *testing.T) {
+	t.Cleanup(resetEngineQueue)
+	t.Cleanup(func() { setCurrentTrack(deezer.Track{}) })
+	t.Cleanup(resetStreamFailures)
+	resetStreamFailures()
+
+	ts := make([]deezer.Track, 20)
+	for i := range ts {
+		ts[i] = deezer.Track{ID: strconv.Itoa(i + 1)}
+	}
+	queueMu.Lock()
+	engineQ.Set(ts, 0)
+	queueMu.Unlock()
+
+	// A track the engine queue does not own: nothing moves.
+	setCurrentTrack(deezer.Track{ID: "99"})
+	if engineSkipFailedOnFinish() {
+		t.Fatal("a foreign track must not be skipped by the engine queue")
+	}
+	resetStreamFailures()
+
+	for i := 0; i < autoAdvanceMaxFails-1; i++ {
+		setCurrentTrack(ts[i])
+		before := playSeq.Load()
+		if !engineSkipFailedOnFinish() {
+			t.Fatalf("failure %d: the queue should move on", i+1)
+		}
+		if playSeq.Load() == before {
+			t.Fatal("the skip must claim a play seq for its async launch")
+		}
+		if got := engineQueueIndex(); got != i+1 {
+			t.Fatalf("failure %d: queue cursor = %d, want %d", i+1, got, i+1)
+		}
+	}
+	// One failure too many in a row: stop instead of draining the queue.
+	setCurrentTrack(ts[autoAdvanceMaxFails-1])
+	if engineSkipFailedOnFinish() {
+		t.Fatal("the streak limit must stop the skipping")
+	}
+	// A track that played through ends the streak.
+	resetStreamFailures()
+	if !engineSkipFailedOnFinish() {
+		t.Fatal("after a good track the next failure is skipped again")
 	}
 }

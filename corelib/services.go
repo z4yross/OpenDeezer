@@ -293,9 +293,13 @@ func preparePlan(c *deezer.Client, id string) (*deezer.StreamPlan, error) {
 // to /events subscribers, and push a fresh state snapshot.
 func onNaturalFinish() {
 	if erroredFinish() {
+		// The stream died before anything was heard. When the engine queue owns
+		// the track, go on to the next one instead of sitting silent.
+		engineSkipFailedOnFinish()
 		notifyControlState()
 		return
 	}
+	resetStreamFailures() // a track played through: the failure streak is over
 	tid := currentTrack().ID
 	noteTrackFinished()
 	persistFinishedMeta(tid)
@@ -1215,13 +1219,168 @@ func engineAdvanceOnFinish() bool {
 	// async resolve below bumps past it, so the resolver drops the stale result
 	// instead of clobbering the user's track. (B3)
 	seq := nextPlaySeq()
-	go func() {
-		c, p := curClient(), curPlayer()
-		if c == nil || p == nil {
-			return
+	go autoAdvanceLaunch(next, seq, 0)
+	return true
+}
+
+// ---- auto-advance recovery ----
+//
+// The auto-advance used to try the next track once. When its stream could not
+// be resolved (a network blip, a track that is gone) or the stream died before
+// any audio came out, playback stayed stopped until someone pressed next. Now
+// a track that does not start is tried once more and then skipped, with a
+// growing pause between attempts, until one starts or autoAdvanceMaxFails
+// attempts in a row have failed (a real outage: give up instead of running
+// through the whole queue).
+
+const (
+	// autoAdvanceMaxFails is how many starts in a row may fail before the
+	// auto-advance gives up. With two tries per track that is three tracks.
+	autoAdvanceMaxFails = 6
+	// autoAdvanceFailWindow: a stream failure older than this no longer counts
+	// toward the streak (see noteStreamFailure).
+	autoAdvanceFailWindow = time.Minute
+	autoAdvanceMaxWait    = 15 * time.Second
+)
+
+// autoAdvanceWait is the pause before the attempt that follows fails failures
+// in a row: 1 s, 2 s, 4 s, 8 s, then autoAdvanceMaxWait.
+func autoAdvanceWait(fails int) time.Duration {
+	if fails < 1 {
+		return 0
+	}
+	if fails > 4 {
+		return autoAdvanceMaxWait
+	}
+	return time.Second << (fails - 1)
+}
+
+// autoAdvanceSleep waits between attempts (tests replace it).
+var autoAdvanceSleep = time.Sleep
+
+// autoAdvanceTry resolves and starts t unless a newer play superseded seq.
+func autoAdvanceTry(t deezer.Track, seq uint64) bool {
+	c, p := curClient(), curPlayer()
+	if c == nil || p == nil {
+		return false
+	}
+	return enginePlayResolvedGuarded(c, p, t, seq)
+}
+
+// autoAdvanceLaunch is the goroutine body of an auto-advance: nothing to do
+// without a session and a player (a logout bumps playSeq, which ends a run
+// that is already going).
+func autoAdvanceLaunch(t deezer.Track, seq uint64, fails int) {
+	if curClient() == nil || curPlayer() == nil {
+		return
+	}
+	autoAdvanceRun(t, seq, fails, autoAdvanceTry)
+}
+
+// autoAdvanceRun starts t for the auto-advance launch that claimed seq, and
+// keeps going when it does not start: the same track once more, then the next
+// queue row, and so on. fails is how many starts in a row already failed
+// before this call (it sets the first pause and counts toward the limit). It
+// stops as soon as a newer play supersedes seq, when the queue has nothing
+// further, or after autoAdvanceMaxFails failures in a row. It reports whether
+// a track started. Blocking; run it off the player's manage goroutine.
+func autoAdvanceRun(t deezer.Track, seq uint64, fails int, try func(deezer.Track, uint64) bool) bool {
+	retried := false
+	for {
+		if fails > 0 {
+			autoAdvanceSleep(autoAdvanceWait(fails))
+			if playSuperseded(seq) {
+				return false
+			}
 		}
-		enginePlayResolvedGuarded(c, p, next, seq)
-	}()
+		if try(t, seq) {
+			return true
+		}
+		if playSuperseded(seq) {
+			return false
+		}
+		fails++
+		if fails >= autoAdvanceMaxFails {
+			odlog.Warn("auto-advance: %d tracks in a row could not start; stopping", fails)
+			return false
+		}
+		if !retried {
+			retried = true
+			continue
+		}
+		next, ok := engineQueueSkipFailed(t.ID)
+		if !ok {
+			return false
+		}
+		odlog.Warn("auto-advance: track %s could not start; skipping it", t.ID)
+		notifyControlState() // the queue cursor moved
+		t, retried = next, false
+	}
+}
+
+// engineQueueSkipFailed moves the queue cursor past the row failedID, which
+// could not be played, and returns the row to try instead. It moves only while
+// failedID is still the queue's current row (the listener did not change the
+// queue meanwhile). Repeat-one does not hold it on the failing track.
+func engineQueueSkipFailed(failedID string) (deezer.Track, bool) {
+	queueMu.Lock()
+	defer queueMu.Unlock()
+	cur, ok := engineQ.Current()
+	if !ok || cur.ID == "" || cur.ID != failedID {
+		return deezer.Track{}, false
+	}
+	return advancePastHeardLocked()
+}
+
+// streamFailStreak counts stream failures in a row for engineSkipFailedOnFinish: a
+// track whose stream resolved but died before any audio. A track that plays
+// through resets it, and so does autoAdvanceFailWindow without a failure.
+var streamFailStreak struct {
+	sync.Mutex
+	n    int
+	last time.Time
+}
+
+// noteStreamFailure records one more failure and returns the streak length.
+func noteStreamFailure(now time.Time) int {
+	streamFailStreak.Lock()
+	defer streamFailStreak.Unlock()
+	if now.Sub(streamFailStreak.last) > autoAdvanceFailWindow {
+		streamFailStreak.n = 0
+	}
+	streamFailStreak.n++
+	streamFailStreak.last = now
+	return streamFailStreak.n
+}
+
+func resetStreamFailures() {
+	streamFailStreak.Lock()
+	streamFailStreak.n = 0
+	streamFailStreak.Unlock()
+}
+
+// engineSkipFailedOnFinish handles an errored finish (the stream failed with
+// nothing heard) of the engine queue's current track: it launches the
+// auto-advance onto the next row. It reports whether it did. Nothing happens
+// when the engine queue does not own the track (a native GUI's own queue
+// decides) or when too many tracks in a row have failed.
+func engineSkipFailedOnFinish() bool {
+	failedID := currentTrack().ID
+	if failedID == "" {
+		return false
+	}
+	fails := noteStreamFailure(time.Now())
+	if fails >= autoAdvanceMaxFails {
+		odlog.Warn("auto-advance: %d streams in a row failed; stopping", fails)
+		return false
+	}
+	next, ok := engineQueueSkipFailed(failedID)
+	if !ok {
+		return false
+	}
+	odlog.Warn("auto-advance: the stream of track %s failed; skipping it", failedID)
+	seq := nextPlaySeq()
+	go autoAdvanceLaunch(next, seq, fails)
 	return true
 }
 

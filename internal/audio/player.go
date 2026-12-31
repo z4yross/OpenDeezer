@@ -142,6 +142,40 @@ var streamHTTPClient = &http.Client{
 	},
 }
 
+// streamIdleTimeout is how long a stream body may deliver nothing before the
+// read is failed so the download resumes on a fresh connection. The download
+// is never throttled by playback (the whole body is buffered as fast as it
+// arrives), so a read this quiet is a stalled connection. A variable so tests
+// can shorten it.
+var streamIdleTimeout = 20 * time.Second
+
+// idleBody is a response body whose Read fails when no data arrives within d:
+// a timer armed for the duration of each Read closes the body, which unblocks
+// the read with an error.
+type idleBody struct {
+	rc io.ReadCloser
+	d  time.Duration
+	t  *time.Timer
+}
+
+func newIdleBody(rc io.ReadCloser, d time.Duration) *idleBody {
+	t := time.AfterFunc(d, func() { _ = rc.Close() })
+	t.Stop()
+	return &idleBody{rc: rc, d: d, t: t}
+}
+
+func (b *idleBody) Read(p []byte) (int, error) {
+	b.t.Reset(b.d)
+	n, err := b.rc.Read(p)
+	b.t.Stop()
+	return n, err
+}
+
+func (b *idleBody) Close() error {
+	b.t.Stop()
+	return b.rc.Close()
+}
+
 // source is one track's pipeline: download+decrypt -> streamBuffer -> decoder ->
 // pcmRing. The download and decode each run on their own goroutine.
 type source struct {
@@ -1152,6 +1186,11 @@ func (s *source) download() {
 				continue
 			}
 		}
+		// A connection that goes quiet without closing would otherwise block the
+		// read for as long as the track is current (silence once the buffered
+		// audio runs out). The guard fails such a read, and the resume below
+		// re-requests the rest.
+		resp.Body = newIdleBody(resp.Body, streamIdleTimeout)
 		if !lenSet {
 			if total := totalLength(resp); total > 0 {
 				s.sb.setContentLength(total)
