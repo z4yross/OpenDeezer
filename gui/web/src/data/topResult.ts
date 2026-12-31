@@ -26,14 +26,29 @@ export function normalize(text: string): string {
     .trim();
 }
 
+/** Articles a name may open with, in the languages most of the catalogue is in. */
+const ARTICLE = /^(?:the|el|la|los|las|le|les) (?=.)/;
+
 /**
+ * A normalized name without the article it opens with: "The Wild Project" is
+ * found as "wild project", "La Cotorrisa" as "cotorrisa". A name that is only
+ * an article stays as it is.
+ */
+function withoutArticle(normalized: string): string {
+  return normalized.replace(ARTICLE, '');
+}
+
+/**
+ * A leading article counts on neither side ("The Beatles" is the same as
+ * "beatles").
+ *
  * Words are told apart by spaces, so in scripts written without them (Chinese,
  * Japanese, Thai) a name only ever scores 3 (same) or 0; "starts with" and
  * "holds" need a space after or around the query.
  */
 export function matchScore(name: string, query: string): MatchScore {
-  const n = normalize(name);
-  const q = normalize(query);
+  const n = withoutArticle(normalize(name));
+  const q = withoutArticle(normalize(query));
   if (!n || !q) return 0;
   // "AC/DC" and "acdc", "Leyendas-Legendarias" and "leyendas legendarias" are the same thing typed.
   if (n === q || n.replace(/ /g, '') === q.replace(/ /g, '')) return 3;
@@ -67,12 +82,18 @@ interface Titled {
 
 export type TopResult<A, P> = { kind: 'artist'; artist: A } | { kind: 'podcast'; podcast: P } | null;
 
-/** The item among `list` that answers the query best (the first of equals), with its score; null when none does. */
-function best<T>(list: T[], label: (item: T) => string, query: string): { item: T; score: MatchScore } | null {
+/**
+ * The show among `list` that answers the query best, with its score; null when
+ * none does. Among equals the one with more fans, then the first: Deezer lists
+ * some shows twice ("La Cotorrisa", an old feed and the current one), and the
+ * one people follow is the one meant.
+ */
+function best<T extends Titled>(list: T[], query: string): { item: T; score: MatchScore } | null {
   let found: { item: T; score: MatchScore } | null = null;
   for (const item of list) {
-    const score = matchScore(label(item), query);
-    if (score > 0 && (!found || score > found.score)) found = { item, score };
+    const score = matchScore(item.title, query);
+    if (score === 0) continue;
+    if (!found || score > found.score || (score === found.score && (item.fans ?? 0) > (found.item.fans ?? 0))) found = { item, score };
   }
   return found;
 }
@@ -101,7 +122,7 @@ export function topResult<A extends Named, P extends Titled>(found: { artists: A
   const exact = found.artists.slice(0, ARTISTS_LOOKED_AT).find((a) => matchScore(a.name, query) === 3);
   const artist = exact ?? found.artists[0];
   const artistScore = artist ? matchScore(artist.name, query) : 0;
-  const show = best(found.podcasts, (p) => p.title, query);
+  const show = best(found.podcasts, query);
   if (show && show.score >= STRONG) {
     const artistFans = artist?.fans ?? 0;
     const moreFans = show.item.fans !== undefined ? show.item.fans >= artistFans : artistFans < ARTIST_FANS_TO_KEEP;
@@ -115,5 +136,5 @@ export function topResult<A extends Named, P extends Titled>(found: { artists: A
 
 /** "Everything" lists podcasts above albums and playlists when one of them is a strong match. */
 export function podcastsFirst<P extends Titled>(podcasts: P[], query: string): boolean {
-  return (best(podcasts, (p) => p.title, query)?.score ?? 0) >= STRONG;
+  return (best(podcasts, query)?.score ?? 0) >= STRONG;
 }

@@ -36,7 +36,7 @@ test('matchScore: same, starts with, holds, nothing', () => {
   assert.equal(matchScore('Leyendas Legendárias', 'LEYENDAS  legendarias'), 3);
   assert.equal(matchScore('AC/DC', 'acdc'), 3);
   assert.equal(matchScore('Leyendas Legendarias', 'leyendas'), 2);
-  assert.equal(matchScore('Las Leyendas Legendarias', 'leyendas'), 1);
+  assert.equal(matchScore('Somos Leyendas Legendarias', 'leyendas'), 1);
   assert.equal(matchScore('Leyendasx', 'leyendas'), 0);
   assert.equal(matchScore('Anything', ''), 0);
 });
@@ -83,8 +83,8 @@ test('topResult: starts-with ties go to the artist', () => {
 });
 
 test('topResult: a show that only holds the query never takes the card', () => {
-  assert.equal(pick([artist('Somebody')], [show('The Leyendas Hour')], 'leyendas'), 'artist Somebody');
-  assert.equal(pick([], [show('The Leyendas Hour')], 'leyendas'), null);
+  assert.equal(pick([artist('Somebody')], [show('Noche de Leyendas')], 'leyendas'), 'artist Somebody');
+  assert.equal(pick([], [show('Noche de Leyendas')], 'leyendas'), null);
 });
 
 test('topResult: with no artist, an exact show is the card', () => {
@@ -100,7 +100,7 @@ test('topResult: tracks are not considered, a track named as typed changes nothi
 test('podcastsFirst: only a strong podcast match moves the section up', () => {
   assert.equal(podcastsFirst([show('Leyendas Legendarias')], 'leyendas legendarias'), true);
   assert.equal(podcastsFirst([show('Leyendas Legendarias')], 'leyendas'), true);
-  assert.equal(podcastsFirst([show('The Leyendas Hour')], 'leyendas'), false);
+  assert.equal(podcastsFirst([show('Noche de Leyendas')], 'leyendas'), false);
   assert.equal(podcastsFirst([], 'leyendas'), false);
 });
 
@@ -111,7 +111,41 @@ test('topResult: a later artist only takes over from the first when named exactl
 });
 
 test('topResult: a show that only starts with the query needs more fans than an artist that holds it', () => {
-  assert.equal(pick([artist('The Beatles', 5_000_000)], [show('Beatles Talk', 20)], 'beatles'), 'artist The Beatles');
-  assert.equal(pick([artist('The Beatles', 500)], [show('Beatles Talk', 20_000)], 'beatles'), 'podcast Beatles Talk');
+  assert.equal(pick([artist('Fab Beatles Band', 5_000_000)], [show('Beatles Talk', 20)], 'beatles'), 'artist Fab Beatles Band');
+  assert.equal(pick([artist('Fab Beatles Band', 500)], [show('Beatles Talk', 20_000)], 'beatles'), 'podcast Beatles Talk');
   assert.equal(pick([artist('Unrelated', 5_000_000)], [show('Beatles Talk', 20)], 'beatles'), 'podcast Beatles Talk');
+});
+
+test('matchScore: a leading article counts on neither side', () => {
+  assert.equal(matchScore('The Wild Project', 'wild project'), 3);
+  assert.equal(matchScore('Wild Project', 'the wild project'), 3);
+  assert.equal(matchScore('La Cotorrisa', 'cotorrisa'), 3);
+  assert.equal(matchScore('The Joe Rogan Experience', 'joe rogan'), 2);
+  assert.equal(matchScore('Las Leyendas Legendarias', 'leyendas'), 2);
+  // An article in the middle is a word like any other, and a name that is only an article stays.
+  assert.equal(matchScore('Radio La Cotorrisa', 'cotorrisa'), 1);
+  assert.equal(matchScore('The The', 'the the'), 3);
+  assert.equal(matchScore('La', 'la'), 3);
+  assert.equal(matchScore('Lala Land', 'la'), 0);
+});
+
+test('topResult: t137, a show typed without its article still takes the card and moves podcasts up', () => {
+  // "cotorrisa": the music page (1,304 fans) used to keep the card and bury the show (24,777 fans).
+  assert.equal(pick([artist('La Cotorrisa', 1304)], [show('La Cotorrisa', 24_777)], 'cotorrisa'), 'podcast La Cotorrisa');
+  assert.equal(pick([artist('WilD Project', 688)], [show('The Wild Project', 8969)], 'wild project'), 'podcast The Wild Project');
+  assert.equal(podcastsFirst([show('The Wild Project')], 'wild project'), true);
+  assert.equal(podcastsFirst([show('The Joe Rogan Experience')], 'joe rogan'), true);
+  // An artist named with an article is still exact, so a small show does not take a big act's card.
+  assert.equal(pick([artist('The Beatles', 5_000_000)], [show('Beatles Talk', 20_000)], 'beatles'), 'artist The Beatles');
+});
+
+test('topResult: of two shows with the same name, the one with more fans is the card', () => {
+  assert.equal(pick([artist('La Cotorrisa', 1304)], [show('La Cotorrisa', 5095), show('La Cotorrisa', 24_777)], 'la cotorrisa'), 'podcast La Cotorrisa');
+  const shows = [show('La Cotorrisa', 5095), show('La Cotorrisa', 24_777)];
+  const top = topResult({ artists: [], podcasts: shows }, 'la cotorrisa');
+  assert.equal(top?.kind === 'podcast' && top.podcast, shows[1]);
+  // A better match still wins over more fans.
+  const mixed = [show('La Cotorrisa Extra', 90_000), show('La Cotorrisa', 10)];
+  const exact = topResult({ artists: [], podcasts: mixed }, 'la cotorrisa');
+  assert.equal(exact?.kind === 'podcast' && exact.podcast, mixed[1]);
 });
