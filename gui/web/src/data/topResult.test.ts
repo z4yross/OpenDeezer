@@ -149,3 +149,18 @@ test('topResult: of two shows with the same name, the one with more fans is the 
   const exact = topResult({ artists: [], podcasts: mixed }, 'la cotorrisa');
   assert.equal(exact?.kind === 'podcast' && exact.podcast, mixed[1]);
 });
+
+test('matchScore: a query that is only an article is matched as typed', () => {
+  assert.equal(matchScore('La Oreja de Van Gogh', 'la'), 2);
+  assert.equal(matchScore('Los Bunkers', 'los'), 2);
+  assert.equal(matchScore('The The', 'the'), 2);
+  assert.equal(matchScore('The', 'the'), 3);
+  assert.equal(matchScore('The The', 'the the'), 3);
+});
+
+test('topResult: an article as the query does not hand the card to a small show', () => {
+  // The artist still starts with "la", so the tie on "starts with" stays with the artist.
+  assert.equal(pick([artist('La Oreja de Van Gogh', 3_000_000)], [show('La La Land Podcast', 12)], 'la'), 'artist La Oreja de Van Gogh');
+  // "The The" is not named exactly "the": it does not replace the first artist.
+  assert.equal(pick([artist('The Beatles', 5_000_000), artist('The The', 90_000)], [], 'the'), 'artist The Beatles');
+});

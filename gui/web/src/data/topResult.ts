@@ -28,6 +28,7 @@ export function normalize(text: string): string {
 
 /** Articles a name may open with, in the languages most of the catalogue is in. */
 const ARTICLE = /^(?:the|el|la|los|las|le|les) (?=.)/;
+const BARE_ARTICLE = /^(?:the|el|la|los|las|le|les)$/;
 
 /**
  * A normalized name without the article it opens with: "The Wild Project" is
@@ -47,8 +48,18 @@ function withoutArticle(normalized: string): string {
  * "holds" need a space after or around the query.
  */
 export function matchScore(name: string, query: string): MatchScore {
-  const n = withoutArticle(normalize(name));
-  const q = withoutArticle(normalize(query));
+  const n = normalize(name);
+  const q = normalize(query);
+  const plain = wordScore(n, q);
+  // A query that is only an article ("the", "la") is matched as typed: with
+  // articles dropped "The The" would be named exactly "the", and
+  // "La Oreja de Van Gogh" would no longer start with "la".
+  if (BARE_ARTICLE.test(q)) return plain;
+  const bare = wordScore(withoutArticle(n), withoutArticle(q));
+  return bare > plain ? bare : plain;
+}
+
+function wordScore(n: string, q: string): MatchScore {
   if (!n || !q) return 0;
   // "AC/DC" and "acdc", "Leyendas-Legendarias" and "leyendas legendarias" are the same thing typed.
   if (n === q || n.replace(/ /g, '') === q.replace(/ /g, '')) return 3;
