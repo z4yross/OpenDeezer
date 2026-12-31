@@ -4,7 +4,8 @@ import { api } from '../api/client';
 import { isMock, modeUrl } from '../api/config';
 import type { LoginErrorKind, WebLoginStatus } from '../api/types';
 import { navigate } from '../router';
-import { session, useSession } from '../state/session';
+import { getToken } from '../api/token';
+import { session, useIsDevice, useSession } from '../state/session';
 
 const reasons: Record<Exclude<LoginErrorKind, ''> | 'unreachable', string> = {
   expired: 'That ARL is not valid or has expired. Copy a fresh one from deezer.com and try again.',
@@ -268,6 +269,24 @@ export function Connecting() {
 
 /** The engine does not answer. The app keeps trying on its own; the button tries now. */
 export function Unreachable() {
+  // A device that joined through the link: the engine is somebody else's computer, and there is no demo to offer.
+  const device = useIsDevice() || getToken() !== '';
+  if (device) {
+    return (
+      <main className="sheet login" role="alert">
+        <h1>Reconnecting…</h1>
+        <p>
+          The computer that plays the music is not answering. This page keeps trying and comes back on its own. If it
+          does not, check that this phone is on the same Wi-Fi as the computer.
+        </p>
+        <div className="gate-actions">
+          <button type="button" className="login-primary" onClick={session.retry}>
+            Try again
+          </button>
+        </div>
+      </main>
+    );
+  }
   return (
     <main className="sheet login" role="alert">
       <h1>Engine not reachable</h1>

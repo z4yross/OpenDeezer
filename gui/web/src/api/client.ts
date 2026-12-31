@@ -199,6 +199,8 @@ export const api = {
   queueSet: (tracks: Pick<ApiTrack, 'id'>[], index: number) =>
     request<ApiQueue>('/queue', { method: 'PUT', body: { tracks, index } }),
   queueAdd: (tracks: Pick<ApiTrack, 'id'>[], next: boolean) => post<ApiQueue>('/queue/add', { tracks, next }),
+  /** A listener's pick: queued behind the picks already waiting, played at once only when nothing is on. */
+  queueRequest: (tracks: Pick<ApiTrack, 'id'>[]) => post<ApiQueue>('/queue/add', { tracks, request: true }),
   queueJump: (index: number) => post<ApiQueue>('/queue/jump', { index }),
   /** Move the row at `from` to `to`; the cursor follows the playing row. */
   queueMove: (from: number, to: number) => post<ApiQueue>('/queue/move', { from, to }),

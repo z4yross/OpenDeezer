@@ -58,6 +58,24 @@ export function backoffDelay(attempt: number, baseMs = 1000, maxMs = 15000): num
   return Math.min(maxMs, baseMs * 2 ** Math.min(n - 1, 16));
 }
 
+/**
+ * How long a joined device goes without an answer, with its page on screen, before the link counts as down. A
+ * phone that was locked or in a pocket comes back with its Wi-Fi asleep: the first requests after the unlock
+ * fail, and a few seconds later everything works again. That is not a lost computer.
+ */
+export const DEVICE_DOWN_AFTER_MS = 12_000;
+
+/**
+ * Whether failed polls mean the link is down. `failingForMs` is how long nothing has answered while the page was
+ * on screen; a hidden page decides nothing (its requests are frozen or cut by the browser, whatever the engine
+ * does). `graceMs` 0 is the computer's own window: two failures in a row are enough there.
+ */
+export function linkIsDown(failures: number, failingForMs: number, hidden: boolean, graceMs: number, minFailures = 2): boolean {
+  if (failures < minFailures) return false;
+  if (graceMs <= 0) return true;
+  return !hidden && failingForMs >= graceMs;
+}
+
 /** The longest a `Retry-After` is obeyed for; a server asking for more is asked again then. */
 export const RETRY_AFTER_MAX_MS = 120_000;
 

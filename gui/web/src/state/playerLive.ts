@@ -252,6 +252,28 @@ function queueCommand(call: () => Promise<ApiQueue>): Promise<void> {
   return call().then((queue) => applyQueueAnswer(queue, sentAt), failed);
 }
 
+/**
+ * Ask for a track as a listener (a joined device): it waits behind the tracks asked for before it, and plays at
+ * once only when nothing is on. Resolves to the queue the engine answered with, or null when the request failed
+ * (the failure is on screen by then).
+ */
+export function requestTrack(id: string): Promise<ApiQueue | null> {
+  const sentAt = queueReports;
+  return api.queueRequest([wireTrack(id)]).then(
+    (queue) => {
+      applyQueueAnswer(queue, sentAt);
+      return queue;
+    },
+    (error: unknown) => {
+      // `failed` leaves a lost engine to the session's screen; a device rides short outages out with the app on
+      // screen, so the person who tapped is told that the song did not go through.
+      if (error instanceof ApiError && error.unreachable) notify('No answer from the computer. Try again in a moment.');
+      else failed(error);
+      return null;
+    },
+  );
+}
+
 function start(body: PlayRequest, label: string): void {
   store.set({ source: label });
   command(() => api.play(body));

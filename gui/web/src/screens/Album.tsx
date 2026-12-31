@@ -13,7 +13,7 @@ import { AlbumSkeleton } from '../components/Skeleton';
 import { Empty, Loaded } from '../components/states';
 import { startDownload } from '../state/downloads';
 import { useIsDevice } from '../state/session';
-import { player, shuffled, usePlayer } from '../state/player';
+import { playFromList, player, shuffled, usePlayer } from '../state/player';
 
 export function NotFound({ what }: { what: string }) {
   return (
@@ -52,6 +52,8 @@ function AlbumView({ album }: { album: AlbumData }) {
   const since = album.playedSince ? ` since ${album.playedSince}` : '';
   const mine = `You kept ${kept} of ${tracks.length}${counted ? ` · played ${plural(plays, 'time')}${since}` : ''}`;
   const play = (index: number) => player.playQueue(ids, index, album.title);
+  // A row: a guest asks for that song; the Play button above is the one that replaces the queue.
+  const playRow = (index: number) => playFromList(ids, index, album.title);
   const noun = album.kind;
 
   const facts = album.facts.filter((fact) => !mobile || !fact.wide).map((fact) => fact.text);
@@ -140,7 +142,7 @@ function AlbumView({ album }: { album: AlbumData }) {
               coverSize={0}
               lead={<span className="row-num">{i + 1}</span>}
               sub={mobile && track.plays !== undefined ? plural(track.plays, 'play') : noun === 'playlist' ? undefined : null}
-              onPlay={() => play(i)}
+              onPlay={() => playRow(i)}
             >
               {!mobile && track.plays !== undefined && <span className="row-note">{plural(track.plays, 'play')}</span>}
               <span className="row-note">{formatClock(track.duration)}</span>

@@ -5,15 +5,19 @@
 import { useSyncExternalStore } from 'react';
 import { isMock } from '../api/config';
 import { getTrack } from '../data/catalog';
+import { toTracks } from '../data/map';
 import { skipTarget } from '../data/format';
 import type { EqPreset, OutputDevice, Track } from '../data/types';
+import { notify } from './notice';
 import { getOutputMode, getOutputNote, rememberedOutput, setOutputMode, subscribeOutput } from './output';
 import type { OutputMode } from './output';
-import { livePlayer } from './playerLive';
+import { livePlayer, requestTrack } from './playerLive';
 import { enterLocal, leaveLocal, localPlayer } from './playerLocal';
 import type { PlaybackActions } from './playerLocal';
 import { mockPlayer } from './playerMock';
 import { followControlled, remoteActive, remotePlayer, setLocalBackend } from './playerRemote';
+import { requestNotice, somethingOn } from './requests';
+import { isDevice } from './role';
 import type { PlayerActions, PlayerState } from './store';
 import { store } from './store';
 import { setVideoBackends, video, videoActive, videoPlayer } from './videoPlayback';
@@ -40,6 +44,50 @@ const playback = (): PlaybackActions => {
   return here();
 };
 
+/**
+ * This browser joined through the link and acts on the computer's player, the one everybody in the room hears
+ * (o325): a tapped song is a request for the shared queue, not a new start. A device that plays in its own
+ * browser ("play here") has its own queue and keeps the ordinary behaviour, as does the computer's own window.
+ */
+const guest = (): boolean => !isMock && isDevice() && getOutputMode() !== 'local' && !remoteActive() && !videoActive();
+
+/** Opens the queue for the notice's button; the app shell provides it. */
+let showQueue: (() => void) | null = null;
+export function setQueueOpener(open: (() => void) | null): void {
+  showQueue = open;
+}
+
+/** Requests on their way, so a second tap on the same song does not ask twice. */
+const asking = new Set<string>();
+
+/**
+ * A guest's pick: queue the track behind the earlier picks and say where it landed. The engine plays it at once
+ * when nothing is on, and hands it to the owner's device that plays when the music is there, so this is the
+ * whole of a guest's "play this song".
+ */
+function request(id: string): void {
+  if (asking.has(id)) return;
+  asking.add(id);
+  const title = getTrack(id).title;
+  void requestTrack(id)
+    .then((queue) => {
+      if (!queue) return;
+      const ids = toTracks(queue.tracks ?? []).map((t) => t.id);
+      const text = requestNotice(title, id, ids, queue.index);
+      if (text) notify(text, showQueue ? { label: 'Queue', run: showQueue } : undefined);
+    })
+    .finally(() => asking.delete(id));
+}
+
+/**
+ * A guest starting something that replaces the queue (an album, a playlist, Flow) while music is on: it is asked
+ * for again first, so one tap never ends what the room is listening to.
+ */
+function replacing(what: string, run: () => void): void {
+  if (!guest() || !somethingOn(store.get())) return run();
+  notify(`${what ? `Playing ${what}` : 'This'} replaces the queue for everybody.`, { label: 'Play anyway', run });
+}
+
 setLocalBackend(here);
 setVideoBackends(here, remoteActive);
 followControlled();
@@ -58,23 +106,26 @@ export const player: PlayerActions & { getState(): PlayerState } = {
   prev: () => playback().prev(),
   seek: (seconds) => playback().seek(seconds),
   tick: () => playback().tick(),
-  playQueue: (ids, startIndex, source) => {
-    video.supersede();
-    playback().playQueue(ids, startIndex, source);
-  },
+  playQueue: (ids, startIndex, source) =>
+    replacing(source ?? '', () => {
+      video.supersede();
+      playback().playQueue(ids, startIndex, source);
+    }),
+  // A guest's tap asks for the song (see `guest`); everybody else plays it.
   playTrack: (id) => {
-    video.supersede();
-    playback().playTrack(id);
+    if (guest()) return request(id);
+    playNow(id);
   },
   // An episode with a YouTube video plays as the video; see state/videoPlayback.ts.
-  play: (ref) => {
-    if (ref.kind !== 'episode' || remoteActive()) {
-      video.supersede();
-      playback().play(ref);
-      return;
-    }
-    void video.start({ id: ref.id, label: ref.label, durationMs: ref.durationMs });
-  },
+  play: (ref) =>
+    replacing(ref.label, () => {
+      if (ref.kind !== 'episode' || remoteActive()) {
+        video.supersede();
+        playback().play(ref);
+        return;
+      }
+      void video.start({ id: ref.id, label: ref.label, durationMs: ref.durationMs });
+    }),
   clearUpNext: () => playback().clearUpNext(),
   moveQueue: (from, to) => playback().moveQueue(from, to),
   loadMore: () => playback().loadMore(),
@@ -83,6 +134,23 @@ export const player: PlayerActions & { getState(): PlayerState } = {
   toggleRepeat: () => playback().toggleRepeat(),
   getState: store.get,
 };
+
+/** Play one track now, whoever asks: jump to it if queued, otherwise slot it in after the current one. */
+export function playNow(id: string): void {
+  video.supersede();
+  playback().playTrack(id);
+}
+
+/**
+ * A row of a list (an album, the liked songs, a chart) was tapped. The computer and a device that plays by itself
+ * start the list from that row; a guest asks for that one song and the music that is on goes on.
+ */
+export function playFromList(ids: string[], index: number, source: string): void {
+  const id = ids[index];
+  if (id && guest()) return request(id);
+  video.supersede();
+  playback().playQueue(ids, index, source);
+}
 
 /**
  * Move the music between the computer and this browser. Call it from a tap:

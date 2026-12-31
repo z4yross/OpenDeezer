@@ -300,3 +300,82 @@ func TestSetIndexAfterAdvanceRecordsHistory(t *testing.T) {
 		t.Fatalf("Prev after AdvanceAuto+pick should retrace to 1, got %d", q2.Index())
 	}
 }
+
+func queueIDs(q *Queue) string {
+	out := ""
+	for _, t := range q.Tracks() {
+		out += t.ID
+	}
+	return out
+}
+
+// Requests wait behind the requests made before them and ahead of the rest.
+func TestInsertUpcomingGoesBehindTheRun(t *testing.T) {
+	q := New()
+	q.Set(tracks(4), 1) // a [b] c d
+	asked := map[string]bool{}
+	behind := func(t deezer.Track) bool { return asked[t.ID] }
+	for _, id := range []string{"X", "Y", "Z"} {
+		at := q.InsertUpcoming(behind, deezer.Track{ID: id})
+		asked[id] = true
+		if q.Tracks()[at].ID != id {
+			t.Fatalf("position %d does not hold %s: %s", at, id, queueIDs(q))
+		}
+	}
+	if got := queueIDs(q); got != "abXYZcd" {
+		t.Fatalf("queue = %s, want abXYZcd", got)
+	}
+	if curID(q) != "b" {
+		t.Fatalf("the cursor moved to %s", curID(q))
+	}
+	// The first request plays: the next one goes behind what is left of the run.
+	q.Next()
+	q.InsertUpcoming(behind, deezer.Track{ID: "W"})
+	if got := queueIDs(q); got != "abXYZWcd" {
+		t.Fatalf("queue = %s, want abXYZWcd", got)
+	}
+	// A nil behind is "play next".
+	q.InsertUpcoming(nil, deezer.Track{ID: "N"})
+	if got := queueIDs(q); got != "abXNYZWcd" {
+		t.Fatalf("queue = %s, want abXNYZWcd", got)
+	}
+}
+
+// An empty queue takes the request at its head.
+func TestInsertUpcomingIntoEmptyQueue(t *testing.T) {
+	q := New()
+	if at := q.InsertUpcoming(func(deezer.Track) bool { return true }, deezer.Track{ID: "X"}); at != 0 {
+		t.Fatalf("inserted at %d, want 0", at)
+	}
+	if q.Len() != 1 {
+		t.Fatalf("len = %d", q.Len())
+	}
+}
+
+// Under shuffle the requests play next, in the order they were made.
+func TestInsertUpcomingUnderShuffle(t *testing.T) {
+	q := New()
+	q.SetShuffle(true)
+	q.Set(tracks(6), 2)
+	asked := map[string]bool{}
+	behind := func(t deezer.Track) bool { return asked[t.ID] }
+	for _, id := range []string{"X", "Y", "Z"} {
+		q.InsertUpcoming(behind, deezer.Track{ID: id})
+		asked[id] = true
+	}
+	for _, want := range []string{"X", "Y", "Z"} {
+		if !q.Next() || curID(q) != want {
+			t.Fatalf("next = %s, want %s", curID(q), want)
+		}
+	}
+	seen := map[string]bool{"c": true, "X": true, "Y": true, "Z": true}
+	for q.Next() {
+		if seen[curID(q)] {
+			t.Fatalf("%s played twice", curID(q))
+		}
+		seen[curID(q)] = true
+	}
+	if len(seen) != 9 {
+		t.Fatalf("played %d of 9 tracks", len(seen))
+	}
+}

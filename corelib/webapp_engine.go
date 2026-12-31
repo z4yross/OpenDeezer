@@ -832,6 +832,9 @@ func (e *webEngine) QueueAdd(req webapi.QueueAddRequest) error {
 
 // queueAddHere adds to this device's queue.
 func (e *webEngine) queueAddHere(req webapi.QueueAddRequest) error {
+	if req.Request && routedRemote() == nil {
+		return e.queueRequestHere(req)
+	}
 	if req.TrackID != "" {
 		err := engineQueueAdd(req.TrackID, req.Next)
 		if errors.Is(err, errNotReady) {
@@ -853,6 +856,43 @@ func (e *webEngine) queueAddHere(req webapi.QueueAddRequest) error {
 	clearEnginePreload()
 	notifyControlState()
 	return nil
+}
+
+// queueRequestHere queues what a listener asked for (QueueAddRequest.Request)
+// behind the earlier requests, and plays it when nothing is loaded here: the
+// first request of an idle player starts the music, every later one waits its
+// turn instead of cutting off what plays.
+func (e *webEngine) queueRequestHere(req webapi.QueueAddRequest) error {
+	var ts []deezer.Track
+	if req.TrackID != "" {
+		c := curClient()
+		if c == nil {
+			return webapi.ErrNotLoggedIn
+		}
+		t, err := c.Track(req.TrackID)
+		if err != nil {
+			return err
+		}
+		if t.ID == "" {
+			return webapi.BadRequestf("track %s not found", req.TrackID)
+		}
+		ts = []deezer.Track{t}
+	} else if ts = tracksFromInsertJSON(string(req.Tracks)); len(ts) == 0 {
+		return webapi.BadRequestf("tracks must be a track object or an array of them, each with an id")
+	}
+	at := engineQueueRequest(ts)
+	if at < 0 || !requestStartsPlayback() {
+		return nil
+	}
+	return e.QueueJump(at)
+}
+
+// requestStartsPlayback reports whether a request is to be played at once:
+// this device has a player and it is stopped (nothing loaded, or the queue
+// ran out). A paused player stays paused; tests replace it.
+var requestStartsPlayback = func() bool {
+	p := curPlayer()
+	return p != nil && p.State() == audio.Stopped
 }
 
 func (e *webEngine) QueueRemove(index int) error {

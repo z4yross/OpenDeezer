@@ -31,7 +31,7 @@ import { Settings } from './screens/Settings';
 import { TunedOut } from './screens/TunedOut';
 import { getTrack } from './data/catalog';
 import { EPISODE_SKIP_S } from './data/format';
-import { player, skipBy, useCurrentTrack, usePlayer } from './state/player';
+import { player, setQueueOpener, skipBy, useCurrentTrack, usePlayer } from './state/player';
 import { useSession } from './state/session';
 import { applyPhoneFx } from './phoneFx';
 import { hideSplash, splashCanLeave } from './splash';
@@ -210,6 +210,12 @@ export function App() {
     }),
     [],
   );
+
+  // The notice after a guest's request offers the queue (state/player.ts).
+  useEffect(() => {
+    setQueueOpener(() => shell.openPanel('queue'));
+    return () => setQueueOpener(null);
+  }, [shell]);
 
   const trackBackdrop = useMemo<BackdropContent>(
     () => ({ id: settled.track.id || 'idle', words: backdropWords(settled.track.title), inks: visibleInks(settled.inks) }),

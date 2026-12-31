@@ -9,7 +9,18 @@ import { ApiError, CLIENT_HEADER, SESSION_HEADER, createHttp, errorText } from '
 import { TOKEN_KEY, clearToken, getToken, loadToken, saveToken, useTokenStore } from './token.ts';
 import type { TokenStore } from './token.ts';
 import { DRIFT_TOLERANCE_MS, nextAnchor, positionAt, sleepLabel, viewOf } from './reduce.ts';
-import { MORE_WAIT_MAX_MS, acceptQueue, acceptQueueAnswer, afterMore, backoffDelay, createSseParser, queueChanged, retryDelay } from './sse.ts';
+import {
+  DEVICE_DOWN_AFTER_MS,
+  MORE_WAIT_MAX_MS,
+  acceptQueue,
+  acceptQueueAnswer,
+  afterMore,
+  backoffDelay,
+  createSseParser,
+  linkIsDown,
+  queueChanged,
+  retryDelay,
+} from './sse.ts';
 import type { SseEvent } from './sse.ts';
 import type { ApiPlayerState } from './types.ts';
 
@@ -354,4 +365,22 @@ test('the queue a command answered with loses to a newer report', () => {
   // Same version: only the cursor can differ, and the report that came in meanwhile is the newer word.
   assert.equal(acceptQueueAnswer(5, 5, false), true);
   assert.equal(acceptQueueAnswer(5, 5, true), false);
+});
+
+test("the computer's own window reports a lost engine after two failed polls", () => {
+  assert.equal(linkIsDown(1, 0, false, 0), false);
+  assert.equal(linkIsDown(2, 0, false, 0), true);
+  assert.equal(linkIsDown(2, 0, true, 0), true);
+});
+
+test('a joined device rides out a short outage and reports a long one', () => {
+  const grace = DEVICE_DOWN_AFTER_MS;
+  assert.equal(linkIsDown(2, 2000, false, grace), false);
+  assert.equal(linkIsDown(5, grace - 1, false, grace), false);
+  assert.equal(linkIsDown(5, grace, false, grace), true);
+  assert.equal(linkIsDown(1, grace * 2, false, grace), false);
+});
+
+test('a hidden page never decides that the link is down', () => {
+  assert.equal(linkIsDown(50, 10 * DEVICE_DOWN_AFTER_MS, true, DEVICE_DOWN_AFTER_MS), false);
 });

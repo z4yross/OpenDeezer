@@ -473,6 +473,9 @@ func (h *Handler) routes() {
 		if req.TrackID != "" && !validID(req.TrackID) {
 			return BadRequestf("invalid trackId")
 		}
+		if req.Next && req.Request {
+			return BadRequestf("next and request exclude each other")
+		}
 		if hasTracks {
 			n, err := trackCount(req.Tracks, true)
 			if err != nil {

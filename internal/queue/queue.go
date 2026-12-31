@@ -315,12 +315,35 @@ func (q *Queue) DropPlayed(n int) int {
 // spliced directly after the current position in the cycle, so "play next"
 // holds there too.
 func (q *Queue) InsertAfterCurrent(tracks ...deezer.Track) int {
+	return q.InsertUpcoming(nil, tracks...)
+}
+
+// InsertUpcoming inserts tracks after the current one like InsertAfterCurrent,
+// but behind the run of upcoming tracks, in play order, that behind accepts:
+// with behind matching the tracks listeners asked for earlier, a new request
+// waits its turn after them and still plays before the rest of the queue. A
+// nil behind is InsertAfterCurrent. It returns the list position of the first
+// inserted track.
+func (q *Queue) InsertUpcoming(behind func(deezer.Track) bool, tracks ...deezer.Track) int {
 	if len(tracks) == 0 {
 		return -1
 	}
 	at := q.index + 1 // index == -1 (empty/no current) → insert at 0
 	k := len(tracks)
 	n := len(q.tracks)
+	inCycle := q.shuffle && len(q.order) == n && q.index >= 0
+	run := 0 // upcoming tracks the new ones go behind
+	if behind != nil {
+		if inCycle {
+			for q.pos+1+run < n && behind(q.tracks[q.order[q.pos+1+run]]) {
+				run++
+			}
+		} else if !q.shuffle {
+			for at < n && behind(q.tracks[at]) {
+				at++
+			}
+		}
+	}
 	q.tracks = append(q.tracks, tracks...) // grow, then shift the tail right
 	copy(q.tracks[at+k:], q.tracks[at:n])
 	copy(q.tracks[at:at+k], tracks)
@@ -332,9 +355,10 @@ func (q *Queue) InsertAfterCurrent(tracks ...deezer.Track) int {
 		}
 	}
 	if q.shuffle {
-		if len(q.order) == n && q.index >= 0 {
+		if inCycle {
 			// Renumber the existing permutation, then splice the new indices in
-			// right after the current position so they play next.
+			// after the current position (and the run before them) so they play
+			// next.
 			for oi, idx := range q.order {
 				if idx >= at {
 					q.order[oi] = idx + k
@@ -344,7 +368,8 @@ func (q *Queue) InsertAfterCurrent(tracks ...deezer.Track) int {
 			for i := range ins {
 				ins[i] = at + i
 			}
-			q.order = append(q.order[:q.pos+1], append(ins, q.order[q.pos+1:]...)...)
+			cut := q.pos + 1 + run
+			q.order = append(q.order[:cut:cut], append(ins, q.order[cut:]...)...)
 		} else {
 			q.order = nil // drifted; rebuilt lazily by ensureOrder
 		}

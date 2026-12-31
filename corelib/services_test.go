@@ -369,6 +369,55 @@ func TestEngineQueueInsertNextAndAppend(t *testing.T) {
 	}
 }
 
+// TestEngineQueueRequest proves what a listener's pick does to the queue: it
+// goes behind the picks already waiting after the playing track, ahead of the
+// rest, never twice, and a replaced queue starts the waiting list over.
+func TestEngineQueueRequest(t *testing.T) {
+	t.Cleanup(resetEngineQueue)
+	ids := func() string {
+		out := ""
+		for _, tr := range engineState().Queue {
+			out += tr.ID
+		}
+		return out
+	}
+
+	engineQueueSet([]deezer.Track{{ID: "1"}, {ID: "2"}, {ID: "3"}})
+	if at := engineQueueRequest([]deezer.Track{{ID: "X"}}); at != 1 {
+		t.Fatalf("first request at %d, want 1", at)
+	}
+	if at := engineQueueRequest([]deezer.Track{{ID: "Y"}}); at != 2 {
+		t.Fatalf("second request at %d, want 2", at)
+	}
+	if at := engineQueueRequest([]deezer.Track{{ID: "X"}}); at != -1 {
+		t.Fatalf("a request already waiting was added again at %d", at)
+	}
+	if got := ids(); got != "1XY23" {
+		t.Fatalf("queue = %s, want 1XY23", got)
+	}
+	if engineQueueIndex() != 0 {
+		t.Fatalf("requests moved the cursor to %d", engineQueueIndex())
+	}
+
+	// X plays: it may be asked for again, behind Y.
+	if _, err := engineQueueSelect(1); err != nil {
+		t.Fatal(err)
+	}
+	if at := engineQueueRequest([]deezer.Track{{ID: "X"}}); at != 3 {
+		t.Fatalf("request behind the waiting one at %d, want 3", at)
+	}
+	if got := ids(); got != "1XYX23" {
+		t.Fatalf("queue = %s, want 1XYX23", got)
+	}
+
+	// A new queue: a track that was once asked for is an ordinary row again.
+	engineQueueSet([]deezer.Track{{ID: "1"}, {ID: "X"}, {ID: "2"}})
+	engineQueueRequest([]deezer.Track{{ID: "Z"}})
+	if got := ids(); got != "1ZX2" {
+		t.Fatalf("queue = %s, want 1ZX2", got)
+	}
+}
+
 // TestEngineQueueSelectMovesCursor proves the pure QueueJump plumbing: a valid
 // index moves the cursor (recording history so Prev retraces) and returns the
 // selected track; out-of-range indices error without disturbing the queue.

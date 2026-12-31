@@ -7,6 +7,7 @@ import { useSyncExternalStore } from 'react';
 import { ApiError, api, setErrorListener } from '../api/client';
 import { isMock } from '../api/config';
 import { followEngine } from '../api/events';
+import { DEVICE_DOWN_AFTER_MS, backoffDelay } from '../api/sse';
 import { clearToken, getToken, saveToken } from '../api/token';
 import { linkKey, linkWasStale, spendLink } from '../entry';
 import type { Link } from '../api/events';
@@ -53,8 +54,10 @@ export interface Session {
   retryAt: number;
 }
 
-/** While unreachable, try again this often without being asked. */
+/** While unreachable, try again this often without being asked; the first tries come sooner (1 s, 2 s, 4 s). */
 const RETRY_MS = 5000;
+/** Tries made since the engine stopped answering. */
+let retries = 0;
 
 /** `?mock=1&as=device`: the demo as a joined device sees it. */
 const mockDevice = isMock && new URLSearchParams(window.location.search).get('as') === 'device';
@@ -110,7 +113,21 @@ function lost(): void {
   stopEvents = null;
   set({ phase: 'unreachable', link: null });
   window.clearTimeout(retryTimer);
-  retryTimer = window.setTimeout(() => void connect(true), RETRY_MS);
+  retries += 1;
+  retryTimer = window.setTimeout(() => void connect(true), backoffDelay(retries, 1000, RETRY_MS));
+}
+
+/**
+ * The page is on screen again, or the browser has its network back: the moment a retry is most likely to work
+ * (a phone that was locked, a Wi-Fi that dropped). Not waiting for the timer keeps the "not reachable" screen
+ * as short as the outage.
+ */
+function backOnScreen(): void {
+  if (state.phase === 'unreachable' && document.visibilityState !== 'hidden') void connect(true);
+}
+if (!isMock && typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', backOnScreen);
+  window.addEventListener('online', backOnScreen);
 }
 
 /**
@@ -176,18 +193,24 @@ async function connect(quiet = false): Promise<void> {
     applyAuth(snapshot.auth);
     if (snapshot.ambient) applyAmbientStatus(snapshot.ambient);
     set({ phase: 'ready', outside: 'none', retryAt: 0 });
+    retries = 0;
     // A browser left on "play here" goes back to it (paused: sound needs a tap).
     restoreOutput();
     // The link that was opened has served its purpose (or was never needed).
     spendLink();
-    stopEvents = followEngine({
-      onAuth: applyAuth,
-      onQueue: applyQueue,
-      onState: applyState,
-      onConnect: applyConnectStatus,
-      onAmbient: applyAmbientStatus,
-      onLink: (link) => (link === 'down' ? lost() : set({ link })),
-    });
+    stopEvents = followEngine(
+      {
+        onAuth: applyAuth,
+        onQueue: applyQueue,
+        onState: applyState,
+        onConnect: applyConnectStatus,
+        onAmbient: applyAmbientStatus,
+        onLink: (link) => (link === 'down' ? lost() : set({ link })),
+      },
+      // A phone on Wi-Fi loses the computer for a few seconds all the time (locked, in a pocket, between access
+      // points): it keeps the app on screen through that. The computer's own window reports a lost engine at once.
+      device ? DEVICE_DOWN_AFTER_MS : 0,
+    );
   } catch (error) {
     if (mine !== attempt) return;
     if (!(error instanceof ApiError && error.sessionLost)) return lost();
