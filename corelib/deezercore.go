@@ -181,7 +181,13 @@ func DZInit(arl *C.char) C.int {
 		// end-of-track edge to /events subscribers, and pushes a fresh snapshot.
 		player.SetOnFinish(onNaturalFinish)
 		// The sleep timer running out also ends a pending auto-advance retry.
-		player.SetOnSleepExpired(func() { autoAdvanceHold() })
+		// A track that is still loading at that moment starts paused.
+		player.SetOnSleepExpired(func() {
+			autoAdvanceHold()
+			if player.State() == audio.Loading {
+				player.Pause()
+			}
+		})
 	}
 	mu.Unlock()
 
@@ -462,13 +468,7 @@ func DZPause() {
 		}
 		return
 	}
-	// An auto-advance that is retrying a failed start has the player stopped,
-	// where Pause does nothing: hold the retry instead, until a resume.
-	if autoAdvanceHold() {
-		notifyControlState()
-		return
-	}
-	withPlayerNotify(func(p *audio.Player) { p.Pause() })
+	enginePauseLocal()
 }
 
 //export DZResume
@@ -481,13 +481,7 @@ func DZResume() {
 		}
 		return
 	}
-	if engineResumePending() { // a queue restored after a restart: start it
-		return
-	}
-	if autoAdvanceResumeHeld() { // a retry a pause or the sleep timer held back
-		return
-	}
-	withPlayerNotify(func(p *audio.Player) { p.Resume() })
+	engineResumeLocal()
 }
 
 //export DZTogglePause
@@ -498,17 +492,7 @@ func DZTogglePause() {
 		}
 		return
 	}
-	if engineResumePending() { // a queue restored after a restart: start it
-		return
-	}
-	if autoAdvanceResumeHeld() { // a retry a pause or the sleep timer held back
-		return
-	}
-	if autoAdvanceHold() { // retrying a failed start: the toggle is a pause
-		notifyControlState()
-		return
-	}
-	withPlayerNotify(func(p *audio.Player) { p.TogglePause() })
+	engineTogglePauseLocal()
 }
 
 //export DZStop
@@ -519,11 +503,7 @@ func DZStop() {
 		}
 		return
 	}
-	// Record the in-progress listen before halting: the next Play sees the
-	// player Stopped and skips recording, so this is the only chance.
-	// A stop also ends an auto-advance that is still resolving or retrying.
-	playSeq.Add(1)
-	withPlayerNotify(func(p *audio.Player) { noteTrackTransition(p); p.Stop() })
+	engineStopLocal()
 }
 
 //export DZSeek

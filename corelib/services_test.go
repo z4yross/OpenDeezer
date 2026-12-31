@@ -1583,3 +1583,140 @@ func TestAutoAdvanceRetryStopsWhenQueueMoved(t *testing.T) {
 		t.Fatalf("queue cursor = %d, want 0 (where the listener put it)", got)
 	}
 }
+
+// retryingRun runs autoAdvanceRun for track 2 of a three-track queue whose
+// first try fails, and calls during from inside the wait before the retry. It
+// returns whether a track started and how many tries were made.
+func retryingRun(t *testing.T, during func()) (started bool, tries int) {
+	t.Helper()
+	t.Cleanup(resetEngineQueue)
+	prev := autoAdvanceSleep
+	t.Cleanup(func() { autoAdvanceSleep = prev })
+	queueMu.Lock()
+	engineQ.Set([]deezer.Track{{ID: "1"}, {ID: "2"}, {ID: "3"}}, 1)
+	queueMu.Unlock()
+	autoAdvanceSleep = func(time.Duration) { during() }
+	seq := nextPlaySeq()
+	started = autoAdvanceRun(deezer.Track{ID: "2"}, seq, 0, func(deezer.Track, uint64) bool { tries++; return false })
+	return started, tries
+}
+
+func heldTrack() (string, bool) {
+	autoAdvanceRetry.Lock()
+	defer autoAdvanceRetry.Unlock()
+	return autoAdvanceRetry.held.ID, autoAdvanceRetry.hasHeld
+}
+
+// TestControlPlayPauseAndStopReachRetry: the control API's play/pause and stop
+// act on a retrying auto-advance like the DZ* exports do.
+func TestControlPlayPauseAndStopReachRetry(t *testing.T) {
+	cmds := engineCommands()
+
+	// play/pause while retrying: the track starts now, the waiting run ends.
+	var before, after uint64
+	started, tries := retryingRun(t, func() {
+		before = playSeq.Load()
+		cmds.PlayPause()
+		after = playSeq.Load()
+	})
+	if started || tries != 1 || after == before {
+		t.Fatalf("started=%v tries=%d seq %d->%d, want the waiting run superseded by a new start", started, tries, before, after)
+	}
+	if _, ok := heldTrack(); ok {
+		t.Fatal("a play/pause while retrying must not hold the retry")
+	}
+
+	// stop while retrying: the run ends and nothing is left to resume.
+	started, tries = retryingRun(t, func() { cmds.Stop() })
+	if started || tries != 1 {
+		t.Fatalf("started=%v tries=%d, want the run ended by the stop", started, tries)
+	}
+	if autoAdvanceResumeHeld() {
+		t.Fatal("nothing was held: a resume has nothing to start")
+	}
+}
+
+// TestToggleDuringRetryStartsInsteadOfPausing: with the player stopped the UI
+// shows play, so a toggle starts the retrying track; only an explicit pause
+// holds it.
+func TestToggleDuringRetryStartsInsteadOfPausing(t *testing.T) {
+	retryingRun(t, func() { engineTogglePauseLocal() })
+	if _, ok := heldTrack(); ok {
+		t.Fatal("a toggle while retrying must start the track, not hold it")
+	}
+	retryingRun(t, func() { enginePauseLocal() })
+	if id, ok := heldTrack(); !ok || id != "2" {
+		t.Fatalf("held = %q, %v; an explicit pause holds track 2", id, ok)
+	}
+	// The toggle that follows is a play: it starts the held track.
+	before := playSeq.Load()
+	engineTogglePauseLocal()
+	if _, ok := heldTrack(); ok || playSeq.Load() == before {
+		t.Fatal("a toggle after the hold should start the held track")
+	}
+}
+
+// TestHoldRefusedWhileThePlayerHasATrack: when the retry's start is already
+// on the player (loading or playing), a pause is the player's to handle; the
+// hold must not claim it or bump playSeq under the started track.
+func TestHoldRefusedWhileThePlayerHasATrack(t *testing.T) {
+	prev := playerHasTrack
+	t.Cleanup(func() { playerHasTrack = prev })
+
+	var held, startedNow bool
+	var before, after uint64
+	retryingRun(t, func() {
+		playerHasTrack = func() bool { return true }
+		before = playSeq.Load()
+		held = autoAdvanceHold()
+		startedNow = autoAdvanceStartNow()
+		after = playSeq.Load()
+		playerHasTrack = prev
+	})
+	if held || startedNow || after != before {
+		t.Fatalf("held=%v startedNow=%v seq %d->%d, want the retry left alone", held, startedNow, before, after)
+	}
+}
+
+// TestHeldTrackDroppedByLaterStopOrPlay: a held track is only resumed while
+// nothing was played or stopped since the hold.
+func TestHeldTrackDroppedByLaterStopOrPlay(t *testing.T) {
+	for name, after := range map[string]func(){
+		"stop": engineStopLocal,
+		"play": func() { playSeq.Add(1) }, // what every user play, next/prev and logout do
+	} {
+		retryingRun(t, func() { autoAdvanceHold() })
+		if _, ok := heldTrack(); !ok {
+			t.Fatalf("%s: the pause should have held the retry", name)
+		}
+		after()
+		if autoAdvanceResumeHeld() {
+			t.Fatalf("%s: a resume after it must not start the stale held track", name)
+		}
+	}
+	// And one whose queue row is gone.
+	retryingRun(t, func() { autoAdvanceHold() })
+	engineQueueSetIndex(0)
+	if autoAdvanceResumeHeld() {
+		t.Fatal("the queue moved off the held track: nothing to resume")
+	}
+}
+
+// TestNextAndPrevSupersedeAutoAdvance: the engine's own next/prev (control
+// API) end an auto-advance that is resolving, retrying or held.
+func TestNextAndPrevSupersedeAutoAdvance(t *testing.T) {
+	t.Cleanup(resetEngineQueue)
+	queueMu.Lock()
+	engineQ.Set([]deezer.Track{{ID: "1"}, {ID: "2"}, {ID: "3"}}, 1)
+	queueMu.Unlock()
+	seq := nextPlaySeq()
+	engineNext()
+	if !playSuperseded(seq) {
+		t.Fatal("next must supersede a pending auto-advance")
+	}
+	seq = nextPlaySeq()
+	enginePrev()
+	if !playSuperseded(seq) {
+		t.Fatal("prev must supersede a pending auto-advance")
+	}
+}
