@@ -101,3 +101,40 @@ func TestSearchEpisodes_NotLoggedIn(t *testing.T) {
 		t.Fatal("want an error")
 	}
 }
+
+// A section of another shape is an error, not "no episodes".
+func TestParseGwSearchEpisodes_BadShape(t *testing.T) {
+	for _, body := range []string{
+		`{"error":[],"results":{"EPISODE":"nope"}}`,
+		`{"error":[],"results":{"EPISODE":{"data":{"0":{}}}}}`,
+		`{"error":[],"results":{"EPISODE":{"data":[{"EPISODE_TITLE":5}]}}}`,
+	} {
+		if got, err := parseGwSearchEpisodes([]byte(body)); err == nil {
+			t.Errorf("%s: want an error, got %v", body, got)
+		}
+	}
+	if got, err := parseGwSearchEpisodes([]byte(`{"error":[],"results":{"EPISODE":null}}`)); err != nil || len(got) != 0 {
+		t.Errorf("null section: got %v, %v", got, err)
+	}
+}
+
+// AVAILABLE comes as a bool, a number or a numeric string; only a clear no
+// leaves the episode out.
+func TestParseGwSearchEpisodes_Available(t *testing.T) {
+	body := `{"error":[],"results":{"EPISODE":{"data":[
+		{"EPISODE_ID":"1","AVAILABLE":true},{"EPISODE_ID":"2","AVAILABLE":1},{"EPISODE_ID":"3","AVAILABLE":"1"},
+		{"EPISODE_ID":"4"},{"EPISODE_ID":"5","AVAILABLE":null},
+		{"EPISODE_ID":"6","AVAILABLE":false},{"EPISODE_ID":"7","AVAILABLE":0},{"EPISODE_ID":"8","AVAILABLE":"0"}
+	]}}}`
+	got, err := parseGwSearchEpisodes([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := ""
+	for _, e := range got {
+		ids += e.ID
+	}
+	if ids != "12345" {
+		t.Fatalf("kept %q, want 12345", ids)
+	}
+}

@@ -1,6 +1,7 @@
 package deezer
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -64,16 +65,20 @@ func parseGwSearchEpisodes(b []byte) ([]Episode, error) {
 			ShowID      flexID  `json:"SHOW_ID"`
 			ShowName    string  `json:"SHOW_NAME"`
 			ShowArtMD5  string  `json:"SHOW_ART_MD5"`
-			Available   *bool   `json:"AVAILABLE"`
+			Available   gwFlag  `json:"AVAILABLE"`
 		} `json:"data"`
 	}
-	// An empty section can come as [] instead of {"data":[]}.
-	if json.Unmarshal(env.Results.Episode, &sec) != nil {
+	// No section, null, or an empty section sent as [] instead of {"data":[]}.
+	raw := bytes.TrimSpace(env.Results.Episode)
+	if len(raw) == 0 || raw[0] == '[' || string(raw) == "null" {
 		return []Episode{}, nil
+	}
+	if err := json.Unmarshal(raw, &sec); err != nil {
+		return nil, fmt.Errorf("deezer gw deezer.pageSearch: episodes: %w", err)
 	}
 	out := make([]Episode, 0, len(sec.Data))
 	for _, e := range sec.Data {
-		if e.ID == "" || (e.Available != nil && !*e.Available) {
+		if e.ID == "" || e.Available == gwNo {
 			continue
 		}
 		art := e.ImageMD5
@@ -87,6 +92,28 @@ func parseGwSearchEpisodes(b []byte) ([]Episode, error) {
 		})
 	}
 	return out, nil
+}
+
+// gwFlag is a gw yes/no sent as a bool, a number or a numeric string
+// (true, 1, "1"). Absent, null or anything else is unknown.
+type gwFlag int
+
+const (
+	gwUnknown gwFlag = iota
+	gwYes
+	gwNo
+)
+
+func (f *gwFlag) UnmarshalJSON(b []byte) error {
+	switch strings.Trim(strings.TrimSpace(string(b)), `"`) {
+	case "true", "1":
+		*f = gwYes
+	case "false", "0":
+		*f = gwNo
+	default:
+		*f = gwUnknown
+	}
+	return nil
 }
 
 // gwTalkCover builds a 250x250 podcast artwork URL from an md5 image hash.
