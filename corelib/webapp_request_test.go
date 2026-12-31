@@ -11,6 +11,7 @@ import (
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/control"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/queue"
+	"github.com/Cycl0o0/OpenDeezer/v3/internal/webapi"
 )
 
 // o325: what a guest picks waits its turn. A request sent to the queue goes
@@ -182,5 +183,78 @@ func TestQueueRequestDoesNotStartOverARowOnItsWay(t *testing.T) {
 	}
 	if startsInFlight.Load() != 0 {
 		t.Fatalf("starts in flight = %d after the request", startsInFlight.Load())
+	}
+}
+
+// Two guests ask within the same second on an idle player. The first claims
+// the start, the second only queues behind it; then the first cannot be
+// started. The second is played instead of waiting for ever, and the guest
+// who asked for the first gets the error.
+func TestQueueRequestPlaysTheNextWhenTheStartFails(t *testing.T) {
+	h, _ := webTestEngine(t)
+	t.Cleanup(resetEngineQueue)
+	resetEngineQueue()
+	var stopped atomic.Bool
+	stopped.Store(true)
+	var plays []string
+	second := 0
+	prevStart, prevPlay := requestStartsPlayback, requestPlay
+	requestStartsPlayback = stopped.Load
+	requestPlay = func(tr deezer.Track) error {
+		plays = append(plays, tr.ID)
+		if tr.ID == "901" {
+			// While 901 resolves, the second guest asks: a start is under way, so it queues.
+			second, _ = webDo(t, h, "POST", "/api/queue/add", `{"tracks":[{"id":"902"}],"request":true}`)
+			return webapi.Upstreamf("could not start track 901")
+		}
+		stopped.Store(false)
+		return nil
+	}
+	t.Cleanup(func() { requestStartsPlayback, requestPlay = prevStart, prevPlay })
+
+	code, _ := webDo(t, h, "POST", "/api/queue/add", `{"tracks":[{"id":"901"}],"request":true}`)
+	if code == 200 {
+		t.Fatal("the request that could not be started was confirmed")
+	}
+	if second != 200 {
+		t.Fatalf("the second request: %d", second)
+	}
+	if len(plays) != 2 || plays[1] != "902" {
+		t.Fatalf("plays = %v, want 901 then 902", plays)
+	}
+	if queueIDs() != "901,902" || engineQueueIndex() != 1 {
+		t.Fatalf("queue = %s at %d, want 901,902 at 1", queueIDs(), engineQueueIndex())
+	}
+	if startsInFlight.Load() != 0 {
+		t.Fatalf("starts in flight = %d afterwards", startsInFlight.Load())
+	}
+}
+
+// A run of requests that cannot be played ends: after the failed start a few
+// of the waiting ones are tried, not all of them for ever.
+func TestQueueRequestFailedStartsAreBounded(t *testing.T) {
+	h, _ := webTestEngine(t)
+	t.Cleanup(resetEngineQueue)
+	resetEngineQueue()
+	var plays []string
+	prevStart, prevPlay := requestStartsPlayback, requestPlay
+	requestStartsPlayback = func() bool { return true }
+	requestPlay = func(tr deezer.Track) error {
+		plays = append(plays, tr.ID)
+		if len(plays) == 1 {
+			for _, id := range []string{"902", "903", "904", "905", "906"} {
+				webDo(t, h, "POST", "/api/queue/add", `{"tracks":[{"id":"`+id+`"}],"request":true}`)
+			}
+		}
+		return webapi.Upstreamf("could not start track %s", tr.ID)
+	}
+	t.Cleanup(func() { requestStartsPlayback, requestPlay = prevStart, prevPlay })
+
+	webDo(t, h, "POST", "/api/queue/add", `{"tracks":[{"id":"901"}],"request":true}`)
+	if len(plays) != 1+maxRequestSkips {
+		t.Fatalf("%d starts tried (%v), want %d", len(plays), plays, 1+maxRequestSkips)
+	}
+	if startsInFlight.Load() != 0 {
+		t.Fatalf("starts in flight = %d afterwards", startsInFlight.Load())
 	}
 }

@@ -523,3 +523,22 @@ func TestPlayNextInFrontOfRequestsKeepsTheirOrder(t *testing.T) {
 		t.Fatalf("queue = %s, want aRNbc", got)
 	}
 }
+
+// AdvanceToRequest steps onto the waiting request, and only onto a request.
+func TestAdvanceToRequest(t *testing.T) {
+	q := New()
+	q.Set(tracks(3), 0) // [a] b c
+	if _, ok := q.AdvanceToRequest(); ok || curID(q) != "a" {
+		t.Fatalf("moved onto an ordinary row: %s", curID(q))
+	}
+	ask(q, "R")
+	ask(q, "S")
+	for _, want := range []string{"R", "S"} {
+		if tr, ok := q.AdvanceToRequest(); !ok || tr.ID != want || curID(q) != want {
+			t.Fatalf("got %q (%v), cursor on %s, want %s", tr.ID, ok, curID(q), want)
+		}
+	}
+	if _, ok := q.AdvanceToRequest(); ok || curID(q) != "S" {
+		t.Fatalf("moved past the last request onto %s", curID(q))
+	}
+}

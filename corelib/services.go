@@ -347,16 +347,21 @@ func engineQueueInsertNext(ts []deezer.Track) {
 
 // engineQueueRequest queues tracks listeners asked for (queue.Request): after
 // the playing track and behind the requests already waiting there, never
-// twice. With start (nothing is loaded: the caller saw the player stopped) the
-// cursor moves, in the same step, onto the request that plays next, and that
-// row is returned for the caller to play; started is false when there is
-// nothing to start.
-func engineQueueRequest(ts []deezer.Track, start bool) (play deezer.Track, started bool) {
+// twice. With stopped (the caller saw the player stopped) and no row on its
+// way (startsInFlight, read under the queue lock: whoever moves the cursor to
+// start a row raises it first), the player is idle: the cursor moves, in the
+// same step, onto the request that plays next, the start is claimed
+// (startsInFlight is raised: the caller releases it when the start is over)
+// and that row is returned for the caller to play. started is false when
+// there is nothing to start.
+func engineQueueRequest(ts []deezer.Track, stopped bool) (play deezer.Track, started bool) {
 	queueMu.Lock()
 	head, added := engineQ.Request(ts...)
-	if start && head >= 0 {
+	if stopped && head >= 0 && startsInFlight.Load() == 0 {
 		engineQ.SetIndex(head)
-		play, started = engineQ.Current()
+		if play, started = engineQ.Current(); started {
+			startsInFlight.Add(1)
+		}
 	}
 	queueMu.Unlock()
 	if added > 0 || started {
@@ -364,6 +369,24 @@ func engineQueueRequest(ts []deezer.Track, start bool) (play deezer.Track, start
 		notifyControlState()
 	}
 	return play, started
+}
+
+// engineRequestAfterFailedStart is for the request whose start just failed
+// while the caller still holds the claim on startsInFlight: when the player is
+// still the caller's to start (stopped, no other row on its way) and another
+// request waits right behind the failed one, the cursor moves onto it and it
+// is returned to be played instead.
+func engineRequestAfterFailedStart(stopped bool) (play deezer.Track, ok bool) {
+	queueMu.Lock()
+	if stopped && startsInFlight.Load() == 1 { // 1: the caller's own claim
+		play, ok = engineQ.AdvanceToRequest()
+	}
+	queueMu.Unlock()
+	if ok {
+		clearEnginePreload()
+		notifyControlState()
+	}
+	return play, ok
 }
 
 // fetchTrackMeta fills in the full metadata for the current track (title/artist/
@@ -1136,6 +1159,8 @@ func engineLoadAndPlay(c *deezer.Client, p *audio.Player, ts []deezer.Track, sta
 // before the list runs out (webapp_endless.go). The library build only stores
 // it: its frontends own their queues.
 func engineLoadAndPlayFrom(c *deezer.Client, p *audio.Player, ts []deezer.Track, start int, src queue.Source) bool {
+	startsInFlight.Add(1) // before the cursor moves (see engineAdvanceOnFinish)
+	defer startsInFlight.Add(-1)
 	queueMu.Lock()
 	engineQ.Set(ts, start)
 	engineQ.SetSource(src)
@@ -1238,8 +1263,12 @@ func engineAdvanceOnFinish() bool {
 	if p := curPlayer(); p != nil && p.State() == audio.Playing {
 		return engineSyncOnGaplessPromote()
 	}
+	// Raised before the cursor moves and released when the start is over, so
+	// a listener's request never sees "stopped, nothing on its way" in between.
+	startsInFlight.Add(1)
 	next, ok := engineQueueAdvance(currentTrack().ID)
 	if !ok {
+		startsInFlight.Add(-1)
 		return false
 	}
 	// Claim a seq for this auto-advance launch; a user DZPlay that races the
@@ -1247,6 +1276,7 @@ func engineAdvanceOnFinish() bool {
 	// instead of clobbering the user's track. (B3)
 	seq := nextPlaySeq()
 	go func() {
+		defer startsInFlight.Add(-1)
 		c, p := curClient(), curPlayer()
 		if c == nil || p == nil {
 			return
@@ -1308,6 +1338,8 @@ func engineNext() {
 		}
 		return
 	}
+	startsInFlight.Add(1) // before the cursor moves (see engineAdvanceOnFinish)
+	defer startsInFlight.Add(-1)
 	queueMu.Lock()
 	moved := engineQ.Next()
 	t, ok := engineQ.Current()
@@ -1327,6 +1359,8 @@ func enginePrev() {
 		}
 		return
 	}
+	startsInFlight.Add(1) // before the cursor moves (see engineAdvanceOnFinish)
+	defer startsInFlight.Add(-1)
 	queueMu.Lock()
 	moved := engineQ.Prev()
 	t, ok := engineQ.Current()
@@ -1416,6 +1450,8 @@ func engineQueueJump(index int) error {
 	if c == nil || p == nil {
 		return errNotReady
 	}
+	startsInFlight.Add(1) // before the cursor moves (see engineAdvanceOnFinish)
+	defer startsInFlight.Add(-1)
 	t, err := engineQueueSelect(index)
 	if err != nil {
 		return err

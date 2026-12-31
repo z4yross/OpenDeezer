@@ -403,16 +403,26 @@ func TestEngineQueueRequest(t *testing.T) {
 
 	// The player stopped: the next request starts the one that waited longest.
 	play, started := engineQueueRequest(one("Z"), true)
+	if started {
+		startsInFlight.Add(-1) // the claim the caller holds until the start is over
+	}
 	if !started || play.ID != "X" || engineQueueIndex() != 1 {
 		t.Fatalf("start: play %q started %v index %d, want X at 1", play.ID, started, engineQueueIndex())
 	}
 	if got := ids(); got != "1XYZ23" {
 		t.Fatalf("queue = %s, want 1XYZ23", got)
 	}
+	// A row on its way (an advance, a jump): a request does not start over it.
+	startsInFlight.Add(1)
+	_, started = engineQueueRequest(one("Q"), true)
+	startsInFlight.Add(-1)
+	if started || engineQueueIndex() != 1 {
+		t.Fatalf("a request started over a row on its way (index %d)", engineQueueIndex())
+	}
 	// X has played: it may be asked for again, behind the ones that wait.
 	engineQueueRequest(one("X"), false)
-	if got := ids(); got != "1XYZX23" {
-		t.Fatalf("queue = %s, want 1XYZX23", got)
+	if got := ids(); got != "1XYZQX23" {
+		t.Fatalf("queue = %s, want 1XYZQX23", got)
 	}
 }
 

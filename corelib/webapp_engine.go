@@ -891,21 +891,36 @@ func (e *webEngine) queueRequestHere(req webapi.QueueAddRequest) error {
 	} else if ts = tracksFromInsertJSON(string(req.Tracks)); len(ts) == 0 {
 		return webapi.BadRequestf("tracks must be a track object or an array of them, each with an id")
 	}
-	requestMu.Lock()
-	// Idle: stopped, and no row on its way (between two tracks the player is
-	// stopped too, while the next one resolves; so it is during a jump).
-	idle := requestStartsPlayback() && startsInFlight.Load() == 0
-	t, start := engineQueueRequest(ts, idle)
-	if start {
-		startsInFlight.Add(1) // claimed under the lock; released once the start is over
-		defer startsInFlight.Add(-1)
-	}
-	requestMu.Unlock()
+	// Idle is: stopped, and no row on its way (between two tracks the player
+	// is stopped too, while the next one resolves; so it is during a jump).
+	// engineQueueRequest checks the second half and claims the start.
+	t, start := func() (deezer.Track, bool) {
+		requestMu.Lock()
+		defer requestMu.Unlock() // also when the queue code panics
+		return engineQueueRequest(ts, requestStartsPlayback())
+	}()
 	if !start {
 		return nil
 	}
-	return requestPlay(t)
+	defer startsInFlight.Add(-1) // the claim, held until the start is over
+	err := requestPlay(t)
+	// The start failed, and requests made meanwhile only queued, because a
+	// start was under way: nobody else will start them. Play the one that
+	// waits next instead, a few rows at most, so that a run of requests that
+	// cannot be played ends. Whoever asked for the failed one gets its error.
+	for skipped, failed := 0, err != nil; failed && skipped < maxRequestSkips; skipped++ {
+		next, ok := engineRequestAfterFailedStart(requestStartsPlayback())
+		if !ok {
+			break
+		}
+		failed = requestPlay(next) != nil
+	}
+	return err
 }
+
+// maxRequestSkips bounds how many waiting requests are tried in a row after
+// a request's start failed.
+const maxRequestSkips = 3
 
 // queueRequestRouted is a request while playback is routed to a Connect
 // device of the older remote control: the queue that plays is that device's,
@@ -980,6 +995,8 @@ func (e *webEngine) QueueJump(index int) error {
 	if routedRemote() != nil { // playback is on a Connect device: its queue, its errors
 		return engineQueueJump(index)
 	}
+	startsInFlight.Add(1) // before the cursor moves (see engineAdvanceOnFinish)
+	defer startsInFlight.Add(-1)
 	t, err := engineQueueSelect(index)
 	if err != nil {
 		return webapi.BadRequest(err) // out of range

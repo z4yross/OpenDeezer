@@ -487,6 +487,26 @@ func (q *Queue) Request(tracks ...deezer.Track) (head, added int) {
 	return head, len(add)
 }
 
+// AdvanceToRequest moves the cursor onto the request that waits right after
+// the current track (Request) and returns it; ok is false, and nothing moves,
+// when the row that plays next is not a request.
+func (q *Queue) AdvanceToRequest() (t deezer.Track, ok bool) {
+	q.mendOrder()
+	n := len(q.tracks)
+	next := q.index + 1
+	if q.shuffle && q.index >= 0 && len(q.order) == n {
+		next = n
+		if q.pos+1 < n {
+			next = q.order[q.pos+1]
+		}
+	}
+	if next < 0 || next >= n || !q.tracks[next].Requested {
+		return deezer.Track{}, false
+	}
+	q.SetIndex(next)
+	return q.tracks[next], true
+}
+
 // Remove deletes the track at i and reports whether it did. The cursor keeps
 // following the track it was on; removing the current track leaves the cursor
 // in place (the next track slides in), clamped to the new end. History entries
