@@ -114,7 +114,21 @@ function lost(): void {
   set({ phase: 'unreachable', link: null });
   window.clearTimeout(retryTimer);
   retries += 1;
-  retryTimer = window.setTimeout(() => void connect(true), backoffDelay(retries, 1000, RETRY_MS));
+  retryTimer = window.setTimeout(retryQuietly, backoffDelay(retries, 1000, RETRY_MS));
+}
+
+/** The automatic retry under way, if any. */
+let retrying: Promise<void> | null = null;
+
+/**
+ * Try again without being asked, one try at a time. The timer, the page coming back on screen and the network
+ * coming back often arrive together; two tries at once would each exchange the link's key for a session, and
+ * the one that lost the race would leave a session nobody uses, counting towards the limit of devices.
+ */
+function retryQuietly(): void {
+  retrying ??= connect(true).finally(() => {
+    retrying = null;
+  });
 }
 
 /**
@@ -123,7 +137,7 @@ function lost(): void {
  * as short as the outage.
  */
 function backOnScreen(): void {
-  if (state.phase === 'unreachable' && document.visibilityState !== 'hidden') void connect(true);
+  if (state.phase === 'unreachable' && document.visibilityState !== 'hidden') retryQuietly();
 }
 if (!isMock && typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', backOnScreen);

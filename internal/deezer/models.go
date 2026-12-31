@@ -28,6 +28,11 @@ type Track struct {
 	// tagger skips the ID3 TYER / FLAC DATE field.
 	Year string
 
+	// Requested marks a queue row a listener asked for (queue.Request). It
+	// belongs to the row, not to the track: nothing else sets or reads it,
+	// and it is never sent or stored.
+	Requested bool `json:"-"`
+
 	// AlbumID is the id of the track's album, when the source names it (full
 	// gw song objects do). Empty means unknown.
 	AlbumID string

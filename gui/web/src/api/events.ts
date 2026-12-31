@@ -6,7 +6,7 @@
  * client header every call has to carry.
  */
 import { ApiError, api, http, isAbort } from './client';
-import { backoffDelay, createSseParser, linkIsDown, queueChanged, retryDelay } from './sse';
+import { backoffDelay, createFailureClock, createSseParser, queueChanged, retryDelay } from './sse';
 import type { SseEvent } from './sse';
 import type { ConnectStatus } from './connect';
 import type { ApiAmbient, ApiPlayerState, ApiQueue, ApiSnapshot, AuthStatus } from './types';
@@ -45,6 +45,14 @@ const POLL_FAILURES = 2;
 const STREAM_RETRY_MS = 30_000;
 
 const pageHidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
+/** When the page last came back on screen; 0 while it never left. */
+let pageShownAt = 0;
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (!pageHidden()) pageShownAt = Date.now();
+  });
+}
 
 /**
  * Wait `ms`. With `untilBack`, the wait also ends when the page comes back on screen or the browser reports the
@@ -196,19 +204,16 @@ export function followEngine(handlers: EventHandlers, downAfterMs = 0): () => vo
   /** Poll until `until` (a timestamp) passes; forever when it is Infinity. */
   async function poll(until: number): Promise<void> {
     let etag = '';
-    let failures = 0;
-    /** When the failures in a row began, counted only while the page is on screen. */
-    let failingSince = 0;
+    const failing = createFailureClock(downAfterMs, POLL_FAILURES);
     // Past `until` only while nothing answers: the failures in a row are what decides the link is down, and
     // going back to the stream would start that count again.
-    while (!stop.signal.aborted && (Date.now() < until || failures > 0)) {
+    while (!stop.signal.aborted && (Date.now() < until || failing.failures > 0)) {
       try {
         const response = await http.send('/state', {
           signal: stop.signal,
           headers: etag ? { 'If-None-Match': etag } : undefined,
         });
-        failures = 0;
-        failingSince = 0;
+        failing.ok();
         setLink('polling');
         if (response.status !== 304) {
           etag = response.headers.get('ETag') ?? '';
@@ -221,10 +226,8 @@ export function followEngine(handlers: EventHandlers, downAfterMs = 0): () => vo
         await sleep(POLL_MS, stop.signal);
       } catch (error) {
         if (isAbort(error)) return;
-        failures += 1;
-        if (failingSince === 0 || pageHidden()) failingSince = Date.now();
-        if (linkIsDown(failures, Date.now() - failingSince, pageHidden(), downAfterMs, POLL_FAILURES)) setLink('down');
-        await sleep(backoffDelay(failures, POLL_MS, 5000), stop.signal, true);
+        if (failing.fail(Date.now(), pageHidden(), pageShownAt)) setLink('down');
+        await sleep(backoffDelay(failing.failures, POLL_MS, 5000), stop.signal, true);
       }
     }
   }

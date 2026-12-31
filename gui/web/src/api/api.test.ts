@@ -16,6 +16,7 @@ import {
   acceptQueueAnswer,
   afterMore,
   backoffDelay,
+  createFailureClock,
   createSseParser,
   linkIsDown,
   queueChanged,
@@ -383,4 +384,41 @@ test('a joined device rides out a short outage and reports a long one', () => {
 
 test('a hidden page never decides that the link is down', () => {
   assert.equal(linkIsDown(50, 10 * DEVICE_DOWN_AFTER_MS, true, DEVICE_DOWN_AFTER_MS), false);
+});
+
+test('the poll loop: a phone unlocked after a long lock gets the full grace again', () => {
+  const grace = DEVICE_DOWN_AFTER_MS;
+  const clock = createFailureClock(grace);
+  // Two failures on screen, then the phone is locked for a minute; polls fail (or freeze) meanwhile.
+  assert.equal(clock.fail(1000, false, 0), false);
+  assert.equal(clock.fail(2000, false, 0), false);
+  assert.equal(clock.fail(20_000, true, 0), false);
+  // Unlocked at 62 s: the first failures after it do not report the link down...
+  assert.equal(clock.fail(62_100, false, 62_000), false);
+  assert.equal(clock.fail(64_000, false, 62_000), false);
+  assert.equal(clock.fail(62_000 + grace - 1, false, 62_000), false);
+  // ...only a full grace on screen without an answer does.
+  assert.equal(clock.fail(62_000 + grace, false, 62_000), true);
+});
+
+test('the poll loop: a page frozen while hidden, with no failure in between, restarts the clock too', () => {
+  const grace = DEVICE_DOWN_AFTER_MS;
+  const clock = createFailureClock(grace);
+  assert.equal(clock.fail(1000, false, 0), false);
+  assert.equal(clock.fail(2000, false, 0), false);
+  // Frozen from 3 s to 90 s: nothing ran. The next failure is the first one seen after the return.
+  assert.equal(clock.fail(90_500, false, 90_000), false);
+  assert.equal(clock.fail(90_000 + grace, false, 90_000), true);
+});
+
+test('the poll loop: an answer starts the count again, and the computer keeps two failures', () => {
+  const device = createFailureClock(DEVICE_DOWN_AFTER_MS);
+  device.fail(0, false, 0);
+  device.fail(DEVICE_DOWN_AFTER_MS - 1, false, 0);
+  device.ok();
+  assert.equal(device.failures, 0);
+  assert.equal(device.fail(DEVICE_DOWN_AFTER_MS + 5, false, 0), false);
+  const host = createFailureClock(0);
+  assert.equal(host.fail(0, false, 0), false);
+  assert.equal(host.fail(1000, false, 0), true);
 });

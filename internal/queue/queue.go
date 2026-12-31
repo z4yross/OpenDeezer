@@ -315,35 +315,18 @@ func (q *Queue) DropPlayed(n int) int {
 // spliced directly after the current position in the cycle, so "play next"
 // holds there too.
 func (q *Queue) InsertAfterCurrent(tracks ...deezer.Track) int {
-	return q.InsertUpcoming(nil, tracks...)
-}
-
-// InsertUpcoming inserts tracks after the current one like InsertAfterCurrent,
-// but behind the run of upcoming tracks, in play order, that behind accepts:
-// with behind matching the tracks listeners asked for earlier, a new request
-// waits its turn after them and still plays before the rest of the queue. A
-// nil behind is InsertAfterCurrent. It returns the list position of the first
-// inserted track.
-func (q *Queue) InsertUpcoming(behind func(deezer.Track) bool, tracks ...deezer.Track) int {
 	if len(tracks) == 0 {
 		return -1
 	}
-	at := q.index + 1 // index == -1 (empty/no current) → insert at 0
+	return q.splice(q.index+1, 0, tracks)
+}
+
+// splice inserts tracks at list position at without moving the cursor and
+// returns at. Under shuffle they enter the cycle skip places after the current
+// position, so skip 0 is "play next".
+func (q *Queue) splice(at, skip int, tracks []deezer.Track) int {
 	k := len(tracks)
 	n := len(q.tracks)
-	inCycle := q.shuffle && len(q.order) == n && q.index >= 0
-	run := 0 // upcoming tracks the new ones go behind
-	if behind != nil {
-		if inCycle {
-			for q.pos+1+run < n && behind(q.tracks[q.order[q.pos+1+run]]) {
-				run++
-			}
-		} else if !q.shuffle {
-			for at < n && behind(q.tracks[at]) {
-				at++
-			}
-		}
-	}
 	q.tracks = append(q.tracks, tracks...) // grow, then shift the tail right
 	copy(q.tracks[at+k:], q.tracks[at:n])
 	copy(q.tracks[at:at+k], tracks)
@@ -355,10 +338,9 @@ func (q *Queue) InsertUpcoming(behind func(deezer.Track) bool, tracks ...deezer.
 		}
 	}
 	if q.shuffle {
-		if inCycle {
+		if len(q.order) == n && q.index >= 0 {
 			// Renumber the existing permutation, then splice the new indices in
-			// after the current position (and the run before them) so they play
-			// next.
+			// after the current position so they play next.
 			for oi, idx := range q.order {
 				if idx >= at {
 					q.order[oi] = idx + k
@@ -368,13 +350,108 @@ func (q *Queue) InsertUpcoming(behind func(deezer.Track) bool, tracks ...deezer.
 			for i := range ins {
 				ins[i] = at + i
 			}
-			cut := q.pos + 1 + run
+			cut := q.pos + 1 + skip
 			q.order = append(q.order[:cut:cut], append(ins, q.order[cut:]...)...)
 		} else {
 			q.order = nil // drifted; rebuilt lazily by ensureOrder
 		}
 	}
 	return at
+}
+
+// mendOrder brings a shuffle cycle that Append left short back in step with
+// the list without starting a new cycle: the rows it does not know yet are
+// mixed into its unplayed remainder, so nothing already played comes again.
+// A cycle that cannot be mended (none yet, or one that lost the cursor) is
+// rebuilt around the current track.
+func (q *Queue) mendOrder() {
+	n := len(q.tracks)
+	if !q.shuffle || q.index < 0 || len(q.order) == n {
+		return
+	}
+	m := len(q.order)
+	if m == 0 || m > n || q.pos >= m || q.order[q.pos] != q.index {
+		q.shuffleOrder(q.index)
+		return
+	}
+	for i := m; i < n; i++ {
+		q.order = append(q.order, i)
+	}
+	k := q.pos + 1
+	for i := n - 1; i >= m && i > k; i-- {
+		j := k + q.rnd(i-k+1)
+		q.order[i], q.order[j] = q.order[j], q.order[i]
+	}
+}
+
+// Request queues tracks a listener asked for (a guest's pick): after the
+// current track and behind the requests already waiting there, so requests
+// play in the order they were made and before the rest of the queue, under
+// shuffle too. The rows it adds are marked (Track.Requested); the requests
+// that wait are the marked rows that follow the current one without a gap, in
+// play order. A row that is not among them any more (it played, it was moved
+// away, the cursor jumped past it) loses its mark here, so a request that has
+// played can be asked for again and an ordinary row is never taken for one. A
+// track already waiting is not added a second time.
+//
+// It returns the list position of the request that plays next (the head of
+// the waiting run, -1 when there is none) and how many rows were added. The
+// requests sit together right after the current row in the list as well, in
+// the order they play.
+func (q *Queue) Request(tracks ...deezer.Track) (head, added int) {
+	q.mendOrder()
+	n := len(q.tracks)
+	inCycle := q.shuffle && q.index >= 0 && len(q.order) == n
+	// The waiting run, as list positions in play order.
+	var run []int
+	if inCycle {
+		for p := q.pos + 1; p < n && q.tracks[q.order[p]].Requested; p++ {
+			run = append(run, q.order[p])
+		}
+	} else if !q.shuffle {
+		for i := q.index + 1; i < n && q.tracks[i].Requested; i++ {
+			run = append(run, i)
+		}
+	}
+	waiting := make(map[int]bool, len(run))
+	ids := make(map[string]bool, len(run)+len(tracks))
+	for _, i := range run {
+		waiting[i] = true
+		ids[q.tracks[i].ID] = true
+	}
+	for i := range q.tracks {
+		if q.tracks[i].Requested && !waiting[i] {
+			q.tracks[i].Requested = false
+		}
+	}
+	add := make([]deezer.Track, 0, len(tracks))
+	for _, t := range tracks {
+		if t.ID == "" || ids[t.ID] {
+			continue
+		}
+		ids[t.ID] = true
+		t.Requested = true
+		add = append(add, t)
+	}
+	head = -1
+	if len(run) > 0 {
+		head = run[0]
+	}
+	if len(add) == 0 {
+		return head, 0
+	}
+	// In the list the requests follow the current row, whatever the cycle.
+	at := q.index + 1
+	for at < n && q.tracks[at].Requested {
+		at++
+	}
+	q.splice(at, len(run), add)
+	if head < 0 {
+		head = at
+	} else if head >= at {
+		head += len(add)
+	}
+	return head, len(add)
 }
 
 // Remove deletes the track at i and reports whether it did. The cursor keeps

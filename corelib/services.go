@@ -345,52 +345,25 @@ func engineQueueInsertNext(ts []deezer.Track) {
 	notifyControlState()
 }
 
-// requested holds the ids of the tracks listeners asked for (a queue addition
-// with QueueAddRequest.Request) in the list that requestedGen names; a new
-// list (queue.Set) starts it over. Guarded by queueMu.
-var (
-	requested    = map[string]struct{}{}
-	requestedGen uint64
-)
-
-// engineQueueRequest queues tracks listeners asked for: after the playing
-// track and behind the requests already waiting there, so requests play in
-// the order they were made and ahead of the rest of the queue. A track that
-// is already waiting among them is not added twice. It returns the position
-// of the first track added, -1 when every one was waiting already.
-func engineQueueRequest(ts []deezer.Track) int {
+// engineQueueRequest queues tracks listeners asked for (queue.Request): after
+// the playing track and behind the requests already waiting there, never
+// twice. With start (nothing is loaded: the caller saw the player stopped) the
+// cursor moves, in the same step, onto the request that plays next, and that
+// row is returned for the caller to play; started is false when there is
+// nothing to start.
+func engineQueueRequest(ts []deezer.Track, start bool) (play deezer.Track, started bool) {
 	queueMu.Lock()
-	if gen := engineQ.Generation(); gen != requestedGen {
-		requested, requestedGen = map[string]struct{}{}, gen
-	}
-	waiting := func(t deezer.Track) bool { _, ok := requested[t.ID]; return ok }
-	// The requests still waiting: the run right behind the playing track.
-	ahead := map[string]struct{}{}
-	if !engineQ.Shuffle() {
-		tracks := engineQ.Tracks()
-		for i := engineQ.Index() + 1; i < len(tracks) && waiting(tracks[i]); i++ {
-			ahead[tracks[i].ID] = struct{}{}
-		}
-	}
-	add := make([]deezer.Track, 0, len(ts))
-	for _, t := range ts {
-		if _, dup := ahead[t.ID]; dup || t.ID == "" {
-			continue
-		}
-		ahead[t.ID] = struct{}{}
-		add = append(add, t)
-	}
-	at := engineQ.InsertUpcoming(waiting, add...)
-	for _, t := range add {
-		requested[t.ID] = struct{}{}
+	head, added := engineQ.Request(ts...)
+	if start && head >= 0 {
+		engineQ.SetIndex(head)
+		play, started = engineQ.Current()
 	}
 	queueMu.Unlock()
-	if at < 0 {
-		return -1
+	if added > 0 || started {
+		clearEnginePreload()
+		notifyControlState()
 	}
-	clearEnginePreload()
-	notifyControlState()
-	return at
+	return play, started
 }
 
 // fetchTrackMeta fills in the full metadata for the current track (title/artist/

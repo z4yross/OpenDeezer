@@ -21,6 +21,9 @@ export function somethingOn(player: Heard): boolean {
  * The line shown after a request, read off the queue the engine answered with. "" when the song is the one that
  * plays now: the player shows that by itself.
  *
+ * The engine keeps the waiting requests together right after the playing row, in the order they play, under
+ * shuffle as well (queue.Request), so the place in the list is the place in line.
+ *
  * @param queue the queue after the request, as track ids
  * @param index the playing row
  */

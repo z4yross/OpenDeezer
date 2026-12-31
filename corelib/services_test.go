@@ -371,7 +371,8 @@ func TestEngineQueueInsertNextAndAppend(t *testing.T) {
 
 // TestEngineQueueRequest proves what a listener's pick does to the queue: it
 // goes behind the picks already waiting after the playing track, ahead of the
-// rest, never twice, and a replaced queue starts the waiting list over.
+// rest, never twice; and with start the cursor lands on the pick that plays
+// next, in the same step.
 func TestEngineQueueRequest(t *testing.T) {
 	t.Cleanup(resetEngineQueue)
 	ids := func() string {
@@ -381,16 +382,14 @@ func TestEngineQueueRequest(t *testing.T) {
 		}
 		return out
 	}
+	one := func(id string) []deezer.Track { return []deezer.Track{{ID: id}} }
 
 	engineQueueSet([]deezer.Track{{ID: "1"}, {ID: "2"}, {ID: "3"}})
-	if at := engineQueueRequest([]deezer.Track{{ID: "X"}}); at != 1 {
-		t.Fatalf("first request at %d, want 1", at)
-	}
-	if at := engineQueueRequest([]deezer.Track{{ID: "Y"}}); at != 2 {
-		t.Fatalf("second request at %d, want 2", at)
-	}
-	if at := engineQueueRequest([]deezer.Track{{ID: "X"}}); at != -1 {
-		t.Fatalf("a request already waiting was added again at %d", at)
+	v0 := engineQueueVersion()
+	for _, id := range []string{"X", "Y", "X"} {
+		if _, started := engineQueueRequest(one(id), false); started {
+			t.Fatalf("request %s moved the cursor while music plays", id)
+		}
 	}
 	if got := ids(); got != "1XY23" {
 		t.Fatalf("queue = %s, want 1XY23", got)
@@ -398,23 +397,22 @@ func TestEngineQueueRequest(t *testing.T) {
 	if engineQueueIndex() != 0 {
 		t.Fatalf("requests moved the cursor to %d", engineQueueIndex())
 	}
-
-	// X plays: it may be asked for again, behind Y.
-	if _, err := engineQueueSelect(1); err != nil {
-		t.Fatal(err)
-	}
-	if at := engineQueueRequest([]deezer.Track{{ID: "X"}}); at != 3 {
-		t.Fatalf("request behind the waiting one at %d, want 3", at)
-	}
-	if got := ids(); got != "1XYX23" {
-		t.Fatalf("queue = %s, want 1XYX23", got)
+	if engineQueueVersion() <= v0 {
+		t.Fatal("requests did not bump the queue version")
 	}
 
-	// A new queue: a track that was once asked for is an ordinary row again.
-	engineQueueSet([]deezer.Track{{ID: "1"}, {ID: "X"}, {ID: "2"}})
-	engineQueueRequest([]deezer.Track{{ID: "Z"}})
-	if got := ids(); got != "1ZX2" {
-		t.Fatalf("queue = %s, want 1ZX2", got)
+	// The player stopped: the next request starts the one that waited longest.
+	play, started := engineQueueRequest(one("Z"), true)
+	if !started || play.ID != "X" || engineQueueIndex() != 1 {
+		t.Fatalf("start: play %q started %v index %d, want X at 1", play.ID, started, engineQueueIndex())
+	}
+	if got := ids(); got != "1XYZ23" {
+		t.Fatalf("queue = %s, want 1XYZ23", got)
+	}
+	// X has played: it may be asked for again, behind the ones that wait.
+	engineQueueRequest(one("X"), false)
+	if got := ids(); got != "1XYZX23" {
+		t.Fatalf("queue = %s, want 1XYZX23", got)
 	}
 }
 

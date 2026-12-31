@@ -76,6 +76,41 @@ export function linkIsDown(failures: number, failingForMs: number, hidden: boole
   return !hidden && failingForMs >= graceMs;
 }
 
+/**
+ * Counts the failed polls in a row for the poll loop and says when they mean the link is down. The time that
+ * counts is time without an answer with the page on screen: a failure while the page is hidden restarts it, and
+ * so does the page coming back on screen (`shownAt`, the moment it last became visible), because a phone that
+ * was locked for a minute has not been failing for a minute, and its first requests after the unlock fail while
+ * the Wi-Fi wakes up.
+ */
+export function createFailureClock(graceMs: number, minFailures = 2): {
+  /** A poll was answered. */
+  ok(): void;
+  /** A poll failed at `now`; true when the link is to be reported down. */
+  fail(now: number, hidden: boolean, shownAt: number): boolean;
+  /** Failed polls in a row. */
+  readonly failures: number;
+} {
+  let failures = 0;
+  let since = 0;
+  return {
+    ok() {
+      failures = 0;
+      since = 0;
+    },
+    fail(now, hidden, shownAt) {
+      failures += 1;
+      if (since === 0 || hidden) since = now;
+      // Hidden and shown again since the failures began: the count of seconds starts at the return.
+      if (shownAt > since) since = Math.min(now, shownAt);
+      return linkIsDown(failures, now - since, hidden, graceMs, minFailures);
+    },
+    get failures() {
+      return failures;
+    },
+  };
+}
+
 /** The longest a `Retry-After` is obeyed for; a server asking for more is asked again then. */
 export const RETRY_AFTER_MAX_MS = 120_000;
 

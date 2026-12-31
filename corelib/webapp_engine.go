@@ -832,7 +832,10 @@ func (e *webEngine) QueueAdd(req webapi.QueueAddRequest) error {
 
 // queueAddHere adds to this device's queue.
 func (e *webEngine) queueAddHere(req webapi.QueueAddRequest) error {
-	if req.Request && routedRemote() == nil {
+	if req.Request {
+		if routedRemote() != nil {
+			return e.queueRequestRouted(req)
+		}
 		return e.queueRequestHere(req)
 	}
 	if req.TrackID != "" {
@@ -858,9 +861,15 @@ func (e *webEngine) queueAddHere(req webapi.QueueAddRequest) error {
 	return nil
 }
 
+// requestMu makes a request one step: seeing the player stopped, queueing and
+// starting the music do not interleave with another request. The player
+// stays stopped while a stream resolves, so without it two requests made
+// within that second would both start, and the first would be skipped.
+var requestMu sync.Mutex
+
 // queueRequestHere queues what a listener asked for (QueueAddRequest.Request)
-// behind the earlier requests, and plays it when nothing is loaded here: the
-// first request of an idle player starts the music, every later one waits its
+// behind the earlier requests, and starts the music when nothing is loaded
+// here: the first request of an idle player plays, every later one waits its
 // turn instead of cutting off what plays.
 func (e *webEngine) queueRequestHere(req webapi.QueueAddRequest) error {
 	var ts []deezer.Track
@@ -880,11 +889,39 @@ func (e *webEngine) queueRequestHere(req webapi.QueueAddRequest) error {
 	} else if ts = tracksFromInsertJSON(string(req.Tracks)); len(ts) == 0 {
 		return webapi.BadRequestf("tracks must be a track object or an array of them, each with an id")
 	}
-	at := engineQueueRequest(ts)
-	if at < 0 || !requestStartsPlayback() {
+	requestMu.Lock()
+	defer requestMu.Unlock()
+	t, start := engineQueueRequest(ts, requestStartsPlayback())
+	if !start {
 		return nil
 	}
-	return e.QueueJump(at)
+	return requestPlay(t)
+}
+
+// queueRequestRouted is a request while playback is routed to a Connect
+// device of the older remote control: the queue that plays is that device's,
+// so the request is added there (at its end: that API has no requests), never
+// to the local queue, which nobody hears.
+func (e *webEngine) queueRequestRouted(req webapi.QueueAddRequest) error {
+	ids := []string{req.TrackID}
+	if req.TrackID == "" {
+		ids = ids[:0]
+		for _, t := range tracksFromInsertJSON(string(req.Tracks)) {
+			ids = append(ids, t.ID)
+		}
+		if len(ids) == 0 {
+			return webapi.BadRequestf("tracks must be a track object or an array of them, each with an id")
+		}
+	}
+	for _, id := range ids {
+		if err := engineQueueAdd(id, false); err != nil {
+			if errors.Is(err, errNotReady) {
+				return webapi.ErrNotLoggedIn
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 // requestStartsPlayback reports whether a request is to be played at once:
@@ -893,6 +930,21 @@ func (e *webEngine) queueRequestHere(req webapi.QueueAddRequest) error {
 var requestStartsPlayback = func() bool {
 	p := curPlayer()
 	return p != nil && p.State() == audio.Stopped
+}
+
+// requestPlay plays the row the cursor was moved onto for a request, as
+// QueueJump plays the row it selects; tests replace it. It returns once the
+// player has the stream (it is no longer stopped) or the start failed.
+var requestPlay = func(t deezer.Track) error {
+	c, p := curClient(), curPlayer()
+	if c == nil || p == nil {
+		return webapi.ErrNotLoggedIn
+	}
+	playSeq.Add(1)
+	if !enginePlayResolved(c, p, t) {
+		return webapi.Upstreamf("could not start track %s", t.ID)
+	}
+	return nil
 }
 
 func (e *webEngine) QueueRemove(index int) error {
