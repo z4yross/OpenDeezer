@@ -1397,7 +1397,10 @@ func autoAdvanceStartNow() bool {
 	autoAdvanceRetry.Lock()
 	t, ok := autoAdvanceTakeRetry()
 	autoAdvanceRetry.Unlock()
-	if !ok {
+	// The queue may have been moved or edited without a play since the run
+	// began waiting: then its track is not the one to start (the run itself
+	// drops out at its own check).
+	if !ok || !engineQueueCurrentIs(t.ID) {
 		return false
 	}
 	seq := nextPlaySeq() // supersedes the waiting run

@@ -1720,3 +1720,26 @@ func TestNextAndPrevSupersedeAutoAdvance(t *testing.T) {
 		t.Fatal("prev must supersede a pending auto-advance")
 	}
 }
+
+// TestStartNowRefusedWhenQueueMoved: the listener moved the queue cursor
+// while a retry waited and then pressed play: the retry's track is no longer
+// the queue's current row and must not be started.
+func TestStartNowRefusedWhenQueueMoved(t *testing.T) {
+	var startedNow bool
+	var before, after uint64
+	started, tries := retryingRun(t, func() {
+		engineQueueSetIndex(0)
+		before = playSeq.Load()
+		startedNow = autoAdvanceStartNow()
+		after = playSeq.Load()
+	})
+	if startedNow || after != before {
+		t.Fatalf("startedNow=%v seq %d->%d, want no start off the queue's row", startedNow, before, after)
+	}
+	if started || tries != 1 {
+		t.Fatalf("started=%v tries=%d, want the waiting run to drop out too", started, tries)
+	}
+	if got := engineQueueIndex(); got != 0 {
+		t.Fatalf("queue cursor = %d, want 0 (where the listener put it)", got)
+	}
+}
