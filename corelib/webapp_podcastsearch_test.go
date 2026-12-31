@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
 )
@@ -74,5 +75,41 @@ func TestPodcastSearch(t *testing.T) {
 	}
 	if _, err := podcastSearchJSON(t, down, down); !errors.Is(err, down) {
 		t.Fatalf("both down: want the show search's error, got %v", err)
+	}
+}
+
+// A slow episode search does not hold the shows: they are sent with no
+// episodes once its time is up.
+func TestPodcastSearch_SlowEpisodes(t *testing.T) {
+	old := podcastEpisodeSearchMax
+	podcastEpisodeSearchMax = 20 * time.Millisecond
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		close(release)
+		podcastEpisodeSearchMax = old
+	})
+	start := time.Now()
+	out, err := podcastSearch("ovni",
+		func(string) ([]deezer.Podcast, error) { return []deezer.Podcast{{ID: "914122"}}, nil },
+		func(string) ([]deezer.Episode, error) {
+			<-release
+			return []deezer.Episode{{ID: "1"}}, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("waited %v for the episode search", took)
+	}
+	b, _ := json.Marshal(out)
+	var got struct {
+		Podcasts []struct{ ID string }
+		Episodes []struct{ ID string }
+	}
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Podcasts) != 1 || got.Episodes == nil || len(got.Episodes) != 0 {
+		t.Fatalf("got %s", b)
 	}
 }
