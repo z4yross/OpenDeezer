@@ -338,10 +338,20 @@ function FlowMobile() {
         : `Computer output: ${output.name}, equalizer: ${preset.name}. Open Sound`;
   const header = (
     <div className="mobile-header">
-      <span className="chip is-on mobile-source" title={source || 'Flow'}>
-        <Icon name="flow" />
-        <span className="mobile-source-label">{source || 'Flow'}</span>
-      </span>
+      {device ? (
+        <span className="chip is-on mobile-source" title={source || 'Flow'}>
+          <Icon name="flow" />
+          <span className="mobile-source-label">{source || 'Flow'}</span>
+        </span>
+      ) : (
+        // The phone has no row of mood chips: what plays is the way to the mixes, where one is started, made or
+        // set to Comfy or Discover. Mixes are the computer's, so a joined device keeps the plain chip.
+        <Link className="chip is-on mobile-source" to="/mixes" title="Your mixes" aria-label={`Playing from ${source || 'Flow'}. Choose a mix`}>
+          <Icon name="flow" />
+          <span className="mobile-source-label">{source || 'Flow'}</span>
+          <Icon name="chevron" size={14} />
+        </Link>
+      )}
       <span className="spacer" />
       <PrivateChip look="compact" />
       <NotForMeChip look="compact" />
