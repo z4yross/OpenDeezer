@@ -314,9 +314,30 @@ func (q *Queue) DropPlayed(n int) int {
 // cursor, and returns the insertion position. Under shuffle the new tracks are
 // spliced directly after the current position in the cycle, so "play next"
 // holds there too.
+//
+// When requests wait right after the current track (Request), the new rows
+// go in front of them and join them: they are marked like requests, so the
+// waiting run stays in one piece and a later request still goes behind all of
+// it instead of in front of the requests made before.
 func (q *Queue) InsertAfterCurrent(tracks ...deezer.Track) int {
 	if len(tracks) == 0 {
 		return -1
+	}
+	n := len(q.tracks)
+	next := q.index + 1 // the row that plays next
+	if q.shuffle && q.index >= 0 && len(q.order) == n {
+		next = n
+		if q.pos+1 < n {
+			next = q.order[q.pos+1]
+		}
+	}
+	if next >= 0 && next < n && q.tracks[next].Requested {
+		marked := make([]deezer.Track, len(tracks))
+		for i, t := range tracks {
+			t.Requested = true
+			marked[i] = t
+		}
+		tracks = marked
 	}
 	return q.splice(q.index+1, 0, tracks)
 }
@@ -362,8 +383,10 @@ func (q *Queue) splice(at, skip int, tracks []deezer.Track) int {
 // mendOrder brings a shuffle cycle that Append left short back in step with
 // the list without starting a new cycle: the rows it does not know yet are
 // mixed into its unplayed remainder, so nothing already played comes again.
-// A cycle that cannot be mended (none yet, or one that lost the cursor) is
-// rebuilt around the current track.
+// The rows it does not know are looked up, not assumed to be the last ones: a
+// Move since the Append renumbers the short cycle. A cycle that cannot be
+// mended (none yet, one that lost the cursor, one that names a row twice or
+// a row that is not there) is rebuilt around the current track.
 func (q *Queue) mendOrder() {
 	n := len(q.tracks)
 	if !q.shuffle || q.index < 0 || len(q.order) == n {
@@ -374,8 +397,18 @@ func (q *Queue) mendOrder() {
 		q.shuffleOrder(q.index)
 		return
 	}
-	for i := m; i < n; i++ {
-		q.order = append(q.order, i)
+	known := make([]bool, n)
+	for _, idx := range q.order {
+		if idx < 0 || idx >= n || known[idx] {
+			q.shuffleOrder(q.index)
+			return
+		}
+		known[idx] = true
+	}
+	for i, ok := range known {
+		if !ok {
+			q.order = append(q.order, i)
+		}
 	}
 	k := q.pos + 1
 	for i := n - 1; i >= m && i > k; i-- {

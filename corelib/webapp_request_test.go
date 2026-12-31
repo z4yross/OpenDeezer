@@ -56,12 +56,15 @@ func TestQueueRequestStartsTheMusicOnce(t *testing.T) {
 	resetEngineQueue()
 	var stopped atomic.Bool
 	stopped.Store(true)
+	var playsMu sync.Mutex
 	var plays []string
 	prevStart, prevPlay := requestStartsPlayback, requestPlay
 	requestStartsPlayback = stopped.Load
 	requestPlay = func(tr deezer.Track) error {
 		time.Sleep(50 * time.Millisecond) // the stream resolves; the player is still stopped
-		plays = append(plays, tr.ID)      // under requestMu
+		playsMu.Lock()
+		plays = append(plays, tr.ID)
+		playsMu.Unlock()
 		stopped.Store(false)
 		return nil
 	}
@@ -148,5 +151,36 @@ func TestQueueRequestGoesToTheRoutedDevice(t *testing.T) {
 	}
 	if queueIDs() != before {
 		t.Fatalf("the request went to the local queue: %s", queueIDs())
+	}
+}
+
+// Between two tracks the player is stopped while the next one resolves, and
+// so it is during a jump. A request made in that gap queues behind the row on
+// its way; it does not start itself and drop that row.
+func TestQueueRequestDoesNotStartOverARowOnItsWay(t *testing.T) {
+	h, _ := webTestEngine(t)
+	t.Cleanup(resetEngineQueue)
+	played := ""
+	prevStart, prevPlay := requestStartsPlayback, requestPlay
+	requestStartsPlayback = func() bool { return true } // stopped: the gap between two tracks
+	requestPlay = func(tr deezer.Track) error { played = tr.ID; return nil }
+	t.Cleanup(func() { requestStartsPlayback, requestPlay = prevStart, prevPlay })
+	loadPlaying(richTracks(3), 1, queue.Source{}) // the cursor is on the row that resolves
+
+	startsInFlight.Add(1) // the advance (or a jump) resolving its stream
+	code, out := webDo(t, h, "POST", "/api/queue/add", `{"tracks":[{"id":"901"}],"request":true}`)
+	startsInFlight.Add(-1)
+	if code != 200 {
+		t.Fatalf("request: %d %v", code, out)
+	}
+	ids := seqIDs("t", 3)
+	if played != "" || engineQueueIndex() != 1 {
+		t.Fatalf("the request started %q and moved the cursor to %d", played, engineQueueIndex())
+	}
+	if want := ids[0] + "," + ids[1] + ",901," + ids[2]; queueIDs() != want {
+		t.Fatalf("queue = %s, want %s", queueIDs(), want)
+	}
+	if startsInFlight.Load() != 0 {
+		t.Fatalf("starts in flight = %d after the request", startsInFlight.Load())
 	}
 }

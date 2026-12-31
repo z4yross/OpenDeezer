@@ -861,10 +861,12 @@ func (e *webEngine) queueAddHere(req webapi.QueueAddRequest) error {
 	return nil
 }
 
-// requestMu makes a request one step: seeing the player stopped, queueing and
-// starting the music do not interleave with another request. The player
-// stays stopped while a stream resolves, so without it two requests made
-// within that second would both start, and the first would be skipped.
+// requestMu makes the decision of a request one step: seeing the player idle,
+// queueing, and claiming the start (startsInFlight) do not interleave with
+// another request. The player stays stopped while a stream resolves, so
+// without it two requests made within that second would both start, and the
+// first would be skipped. It is not held while the stream resolves: requests
+// made meanwhile see the start under way and queue.
 var requestMu sync.Mutex
 
 // queueRequestHere queues what a listener asked for (QueueAddRequest.Request)
@@ -890,8 +892,15 @@ func (e *webEngine) queueRequestHere(req webapi.QueueAddRequest) error {
 		return webapi.BadRequestf("tracks must be a track object or an array of them, each with an id")
 	}
 	requestMu.Lock()
-	defer requestMu.Unlock()
-	t, start := engineQueueRequest(ts, requestStartsPlayback())
+	// Idle: stopped, and no row on its way (between two tracks the player is
+	// stopped too, while the next one resolves; so it is during a jump).
+	idle := requestStartsPlayback() && startsInFlight.Load() == 0
+	t, start := engineQueueRequest(ts, idle)
+	if start {
+		startsInFlight.Add(1) // claimed under the lock; released once the start is over
+		defer startsInFlight.Add(-1)
+	}
+	requestMu.Unlock()
 	if !start {
 		return nil
 	}
@@ -924,9 +933,10 @@ func (e *webEngine) queueRequestRouted(req webapi.QueueAddRequest) error {
 	return nil
 }
 
-// requestStartsPlayback reports whether a request is to be played at once:
-// this device has a player and it is stopped (nothing loaded, or the queue
-// ran out). A paused player stays paused; tests replace it.
+// requestStartsPlayback reports whether the player allows a request to be
+// played at once: this device has a player and it is stopped (nothing loaded,
+// or the queue ran out). A paused player stays paused; tests replace it. The
+// caller also wants no start under way (startsInFlight).
 var requestStartsPlayback = func() bool {
 	p := curPlayer()
 	return p != nil && p.State() == audio.Stopped

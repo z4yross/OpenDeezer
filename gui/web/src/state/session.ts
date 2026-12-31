@@ -17,6 +17,8 @@ import { restoreOutput } from './player';
 import { applyConnectStatus } from './connect';
 import { applyQueue, applyState, clearAccountData, loadAccountData } from './playerLive';
 import { setDevice } from './role';
+import { createSingleFlight } from './singleFlight';
+import type { SingleFlight } from './singleFlight';
 
 /**
  * - mock:        demo data, no engine involved
@@ -99,7 +101,7 @@ function applyAuth(auth: AuthStatus): void {
 /** No session with the engine (any more): forget the token and say what to do. */
 function outside(why: Outside, retryAfter = 0): void {
   attempt += 1;
-  window.clearTimeout(retryTimer);
+  disarmRetry();
   stopEvents?.();
   stopEvents = null;
   clearToken();
@@ -112,24 +114,40 @@ function lost(): void {
   stopEvents?.();
   stopEvents = null;
   set({ phase: 'unreachable', link: null });
-  window.clearTimeout(retryTimer);
+  disarmRetry();
   retries += 1;
-  retryTimer = window.setTimeout(retryQuietly, backoffDelay(retries, 1000, RETRY_MS));
+  armRetry();
 }
 
-/** The automatic retry under way, if any. */
-let retrying: Promise<void> | null = null;
+/** Arm the automatic retry; `retryTimer` is 0 whenever none is armed. */
+function armRetry(): void {
+  window.clearTimeout(retryTimer);
+  retryTimer = window.setTimeout(() => {
+    retryTimer = 0;
+    autoRetry.start();
+  }, backoffDelay(Math.max(1, retries), 1000, RETRY_MS));
+}
+
+function disarmRetry(): void {
+  window.clearTimeout(retryTimer);
+  retryTimer = 0;
+}
 
 /**
- * Try again without being asked, one try at a time. The timer, the page coming back on screen and the network
- * coming back often arrive together; two tries at once would each exchange the link's key for a session, and
- * the one that lost the race would leave a session nobody uses, counting towards the limit of devices.
+ * The automatic retry, one try at a time. The timer, the page coming back on screen and the network coming back
+ * often arrive together; two tries at once would each exchange the link's key for a session, and the one that
+ * lost the race would leave a session nobody uses, counting towards the limit of devices.
+ *
+ * A try by hand supersedes the one under way (see `connect`), so a request that hangs cannot hold later tries
+ * back. And after every try, whoever won: still unreachable with no retry armed means nothing would try again,
+ * so one is armed.
  */
-function retryQuietly(): void {
-  retrying ??= connect(true).finally(() => {
-    retrying = null;
-  });
-}
+const autoRetry: SingleFlight = createSingleFlight(
+  () => connect(true, true),
+  () => {
+    if (state.phase === 'unreachable' && retryTimer === 0 && !autoRetry.busy) armRetry();
+  },
+);
 
 /**
  * The page is on screen again, or the browser has its network back: the moment a retry is most likely to work
@@ -137,7 +155,7 @@ function retryQuietly(): void {
  * as short as the outage.
  */
 function backOnScreen(): void {
-  if (state.phase === 'unreachable' && document.visibilityState !== 'hidden') retryQuietly();
+  if (state.phase === 'unreachable' && document.visibilityState !== 'hidden') autoRetry.start();
 }
 if (!isMock && typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', backOnScreen);
@@ -185,10 +203,12 @@ async function whoAmI(): Promise<SessionInfo | null> {
  * Reach the engine. A quiet attempt (the automatic retry) keeps the
  * "not reachable" screen up instead of flashing "connecting".
  */
-async function connect(quiet = false): Promise<void> {
+async function connect(quiet = false, auto = false): Promise<void> {
   if (isMock) return;
+  // Asked for by hand (or the first contact): this is the try that counts now.
+  if (!auto) autoRetry.supersede();
   const mine = ++attempt;
-  window.clearTimeout(retryTimer);
+  disarmRetry();
   stopEvents?.();
   stopEvents = null;
   // A browser that already holds a token uses it; the key of a link is only for one that does not.
@@ -231,7 +251,7 @@ async function connect(quiet = false): Promise<void> {
     if (getToken() !== '' && linkKey() !== '') {
       // The token this browser held is over, and a fresh link was opened: join with that.
       clearToken();
-      return connect(quiet);
+      return connect(quiet, auto);
     }
     const hadToken = getToken() !== '';
     const stale = linkWasStale();

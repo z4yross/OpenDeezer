@@ -465,3 +465,61 @@ func TestRequestUnderShuffleAfterAppend(t *testing.T) {
 		t.Fatalf("%d tracks followed the requests, want 4", rest)
 	}
 }
+
+// A Move after an Append renumbers the short shuffle cycle: the rows it lacks
+// are then not the last ones of the list. Mending it for a request must still
+// leave every row in the cycle exactly once.
+func TestRequestUnderShuffleAfterAppendAndMove(t *testing.T) {
+	q := New()
+	q.SetShuffle(true)
+	q.Set(tracks(3), 1) // a [b] c
+	q.order, q.pos = []int{1, 0, 2}, 0
+	q.Append(deezer.Track{ID: "d"})
+	q.Move(3, 0) // d a [b] c: the cycle is short and renumbered
+	ask(q, "X")
+	if len(q.order) != q.Len() {
+		t.Fatalf("cycle has %d rows, the list %d", len(q.order), q.Len())
+	}
+	seen := map[int]bool{}
+	for _, idx := range q.order {
+		if idx < 0 || idx >= q.Len() || seen[idx] {
+			t.Fatalf("cycle %v is not a permutation of the list %s", q.order, queueIDs(q))
+		}
+		seen[idx] = true
+	}
+	heard := map[string]int{curID(q): 1}
+	if !q.Next() || curID(q) != "X" {
+		t.Fatalf("next = %s, want the request", curID(q))
+	}
+	heard["X"]++
+	for q.Next() {
+		heard[curID(q)]++
+	}
+	for _, id := range []string{"a", "b", "c", "d", "X"} {
+		if heard[id] != 1 {
+			t.Fatalf("%s played %d times, want once (%v)", id, heard[id], heard)
+		}
+	}
+}
+
+// The host's "play next" in front of waiting requests joins them: a later
+// request still goes behind the requests made before it.
+func TestPlayNextInFrontOfRequestsKeepsTheirOrder(t *testing.T) {
+	q := New()
+	q.Set(tracks(3), 0) // [a] b c
+	ask(q, "R")
+	ask(q, "S")
+	q.InsertAfterCurrent(deezer.Track{ID: "N"})
+	ask(q, "T")
+	if got := queueIDs(q); got != "aNRSTbc" {
+		t.Fatalf("queue = %s, want aNRSTbc", got)
+	}
+	// With nothing waiting, "play next" is an ordinary row: a request goes in front of it.
+	q2 := New()
+	q2.Set(tracks(3), 0)
+	q2.InsertAfterCurrent(deezer.Track{ID: "N"})
+	ask(q2, "R")
+	if got := queueIDs(q2); got != "aRNbc" {
+		t.Fatalf("queue = %s, want aRNbc", got)
+	}
+}

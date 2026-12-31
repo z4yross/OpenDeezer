@@ -1044,6 +1044,8 @@ func playSuperseded(seq uint64) bool { return playSeq.Load() != seq }
 // recording it as the current track. Blocking (network round-trip); callers must
 // be off the realtime audio path.
 func enginePlayResolved(c *deezer.Client, p *audio.Player, t deezer.Track) bool {
+	startsInFlight.Add(1)
+	defer startsInFlight.Add(-1)
 	plan, startMS, err := engineResolve(c, t)
 	if err != nil {
 		engineTrackFailed(t) // no-op unless built with the `webapp` tag
@@ -1052,6 +1054,12 @@ func enginePlayResolved(c *deezer.Client, p *audio.Player, t deezer.Track) bool 
 	return engineStartPlan(p, t, plan, startMS)
 }
 
+// startsInFlight counts the queue rows being started right now: a stream is
+// resolving (the advance to the next track, a jump, next/prev) and the player
+// is still stopped. A listener's request reads it so that it does not take
+// that silence for an idle player and start itself over the row on its way.
+var startsInFlight atomic.Int32
+
 // enginePlayResolvedGuarded is enginePlayResolved for the ASYNC auto-advance
 // path: it resolves the stream (a network round-trip) and then, just before
 // starting playback, drops the result if a newer play (a user DZPlay /
@@ -1059,6 +1067,8 @@ func enginePlayResolved(c *deezer.Client, p *audio.Player, t deezer.Track) bool 
 // at launch. Without the guard a slow auto-advance resolve could clobber the
 // track the user started while it was resolving. (B3)
 func enginePlayResolvedGuarded(c *deezer.Client, p *audio.Player, t deezer.Track, seq uint64) bool {
+	startsInFlight.Add(1)
+	defer startsInFlight.Add(-1)
 	plan, startMS, err := engineResolve(c, t)
 	if err != nil {
 		if !playSuperseded(seq) {
