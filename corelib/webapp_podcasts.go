@@ -45,6 +45,44 @@ func podcastList(ps []deezer.Podcast, err error) (any, error) {
 	return map[string]any{"podcasts": bridge.FromPodcasts(ps)}, nil
 }
 
+// SearchPodcasts answers GET /api/search/podcasts: the shows and the episodes
+// that match, searched at the same time.
+func (e *webEngine) SearchPodcasts(q string) (any, error) {
+	c, err := session()
+	if err != nil {
+		return nil, err
+	}
+	return podcastSearch(q, c.SearchPodcasts, c.SearchEpisodes)
+}
+
+// podcastSearch runs the show search and the episode search side by side.
+// Either may fail and leave its list empty; only when both fail is the show
+// search's error returned, so "nothing matches" is told from "Deezer did not
+// answer".
+func podcastSearch(q string, shows func(string) ([]deezer.Podcast, error), episodes func(string) ([]deezer.Episode, error)) (any, error) {
+	var (
+		es    []deezer.Episode
+		esErr error
+		done  = make(chan struct{})
+	)
+	go func() {
+		defer close(done)
+		es, esErr = episodes(q)
+	}()
+	ps, psErr := shows(q)
+	<-done
+	if psErr != nil && esErr != nil {
+		return nil, podcastErr(psErr)
+	}
+	if psErr != nil {
+		odlog.Warn("web api: podcast search: shows: %s", webapi.Redact(psErr.Error()))
+	}
+	if esErr != nil {
+		odlog.Warn("web api: podcast search: episodes: %s", webapi.Redact(esErr.Error()))
+	}
+	return map[string]any{"podcasts": bridge.FromPodcasts(ps), "episodes": bridge.FromEpisodes(es)}, nil
+}
+
 func (e *webEngine) FollowedPodcasts() (any, error) {
 	c, err := session()
 	if err != nil {

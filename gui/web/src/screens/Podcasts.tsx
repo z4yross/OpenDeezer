@@ -178,7 +178,7 @@ function EpisodeMenuControl({ episode, played }: { episode: PodcastEpisode; play
  * its show. With `next` it is a followed show's next-up: the second line says
  * why it is the one, and the play button names what it does.
  */
-function EpisodeRow({ episode, showLink = false, next }: { episode: PodcastEpisode; showLink?: boolean; next?: NextUpState }) {
+export function EpisodeRow({ episode, showLink = false, next }: { episode: PodcastEpisode; showLink?: boolean; next?: NextUpState }) {
   const mobile = useBreakpoint() === 'mobile';
   const isCurrent = usePlayer((s) => s.currentId === episode.id);
   const playing = usePlayer((s) => s.currentId === episode.id && s.playing);

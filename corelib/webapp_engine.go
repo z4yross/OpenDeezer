@@ -433,10 +433,6 @@ func (e *webEngine) Search(q string) (any, error) {
 	return cJSON(q, func(c *C.char) *C.char { return DZSearchJSON(c) })
 }
 
-func (e *webEngine) SearchPodcasts(q string) (any, error) {
-	return cJSON(q, func(c *C.char) *C.char { return DZSearchPodcastsJSON(c) })
-}
-
 func (e *webEngine) AlbumTracks(id string) (any, error) {
 	return cJSON(id, func(c *C.char) *C.char { return DZAlbumTracksJSON(c) })
 }

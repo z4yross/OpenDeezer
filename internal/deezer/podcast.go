@@ -21,6 +21,82 @@ func (c *Client) SearchPodcasts(query string) ([]Podcast, error) {
 	return ps, err
 }
 
+// searchEpisodesMax is how many episodes one episode search asks for.
+const searchEpisodesMax = 40
+
+// SearchEpisodes finds episodes by keyword. The public REST API has no
+// episode search, so this asks the gw deezer.pageSearch method (what Deezer's
+// own search page uses) and keeps its EPISODE section, in Deezer's order.
+// Episodes Deezer marks unavailable are left out.
+func (c *Client) SearchEpisodes(query string) ([]Episode, error) {
+	if !c.LoggedIn() {
+		return nil, fmt.Errorf("not logged in")
+	}
+	body := fmt.Sprintf(`{"query":%s,"start":0,"nb":%d,"suggest":false,"artist_suggest":false,"top_tracks":false}`,
+		jsonEsc(query), searchEpisodesMax)
+	b, err := c.gw("deezer.pageSearch", body)
+	if err != nil {
+		return nil, err
+	}
+	return parseGwSearchEpisodes(b)
+}
+
+// parseGwSearchEpisodes reads the EPISODE section of a deezer.pageSearch
+// answer. A section that is missing, or an empty list in place of an object,
+// is no episodes rather than an error.
+func parseGwSearchEpisodes(b []byte) ([]Episode, error) {
+	var env struct {
+		Results struct {
+			Episode json.RawMessage `json:"EPISODE"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(b, &env); err != nil {
+		return nil, err
+	}
+	var sec struct {
+		Data []struct {
+			ID          flexID  `json:"EPISODE_ID"`
+			Title       string  `json:"EPISODE_TITLE"`
+			Description string  `json:"EPISODE_DESCRIPTION"`
+			Duration    flexNum `json:"DURATION"`
+			Published   string  `json:"EPISODE_PUBLISHED_TIMESTAMP"`
+			ImageMD5    string  `json:"EPISODE_IMAGE_MD5"`
+			ShowID      flexID  `json:"SHOW_ID"`
+			ShowName    string  `json:"SHOW_NAME"`
+			ShowArtMD5  string  `json:"SHOW_ART_MD5"`
+			Available   *bool   `json:"AVAILABLE"`
+		} `json:"data"`
+	}
+	// An empty section can come as [] instead of {"data":[]}.
+	if json.Unmarshal(env.Results.Episode, &sec) != nil {
+		return []Episode{}, nil
+	}
+	out := make([]Episode, 0, len(sec.Data))
+	for _, e := range sec.Data {
+		if e.ID == "" || (e.Available != nil && !*e.Available) {
+			continue
+		}
+		art := e.ImageMD5
+		if art == "" {
+			art = e.ShowArtMD5
+		}
+		out = append(out, Episode{
+			ID: string(e.ID), Title: e.Title, Description: e.Description,
+			ArtworkURL: gwTalkCover(art), DurationMS: int64(float64(e.Duration) * 1000),
+			ReleaseDate: e.Published, PodcastName: e.ShowName, PodcastID: string(e.ShowID),
+		})
+	}
+	return out, nil
+}
+
+// gwTalkCover builds a 250x250 podcast artwork URL from an md5 image hash.
+func gwTalkCover(md5 string) string {
+	if md5 == "" {
+		return ""
+	}
+	return "https://e-cdns-images.dzcdn.net/images/talk/" + md5 + "/250x250-000000-80-0-0.jpg"
+}
+
 // PodcastEpisodes lists a show's episodes (public REST). It pages with
 // index/limit (mirrors AlbumTracks) until a short page or absent "next",
 // bounded by maxTracks. Without pagination only the first 100 episodes would
