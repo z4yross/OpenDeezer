@@ -1498,7 +1498,9 @@ Settings {
   "mediaCacheMb": 0,      // 0..1048576; on-disk stream cache budget (persisted; applies at next launch)
   "downloadDir": "…",     // absolute path, stored cleaned; "" resets to the default (persisted)
   "audioDevice": "",      // an id from /api/audio/devices; "" = system default
-  "lyricsFallback": true  // look lyrics up on LRCLIB when Deezer has none or only unsynced ones (persisted; default on)
+  "lyricsFallback": true, // look lyrics up on LRCLIB when Deezer has none or only unsynced ones (persisted; default on)
+  "automix": false,       // blend consecutive tracks on the beat when their tempos can be matched (persisted; default off)
+  "automixAvailable": true // read-only: false where the engine does not offer Automix (Android)
 }
 ```
 
@@ -1506,6 +1508,8 @@ Settings {
 `quality` 0..2, `crossfadeMs` 0..12000, `mediaCacheMb` 0..1048576,
 `downloadDir` an absolute path (relative paths are rejected; the path is
 cleaned before it is stored) and `audioDevice` an id the device list knows.
+`automix: true` is a `400` where `automixAvailable` is false.
+`automixAvailable` itself is ignored in a patch.
 Any invalid field is a `400` and nothing is changed. If a step fails while
 applying (a config file cannot be written, the device cannot be opened) the
 steps already done are undone, so a patch is applied completely or not at
@@ -2381,6 +2385,34 @@ adds the two things those calls do:
   the wrap of `repeat: all`. With `shuffle` on or `repeat: one` there is no
   preload, so those transitions have a short gap and no crossfade. Preloading
   starts downloading the next track as soon as the current one starts.
+- **Automix.** Off by default, and while it is off nothing below happens.
+  With `automix` on, when the current track has 90 s left and the next track
+  is preloaded, the adapter decodes the last 45 s of the current track and
+  the first 45 s of the next one, off the audio thread, and looks for the
+  tempo and the beats of both. If both have a steady beat where they meet and
+  the tempos are within 6 % of each other (or of half or double), the two
+  tracks overlap for about 8 to 10 s at the end of the current one: the
+  overlap starts on a beat, the next track comes in on one of its own beats
+  at the matching speed, bass is taken from one track at a time, and the
+  speed returns to normal over 4 s once the overlap is over. Queue,
+  now-playing, history and play reporting then move on exactly as for a
+  gapless transition.
+
+  In every other case the ordinary transition applies and nothing is said
+  about it: no steady beat or tempos too far apart, a podcast episode or a
+  30 s preview on either side, a track shorter than 60 s, a position that is
+  not known to the sample (an MP3 that was seeked while still downloading),
+  the end-of-track sleep timer, a remote device playing, or too little time
+  left. `crossfadeMs > 0` takes precedence: with a crossfade set, Automix
+  does nothing. It needs `gapless` on, since it works on the preloaded
+  track, and like the preload it does not apply under `shuffle` or
+  `repeat: one`. A pause, a stop, a queue edit, a skip, a track change or
+  switching the setting off cancels the work in flight and the planned
+  transition; a seek cancels it too, and it is planned again if enough of
+  the track is left (a plan is set at most 4 times for one pair of tracks).
+  Once the overlap is playing it is only cut by switching the setting off,
+  a stop, a pause, a seek, a track change or a queue edit. Not offered on
+  Android (`automixAvailable` is false).
 
 The library build (c-archive / c-shared) is unchanged: there these hooks
 compile to nothing, and the native frontends keep reporting and preloading
@@ -2458,11 +2490,15 @@ faked by the API.
 - **Downloads:** blocking calls only. No job list, progress, cancel, or
   listing of what is already downloaded.
 - **Settings persistence:** the engine persists EQ, `adsDisabled`,
-  `mediaCacheMb` and `downloadDir`. Quality, volume, ReplayGain, gapless,
+  `mediaCacheMb`, `downloadDir`, `lyricsFallback` and `automix`. Quality, volume, ReplayGain, gapless,
   crossfade, output device, shuffle and repeat reset when the process restarts
   (the native frontends persist those themselves).
 - **Gapless and crossfade:** not under `shuffle` or `repeat: one` (see
   Playback behaviour).
+- **Automix:** web engine only, and not on Android. It does not detect bars
+  or phrases, only beats, so the two tracks can meet on different beats of
+  the bar. It does not look at key. Tracks that fade out are blended over
+  their fade.
 - **Play reporting:** a listen is reported when a track starts, as the native
   GUIs do; there is no end-of-track or listened-duration report. Episodes are
   not reported. Listens always land in the local history.

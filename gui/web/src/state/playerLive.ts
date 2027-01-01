@@ -201,6 +201,8 @@ function settingsOf(settings: ApiSettings, previous: SoundSettings): SoundSettin
     crossfadeMax: 12,
     downloadDir: settings.downloadDir ?? '',
     lyricsFallback: settings.lyricsFallback ?? true,
+    automix: settings.automix ?? false,
+    automixAvailable: settings.automixAvailable ?? false,
   };
 }
 
@@ -504,6 +506,7 @@ export const livePlayer: PlayerActions = {
     if (patch.crossfade !== undefined) body.crossfadeMs = Math.round(patch.crossfade * 1000);
     if (patch.downloadDir !== undefined) body.downloadDir = patch.downloadDir;
     if (patch.lyricsFallback !== undefined) body.lyricsFallback = patch.lyricsFallback;
+    if (patch.automix !== undefined) body.automix = patch.automix;
     sendSettings(body, before);
   },
 

@@ -131,6 +131,15 @@ function Sound() {
             onChange={(e) => player.updateSettings({ crossfade: Number(e.target.value) })}
           />
         </div>
+        {settings.automixAvailable && (
+          <div className="setting">
+            <div>
+              <b>Automix</b>
+              <small>Blend into the next track on the beat when the tempos match. Needs Gapless on and Crossfade off.</small>
+            </div>
+            <Toggle label="Automix" on={settings.automix} onChange={(automix) => player.updateSettings({ automix })} />
+          </div>
+        )}
         <div className="setting">
           <div>
             <b>ReplayGain</b>
@@ -380,6 +389,7 @@ function DeviceSettings() {
     `Quality ${qualityLabels[settings.quality] ?? settings.quality}`,
     settings.gapless ? 'gapless' : 'not gapless',
     settings.crossfade === 0 ? 'no crossfade' : `crossfade ${settings.crossfade} s`,
+    ...(settings.automixAvailable ? [settings.automix ? 'Automix on' : 'Automix off'] : []),
     settings.replayGain ? 'ReplayGain on' : 'ReplayGain off',
   ].join(' · ');
   return (

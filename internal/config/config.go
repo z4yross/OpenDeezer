@@ -549,6 +549,23 @@ func SaveLyricsFallback(on bool) error {
 	return writeFile("lyrics-lrclib.txt", v)
 }
 
+// LoadAutomix reports whether Automix (beat-matched transitions between
+// consecutive tracks) is switched on (automix.txt; off unless it holds "1",
+// "on", "true" or "yes").
+func LoadAutomix() bool {
+	v := strings.ToLower(readFile("automix.txt"))
+	return v == "1" || v == "on" || v == "true" || v == "yes"
+}
+
+// SaveAutomix persists the Automix switch.
+func SaveAutomix(on bool) error {
+	v := "0"
+	if on {
+		v = "1"
+	}
+	return writeFile("automix.txt", v)
+}
+
 // LoadProfile returns the Deezer Family profile to enter after login, from
 // <config dir>/profile.txt: the user id the ARL signs in as (owner) and the
 // profile's user id. Both are empty when no profile is selected. The owner is

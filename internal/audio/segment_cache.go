@@ -179,6 +179,16 @@ func (c *SegmentCache) Remove(key SegmentKey) {
 	}
 }
 
+// Purge drops every entry, PCM and analyses alike. A decode that is under way
+// still stores its segment when it completes.
+func (c *SegmentCache) Purge() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.order.Init()
+	clear(c.items)
+	c.bytes = 0
+}
+
 // Len reports the number of cached segments.
 func (c *SegmentCache) Len() int {
 	c.mu.Lock()

@@ -344,6 +344,10 @@ export interface ApiSettings {
   audioDevice?: string;
   /** Lyrics from LRCLIB when Deezer has none or only unsynced ones. Older engines leave it out. */
   lyricsFallback?: boolean;
+  /** Beat-matched transitions between consecutive tracks. Older engines leave it out. */
+  automix?: boolean;
+  /** False where the engine does not offer Automix (Android). Older engines leave it out. */
+  automixAvailable?: boolean;
 }
 
 export interface ApiEq {

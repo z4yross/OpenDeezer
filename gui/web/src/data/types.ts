@@ -236,4 +236,8 @@ export interface SoundSettings {
   downloadDir: string;
   /** Lyrics from LRCLIB when Deezer has none or only unsynced ones. */
   lyricsFallback: boolean;
+  /** Blend consecutive tracks on the beat when their tempos can be matched. */
+  automix: boolean;
+  /** False when the engine does not offer Automix; the switch is then not shown. */
+  automixAvailable: boolean;
 }

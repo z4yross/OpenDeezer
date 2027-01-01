@@ -761,3 +761,27 @@ func BenchmarkAnalyzeInt16_45s(b *testing.B) {
 	}
 	b.ReportMetric(segmentSeconds/(b.Elapsed().Seconds()/float64(b.N)), "x_realtime")
 }
+
+// TestPhaseStaysInsideTheFirstBeat: Phase and FirstBeat are in [0, Period)
+// also when a beat sits on the very first sample or just before the end of
+// the first period, where the raw fit (onset a little ahead of the click,
+// plus the latency correction) can land on either side of zero. Callers place
+// positions from Phase and must never get one before the segment.
+func TestPhaseStaysInsideTheFirstBeat(t *testing.T) {
+	const bpm = 120.0
+	period := 60 * testRate / bpm
+	for _, phase := range []float64{0, 1, 40, period - 40, period - 1} {
+		a := Analyze(clickTrack(20, bpm, phase), 1, testRate, 0)
+		if !a.Reliable() {
+			t.Fatalf("phase %.0f: not reliable (confidence %.2f)", phase, a.Confidence)
+		}
+		if a.Phase < 0 || a.Phase >= a.Period || a.FirstBeat < 0 || float64(a.FirstBeat) >= a.Period {
+			t.Errorf("phase %.0f: Phase %.2f, FirstBeat %d, Period %.2f: outside [0, Period)", phase, a.Phase, a.FirstBeat, a.Period)
+		}
+		for _, b := range a.Beats {
+			if b < 0 {
+				t.Errorf("phase %.0f: beat at %d", phase, b)
+			}
+		}
+	}
+}
