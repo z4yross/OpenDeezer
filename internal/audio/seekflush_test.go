@@ -173,7 +173,8 @@ func TestSeekServedAfterFlushIsServedOnce(t *testing.T) {
 	waitSettled(t, s)
 	rest := make([]byte, len(pcm))
 	n := s.ring.read(rest)
-	if got := append(head, rest[:n]...); !bytes.Equal(got, pcm[off:]) {
+	head = append(head, rest[:n]...)
+	if got := head; !bytes.Equal(got, pcm[off:]) {
 		t.Fatalf("the stream after the seek is not the track from the target on, once (%d bytes, want %d)", len(got), len(pcm)-off)
 	}
 	if n := dec.seeks.Load(); n != 1 {
