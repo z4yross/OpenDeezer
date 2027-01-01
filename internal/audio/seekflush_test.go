@@ -66,10 +66,14 @@ type countingPCM struct {
 	seeks   atomic.Int64
 	entered chan struct{} // receives when a Seek starts, if non-nil
 	gate    chan struct{} // Seek waits for it, if non-nil
+	onSeek  func(n int64) // called at the start of the n-th Seek, if non-nil
 }
 
 func (c *countingPCM) Seek(off int64, whence int) (int64, error) {
-	c.seeks.Add(1)
+	n := c.seeks.Add(1)
+	if c.onSeek != nil {
+		c.onSeek(n)
+	}
 	if c.entered != nil {
 		c.entered <- struct{}{}
 	}
@@ -112,6 +116,15 @@ func TestSeekServedBeforeFlushIsServedAgain(t *testing.T) {
 	waitSettled(t, s)
 	const off = 250 * bytesPerSec / 1000
 	var pendingAtFlush bool
+	// The repeat is the second Seek: at that point the flush is published and
+	// the repeat not yet served, and the seek must still count as pending.
+	var repeatSeen, pendingAtRepeat atomic.Bool
+	dec.onSeek = func(n int64) {
+		if n == 2 {
+			repeatSeen.Store(true)
+			pendingAtRepeat.Store(s.seekPending() && s.flushing.Load() == 0 && s.seekTo.Load() < 0)
+		}
+	}
 	seekFlushHook = func(src *source) {
 		// The decoder has the whole remainder in the ring and is parked.
 		deadline := time.Now().Add(5 * time.Second)
@@ -131,6 +144,12 @@ func TestSeekServedBeforeFlushIsServedAgain(t *testing.T) {
 		t.Fatal("between the request and the flush the seek must count as pending")
 	}
 	waitSettled(t, s)
+	if !repeatSeen.Load() || !pendingAtRepeat.Load() {
+		t.Fatal("after the flush is published and until the repeat is served, the seek must count as pending")
+	}
+	if s.flushing.Load() != 0 {
+		t.Fatalf("flushing counter left at %d", s.flushing.Load())
+	}
 	got := make([]byte, len(pcm))
 	if n := s.ring.read(got); !bytes.Equal(got[:n], pcm[off:]) {
 		t.Fatalf("after the seek the ring holds %d bytes, want the %d from the target on", n, len(pcm)-off)

@@ -197,7 +197,7 @@ type source struct {
 	// must be served again (see seekStale).
 	flushGen  atomic.Uint64
 	servedSeq atomic.Uint64
-	flushing  atomic.Bool // seekFlush is between its request and its flush
+	flushing  atomic.Int32 // seekFlush calls between raising their request and publishing their flush
 	dead      atomic.Bool
 	errMsg    atomic.Value // string: download/decode error, if any
 	decoded   atomic.Int64 // PCM bytes successfully decoded and written to the ring
@@ -1749,7 +1749,7 @@ func (s *source) seekStale() bool {
 // taken yet, or taken but to be served again (seekStale). Until it is over
 // the ring being empty says nothing about the track having ended.
 func (s *source) seekPending() bool {
-	return s.seekTo.Load() >= 0 || ((s.flushing.Load() || s.seekStale()) && !s.dead.Load())
+	return s.seekTo.Load() >= 0 || ((s.flushing.Load() > 0 || s.seekStale()) && !s.dead.Load())
 }
 
 // seekFlushHook, when set (tests only), runs between the seek request and
@@ -1768,16 +1768,18 @@ var seekFlushHook func(*source)
 // the decode goroutine serves it once more. A seek served after the flush is
 // left alone, so nothing is ever decoded twice into a ring that is playing.
 func (s *source) seekFlush(off int64) {
-	s.requestSeek(off)
 	// From here until flushGen is published the seek counts as pending even
 	// if the decoder already took it: the flush below may be about to discard
-	// what it wrote.
-	s.flushing.Store(true)
+	// what it wrote. Raised before the request, so there is no moment with
+	// the request taken and nothing saying a flush is on its way; a counter,
+	// so overlapping calls cannot close each other's window.
+	s.flushing.Add(1)
+	s.requestSeek(off)
 	if seekFlushHook != nil {
 		seekFlushHook(s)
 	}
 	s.ring.flushPublish(&s.flushGen)
-	s.flushing.Store(false)
+	s.flushing.Add(-1)
 	s.mu.Lock()
 	s.cond.Broadcast() // a decoder parked after EOF re-checks seekStale
 	s.mu.Unlock()
