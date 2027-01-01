@@ -998,6 +998,11 @@ func (p *Player) SeekMS(ms int64) {
 	cur.armReq.Store(nil)
 	cur.requestSeek(off)
 	cur.ring.flush()
+	// Ask again: a quick decoder (parked at the end of the track) can serve the
+	// first request and write its first chunks before the flush above, which
+	// then threw them away. The second request makes it start over from off;
+	// when the first one is still pending this changes nothing.
+	cur.requestSeek(off)
 	p.played.Store(off)
 	p.endFadeOut()
 	p.fadeLeft.Store(fadeInFrames) // anti-click ramp on the first post-seek PCM
