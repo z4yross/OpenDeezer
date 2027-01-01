@@ -149,7 +149,7 @@ func TestStaticShortNamesOnDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	h := StaticHandler(root.FS())
 	paths := []string{"/.secret-file-name", "/.hidden-directory/config.txt", "/.HIDDEN-DIRECTORY/config.txt"}
 	for _, stem := range []string{"SECRET", "SECRE", "SE", "HIDDEN", "HIDDE", "HI", "_SECRE", "_HIDDE"} {
@@ -221,7 +221,7 @@ func TestLANListenerLimits(t *testing.T) {
 	fmt.Fprintf(conn, "POST /api/sync/join HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: 4000\r\n\r\n{\"key\":", addr)
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	answer, _ := io.ReadAll(conn)
-	conn.Close()
+	_ = conn.Close()
 	if d := time.Since(start); d > 3*time.Second {
 		t.Fatalf("a stalled body held the request for %v", d)
 	}
@@ -251,8 +251,8 @@ func TestLANListenerLimits(t *testing.T) {
 	if err := get(300 * time.Millisecond); err == nil {
 		t.Fatal("a third connection was served over the cap")
 	}
-	held[0].Close()
-	held[1].Close()
+	_ = held[0].Close()
+	_ = held[1].Close()
 	waitFor(t, "a connection slot to free up", func() bool { return get(time.Second) == nil })
 }
 

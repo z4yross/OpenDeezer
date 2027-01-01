@@ -18,7 +18,7 @@ func TestDeviceLabels(t *testing.T) {
 	for _, tc := range []struct{ name, ua, want string }{
 		{"Juli's phone", "whatever", "Juli's phone"},
 		{"  Kitchen\ttablet \n", "", "Kitchen tablet"},
-		{"evil\x00\x1b[31m‮name​", "", "evil[31mname"},
+		{"evil\x00\x1b[31m\u202ename\u200b", "", "evil[31mname"},
 		{strings.Repeat("é", 100), "", strings.Repeat("é", 40)},
 		{"\x00\x01 \t", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1", "Safari on iPhone"},
 		{"", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36", "Chrome on Android"},

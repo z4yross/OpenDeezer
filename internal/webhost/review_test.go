@@ -394,7 +394,11 @@ func TestSignedURLsEndWithWhoSignedThem(t *testing.T) {
 	// A URL a device signed is that track's audio and nothing else: it is not
 	// the device's session.
 	for _, rt := range [][2]string{{"GET", "/api/player"}, {"GET", "/api/session"}, {"GET", "/api/stream/2"}, {"POST", "/api/stream-url"}} {
-		target := rt[1] + urlA[strings.Index(urlA, "?"):]
+		q := strings.Index(urlA, "?")
+		if q < 0 {
+			t.Fatalf("the signed URL has no query: %q", urlA)
+		}
+		target := rt[1] + urlA[q:]
 		if rr := fetch(s, rt[0], target, speaker, nil); rr.Code != 401 {
 			t.Fatalf("%s %s with the query of a device's signed URL: %d", rt[0], rt[1], rr.Code)
 		}
