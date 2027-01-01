@@ -41,7 +41,7 @@ type PodcastVideo interface {
 	StartYouTubeSignIn() error
 }
 
-// ErrNoSignInWindow: this engine has no YouTube sign-in window (only the
+// ErrNoSignInWindow says this engine has no YouTube sign-in window (only the
 // Windows desktop app has one).
 var ErrNoSignInWindow = &StatusError{Code: http.StatusNotFound, Err: errors.New("there is no YouTube sign-in window here")}
 
