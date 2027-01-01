@@ -52,6 +52,24 @@ jobs:
             export CC=x86_64-w64-mingw32-gcc
           fi
           go test -race -coverprofile=coverage.out ./...
+      - name: Automix end to end (no race)
+        # The race run above skips the fallback cases of this test (the beat
+        # analysis is too slow under the detector); they run here.
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            export CC=x86_64-w64-mingw32-gcc
+          fi
+          go test ./internal/audio -run AutomixEndToEnd
+      - name: Test web engine (race, webapp tag)
+        # corelib's web engine, and its tests, only build with the webapp tag,
+        # which the ./... run above does not set.
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            export CC=x86_64-w64-mingw32-gcc
+          fi
+          go test -race -tags webapp ./corelib/
       - name: Coverage summary (ratchet)
         if: runner.os == 'Linux'
         run: |
