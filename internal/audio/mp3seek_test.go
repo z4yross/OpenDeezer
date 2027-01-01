@@ -437,8 +437,8 @@ func TestMP3SeekFallsBack(t *testing.T) {
 		done <- err
 	}()
 	select {
-	case <-done:
-		t.Fatal("the estimate was used on garbage")
+	case err := <-done:
+		t.Fatalf("the estimate was used on garbage (seek returned %v)", err)
 	case <-time.After(200 * time.Millisecond): // the exact path waits for the end
 	}
 	sb.append(data[last:])
