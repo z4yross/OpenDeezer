@@ -180,6 +180,14 @@ func DZInit(arl *C.char) C.int {
 		// engine-side auto-advance vs. GUI finished-counter split, publishes the
 		// end-of-track edge to /events subscribers, and pushes a fresh snapshot.
 		player.SetOnFinish(onNaturalFinish)
+		// The sleep timer running out also ends a pending auto-advance retry.
+		// A track that is still loading at that moment starts paused.
+		player.SetOnSleepExpired(func() {
+			autoAdvanceHold()
+			if player.State() == audio.Loading {
+				player.Pause()
+			}
+		})
 	}
 	mu.Unlock()
 
@@ -460,7 +468,7 @@ func DZPause() {
 		}
 		return
 	}
-	withPlayerNotify(func(p *audio.Player) { p.Pause() })
+	enginePauseLocal()
 }
 
 //export DZResume
@@ -473,10 +481,7 @@ func DZResume() {
 		}
 		return
 	}
-	if engineResumePending() { // a queue restored after a restart: start it
-		return
-	}
-	withPlayerNotify(func(p *audio.Player) { p.Resume() })
+	engineResumeLocal()
 }
 
 //export DZTogglePause
@@ -487,10 +492,7 @@ func DZTogglePause() {
 		}
 		return
 	}
-	if engineResumePending() { // a queue restored after a restart: start it
-		return
-	}
-	withPlayerNotify(func(p *audio.Player) { p.TogglePause() })
+	engineTogglePauseLocal()
 }
 
 //export DZStop
@@ -501,9 +503,7 @@ func DZStop() {
 		}
 		return
 	}
-	// Record the in-progress listen before halting: the next Play sees the
-	// player Stopped and skips recording, so this is the only chance.
-	withPlayerNotify(func(p *audio.Player) { noteTrackTransition(p); p.Stop() })
+	engineStopLocal()
 }
 
 //export DZSeek
