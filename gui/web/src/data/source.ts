@@ -40,6 +40,8 @@ export interface SearchView {
   albums: Album[];
   playlists: Playlist[];
   podcasts: PodcastShow[];
+  /** Episodes that match, in Deezer's order. */
+  episodes: PodcastEpisode[];
 }
 
 /** An album or a playlist page. */

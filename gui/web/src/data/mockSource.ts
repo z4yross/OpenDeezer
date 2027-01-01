@@ -113,6 +113,7 @@ export const mockSource: DataSource = {
       albums: albums.filter((a) => has(a.title, a.artistName)),
       playlists: playlists.filter((p) => has(p.title)),
       podcasts: [...podcastShows, ...popularPodcasts].filter((p) => has(p.title)),
+      episodes: podcastEpisodes.filter((e) => has(e.title, e.showTitle)).map(withProgress),
     };
   },
 
