@@ -118,8 +118,69 @@ func (q *Queue) shuffleOrder(first int) {
 // with the track list (e.g. after Append).
 func (q *Queue) ensureOrder() {
 	if len(q.order) != len(q.tracks) {
-		q.shuffleOrder(q.index)
+		q.reshuffleKeepingRequests()
 	}
+}
+
+// waitingRun returns the requests that wait (Request), as list positions in
+// the order they play: the marked rows that follow the current one without a
+// gap. Under shuffle that is read off the cycle, also off one that an Append
+// left short; without a usable cycle, off the list, where requests are kept
+// together right after the current row.
+func (q *Queue) waitingRun() []int {
+	n := len(q.tracks)
+	var run []int
+	if q.shuffle && q.index >= 0 && q.pos < len(q.order) && q.order[q.pos] == q.index {
+		for p := q.pos + 1; p < len(q.order); p++ {
+			i := q.order[p]
+			if i < 0 || i >= n || !q.tracks[i].Requested {
+				break
+			}
+			run = append(run, i)
+		}
+		return run
+	}
+	for i := q.index + 1; i >= 0 && i < n && q.tracks[i].Requested; i++ {
+		run = append(run, i)
+	}
+	return run
+}
+
+// pinRun puts the rows of run, in that order, right after the current
+// position of the shuffle cycle. Everything that draws or redraws the unplayed
+// part of a cycle calls it with the run read before the draw, so that waiting
+// requests play next, in their order, whatever was drawn.
+func (q *Queue) pinRun(run []int) {
+	if len(run) == 0 || !q.shuffle || len(q.order) != len(q.tracks) || q.pos >= len(q.order) {
+		return
+	}
+	want := make(map[int]bool, len(run))
+	for _, i := range run {
+		want[i] = true
+	}
+	tail := q.order[q.pos+1:]
+	found := 0
+	rest := make([]int, 0, len(tail))
+	for _, i := range tail {
+		if want[i] {
+			found++
+			continue
+		}
+		rest = append(rest, i)
+	}
+	if found != len(run) {
+		return // not all of them are still to play in this cycle: leave it
+	}
+	copy(tail, run)
+	copy(tail[len(run):], rest)
+}
+
+// reshuffleKeepingRequests rebuilds the cycle around the current track
+// (shuffleOrder) with the waiting requests still first.
+func (q *Queue) reshuffleKeepingRequests() {
+	run := q.waitingRun()
+	q.shuffleOrder(q.index)
+	q.pinRun(run)
 }
 
 // syncPos repositions pos onto the current index within order after the cursor
@@ -231,6 +292,7 @@ func (q *Queue) AppendUnplayed(tracks ...deezer.Track) {
 	}
 	n := len(q.tracks)
 	live := q.shuffle && n > 0 && len(q.order) == n && q.pos < n && q.order[q.pos] == q.index
+	run := q.waitingRun() // before the draw below moves them
 	q.tracks = append(q.tracks, tracks...)
 	q.version++
 	if !q.shuffle {
@@ -248,6 +310,7 @@ func (q *Queue) AppendUnplayed(tracks ...deezer.Track) {
 		j := k + q.rnd(i-k+1)
 		q.order[i], q.order[j] = q.order[j], q.order[i]
 	}
+	q.pinRun(run)
 }
 
 // DropPlayed removes up to n tracks that were already played, oldest first,
@@ -394,13 +457,14 @@ func (q *Queue) mendOrder() {
 	}
 	m := len(q.order)
 	if m == 0 || m > n || q.pos >= m || q.order[q.pos] != q.index {
-		q.shuffleOrder(q.index)
+		q.reshuffleKeepingRequests()
 		return
 	}
+	run := q.waitingRun() // before the new rows are mixed in
 	known := make([]bool, n)
 	for _, idx := range q.order {
 		if idx < 0 || idx >= n || known[idx] {
-			q.shuffleOrder(q.index)
+			q.reshuffleKeepingRequests()
 			return
 		}
 		known[idx] = true
@@ -415,6 +479,8 @@ func (q *Queue) mendOrder() {
 		j := k + q.rnd(i-k+1)
 		q.order[i], q.order[j] = q.order[j], q.order[i]
 	}
+	// A new row may have been drawn into the place of a waiting request.
+	q.pinRun(run)
 }
 
 // Request queues tracks a listener asked for (a guest's pick): after the
@@ -434,18 +500,7 @@ func (q *Queue) mendOrder() {
 func (q *Queue) Request(tracks ...deezer.Track) (head, added int) {
 	q.mendOrder()
 	n := len(q.tracks)
-	inCycle := q.shuffle && q.index >= 0 && len(q.order) == n
-	// The waiting run, as list positions in play order.
-	var run []int
-	if inCycle {
-		for p := q.pos + 1; p < n && q.tracks[q.order[p]].Requested; p++ {
-			run = append(run, q.order[p])
-		}
-	} else if !q.shuffle {
-		for i := q.index + 1; i < n && q.tracks[i].Requested; i++ {
-			run = append(run, i)
-		}
-	}
+	run := q.waitingRun() // list positions, in play order
 	waiting := make(map[int]bool, len(run))
 	ids := make(map[string]bool, len(run)+len(tracks))
 	for _, i := range run {
@@ -673,9 +728,13 @@ func (q *Queue) AlignIndex(i int) {
 // Shuffle / Repeat accessors.
 func (q *Queue) Shuffle() bool { return q.shuffle }
 func (q *Queue) SetShuffle(on bool) {
+	was := q.shuffle
 	q.shuffle = on
 	if on {
-		q.shuffleOrder(q.index)
+		if !was {
+			q.order = nil // the run is read off the list: requests sit together there
+		}
+		q.reshuffleKeepingRequests()
 	} else {
 		q.order = nil
 	}
