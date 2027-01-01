@@ -168,7 +168,7 @@ func load(path string, seconds float64) (clip, error) {
 	if err != nil {
 		return clip{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	r := bufio.NewReaderSize(f, 1<<16)
 	magic, _ := r.Peek(12)
 	switch {

@@ -26,6 +26,31 @@ func phaseErrorMs(a Analysis, truePhase, truePeriod float64) float64 {
 // within reports whether got is within tol (relative) of want.
 func within(got, want, tol float64) bool { return math.Abs(got/want-1) <= tol }
 
+// thin keeps every step-th element when the race detector is on, and all of
+// them otherwise. The analysis is single-threaded arithmetic, and the
+// detector (plus CI's coverage instrumentation) makes it about a hundred
+// times slower, so the instrumented run only takes a spread of each table.
+// A plain `go test` runs everything.
+func thin[T any](xs []T, step int) []T {
+	if !raceBuild {
+		return xs
+	}
+	var out []T
+	for i := 0; i < len(xs); i += step {
+		out = append(out, xs[i])
+	}
+	return out
+}
+
+// aux is the length, in seconds, of the signals used by the tests that check
+// plumbing rather than accuracy: sec normally, 12 under the race detector.
+func aux(sec float64) float64 {
+	if raceBuild {
+		return 12
+	}
+	return sec
+}
+
 const (
 	bpmTolerance   = 0.01 // 1 %
 	phaseTolerance = 20.0 // ms
@@ -73,7 +98,7 @@ func syntheticCases() []syntheticCase {
 // of its half/double, and put its beats within 20 ms of the true ones; cases
 // marked exact must get the octave right too. The table is logged (-v).
 func TestSyntheticAccuracy(t *testing.T) {
-	cases := syntheticCases()
+	cases := thin(syntheticCases(), 19) // 19 steps through all four kinds
 	type result struct {
 		row           string
 		exact, octave bool
@@ -161,6 +186,7 @@ func TestAbstains(t *testing.T) {
 		{"wobble 8%/9s", func() []float32 { return rubatoWobble(segmentSeconds, 120, 0.08, 9) }},
 		{"wobble 6%/14s", func() []float32 { return rubatoWobble(segmentSeconds, 96, 0.06, 14) }},
 	}
+	cases = thin(cases, 7) // one noise, one jitter
 	rows := make([]string, len(cases))
 	t.Run("cases", func(t *testing.T) {
 		for i, c := range cases {
@@ -181,9 +207,9 @@ func TestAbstains(t *testing.T) {
 }
 
 func TestDegenerateInput(t *testing.T) {
-	silence := make([]float32, 30*testRate)
+	silence := make([]float32, int(aux(30))*testRate)
 	short := clickTrack(MinSeconds-1, 120, 0)
-	nan := clickTrack(20, 120, 0)
+	nan := clickTrack(aux(20), 120, 0)
 	for i := range nan {
 		if i%7 == 0 {
 			nan[i] = float32(math.NaN())
@@ -192,7 +218,7 @@ func TestDegenerateInput(t *testing.T) {
 			nan[i] = float32(math.Inf(1))
 		}
 	}
-	dc := make([]float32, 30*testRate)
+	dc := make([]float32, int(aux(30))*testRate)
 	for i := range dc {
 		dc[i] = 0.5
 	}
@@ -231,7 +257,7 @@ func TestBeatGrid(t *testing.T) {
 	const bpm = 123.4
 	period := 60 * testRate / bpm
 	phase := 0.8 * period
-	pcm := drumLoop(segmentSeconds, bpm, phase, 0.5, 0.05, 7)
+	pcm := drumLoop(aux(segmentSeconds), bpm, phase, 0.5, 0.05, 7)
 	a := Analyze(pcm, 1, testRate, 0)
 	if !a.Reliable() {
 		t.Fatalf("confidence %.2f", a.Confidence)
@@ -272,7 +298,7 @@ func TestBeatGrid(t *testing.T) {
 // TestInputFormats: the same audio as mono float, stereo float and stereo
 // s16 must give the same grid.
 func TestInputFormats(t *testing.T) {
-	mono := drumLoop(30, 118, 9000, 0.5, 0.02, 3)
+	mono := drumLoop(aux(30), 118, 9000, 0.5, 0.02, 3)
 	ref := Analyze(mono, 1, testRate, 0)
 	if !ref.Reliable() {
 		t.Fatalf("reference confidence %.2f", ref.Confidence)
@@ -302,8 +328,9 @@ func TestInputFormats(t *testing.T) {
 // TestSampleRates runs a click track at rates other than 44.1 kHz. Positions
 // are in the input's own samples, so the expected phase scales with the rate.
 func TestSampleRates(t *testing.T) {
-	for _, rate := range []int{8000, 22050, 32000, 48000, 96000} {
-		const bpm, seconds = 132.0, 30.0
+	for _, rate := range thin([]int{48000, 8000, 22050, 32000, 96000}, 5) {
+		const bpm = 132.0
+		seconds := aux(30)
 		period := 60 * float64(rate) / bpm
 		phase := 0.3 * period
 		buf := make([]float32, int(seconds*float64(rate)))
@@ -328,7 +355,7 @@ func TestSampleRates(t *testing.T) {
 // TestPrior: the caller's BPM picks the octave, and loses against audio that
 // contradicts it.
 func TestPrior(t *testing.T) {
-	loop := func(bpm float64) []float32 { return drumLoop(30, bpm, 5000, 0.5, 0, 5) }
+	loop := func(bpm float64) []float32 { return drumLoop(aux(30), bpm, 5000, 0.5, 0, 5) }
 	cases := []struct {
 		name  string
 		pcm   []float32
@@ -340,13 +367,13 @@ func TestPrior(t *testing.T) {
 		{"fast loop, rough prior", loop(174), 170, 174},
 		{"slow loop, true prior", loop(70), 70, 70},
 		{"slow loop, double-time prior", loop(70), 140, 140},
-		{"click, half-time prior", clickTrack(30, 120, 0), 60, 60},
-		{"click, unrelated prior", clickTrack(30, 128, 0), 100, 128},
+		{"click, half-time prior", clickTrack(aux(30), 120, 0), 60, 60},
+		{"click, unrelated prior", clickTrack(aux(30), 128, 0), 100, 128},
 		{"loop, unrelated prior", loop(128), 100, 128},
 		{"prior below range", loop(120), 5, 120},
 		{"prior above range", loop(120), 5000, 120},
 	}
-	for _, c := range cases {
+	for _, c := range thin(cases, 4) {
 		a := Analyze(c.pcm, 1, testRate, c.prior)
 		ok := within(a.BPM, c.want, bpmTolerance)
 		if strings.Contains(c.name, "range") {
@@ -359,7 +386,7 @@ func TestPrior(t *testing.T) {
 }
 
 func TestDeterministic(t *testing.T) {
-	pcm := drumLoop(20, 97, 1234, 0.6, 0.1, 9)
+	pcm := drumLoop(aux(20), 97, 1234, 0.6, 0.1, 9)
 	a, b := Analyze(pcm, 1, testRate, 0), Analyze(pcm, 1, testRate, 0)
 	if !reflect.DeepEqual(a, b) {
 		t.Errorf("two runs differ:\n%+v\n%+v", a, b)
@@ -417,10 +444,10 @@ func TestMixable(t *testing.T) {
 // TestMixableEndToEnd analyses two real (synthetic) segments and checks the
 // rate Mixable proposes against the tempos they were generated at.
 func TestMixableEndToEnd(t *testing.T) {
-	a := Analyze(drumLoop(30, 124, 3000, 0.5, 0.05, 41), 1, testRate, 0)
-	b := Analyze(drumLoop(30, 128, 7000, 0.5, 0.05, 42), 1, testRate, 0)
-	c := Analyze(drumLoop(30, 100, 7000, 0.5, 0.05, 43), 1, testRate, 0)
-	n := Analyze(whiteNoise(30, 44), 1, testRate, 0)
+	a := Analyze(drumLoop(aux(30), 124, 3000, 0.5, 0.05, 41), 1, testRate, 0)
+	b := Analyze(drumLoop(aux(30), 128, 7000, 0.5, 0.05, 42), 1, testRate, 0)
+	c := Analyze(drumLoop(aux(30), 100, 7000, 0.5, 0.05, 43), 1, testRate, 0)
+	n := Analyze(whiteNoise(aux(30), 44), 1, testRate, 0)
 	if rate, ok := Mixable(a, b, 0.06); !ok || !within(rate, 124.0/128, 0.002) {
 		t.Errorf("124 <- 128: rate %.4f ok %v", rate, ok)
 	}

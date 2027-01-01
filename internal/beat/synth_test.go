@@ -117,8 +117,8 @@ func pad(seconds float64, seed int64) []float32 {
 	type partial struct{ freq, amp, ph float64 }
 	var ps []partial
 	for _, root := range []float64{110, 138.59, 164.81, 220} {
-		for h := 1; h <= 6; h++ {
-			for _, detune := range []float64{-0.0011, 0, 0.0013} {
+		for h := 1; h <= 4; h++ {
+			for _, detune := range []float64{-0.0011, 0.0013} {
 				ps = append(ps, partial{
 					freq: root * float64(h) * (1 + detune),
 					amp:  0.02 / float64(h),
