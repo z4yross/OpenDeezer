@@ -930,6 +930,7 @@ func TestQueueRoutes(t *testing.T) {
 		{"PUT", "/api/queue", `{"index":0}`},
 		{"POST", "/api/queue/add", `{}`},
 		{"POST", "/api/queue/add", `{"trackId":"1","tracks":[{"id":"2"}]}`},
+		{"POST", "/api/queue/add", `{"trackId":"1","next":true,"request":true}`},
 		{"POST", "/api/queue/add", `{"trackId":"../1"}`},
 		{"POST", "/api/queue/remove", `{}`},
 		{"POST", "/api/queue/remove", `{"index":-1}`},

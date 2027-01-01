@@ -194,11 +194,17 @@ func (p PlayRequest) sources() int {
 
 // QueueAddRequest is the body of POST /api/queue/add: either a track id (the
 // engine fetches its metadata) or wire tracks. Next inserts right after the
-// playing row instead of appending.
+// playing row instead of appending. Request is the addition of a listener
+// who joined (a guest's pick): it goes after the playing row and behind the
+// requests already waiting there, so requests play in the order they were
+// made and before the rest of the queue; a track already waiting among them
+// is not added again, and when the player is stopped the request plays at
+// once. Next and Request exclude each other.
 type QueueAddRequest struct {
 	TrackID string          `json:"trackId"`
 	Tracks  json.RawMessage `json:"tracks"` // one wire track object or an array
 	Next    bool            `json:"next"`
+	Request bool            `json:"request,omitempty"`
 }
 
 // Reasons a POST /api/queue/more added nothing (QueueMoreResult.Reason).

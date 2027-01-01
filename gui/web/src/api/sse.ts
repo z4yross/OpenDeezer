@@ -58,6 +58,59 @@ export function backoffDelay(attempt: number, baseMs = 1000, maxMs = 15000): num
   return Math.min(maxMs, baseMs * 2 ** Math.min(n - 1, 16));
 }
 
+/**
+ * How long a joined device goes without an answer, with its page on screen, before the link counts as down. A
+ * phone that was locked or in a pocket comes back with its Wi-Fi asleep: the first requests after the unlock
+ * fail, and a few seconds later everything works again. That is not a lost computer.
+ */
+export const DEVICE_DOWN_AFTER_MS = 12_000;
+
+/**
+ * Whether failed polls mean the link is down. `failingForMs` is how long nothing has answered while the page was
+ * on screen; a hidden page decides nothing (its requests are frozen or cut by the browser, whatever the engine
+ * does). `graceMs` 0 is the computer's own window: two failures in a row are enough there.
+ */
+export function linkIsDown(failures: number, failingForMs: number, hidden: boolean, graceMs: number, minFailures = 2): boolean {
+  if (failures < minFailures) return false;
+  if (graceMs <= 0) return true;
+  return !hidden && failingForMs >= graceMs;
+}
+
+/**
+ * Counts the failed polls in a row for the poll loop and says when they mean the link is down. The time that
+ * counts is time without an answer with the page on screen: a failure while the page is hidden restarts it, and
+ * so does the page coming back on screen (`shownAt`, the moment it last became visible), because a phone that
+ * was locked for a minute has not been failing for a minute, and its first requests after the unlock fail while
+ * the Wi-Fi wakes up.
+ */
+export function createFailureClock(graceMs: number, minFailures = 2): {
+  /** A poll was answered. */
+  ok(): void;
+  /** A poll failed at `now`; true when the link is to be reported down. */
+  fail(now: number, hidden: boolean, shownAt: number): boolean;
+  /** Failed polls in a row. */
+  readonly failures: number;
+} {
+  let failures = 0;
+  let since = 0;
+  return {
+    ok() {
+      failures = 0;
+      since = 0;
+    },
+    fail(now, hidden, shownAt) {
+      failures += 1;
+      if (since === 0 || hidden) since = now;
+      // Hidden and shown again since the failures began: the count of seconds starts at the return.
+      if (shownAt > since) since = Math.min(now, shownAt);
+      return linkIsDown(failures, now - since, hidden, graceMs, minFailures);
+    },
+    get failures() {
+      return failures;
+    },
+  };
+}
+
 /** The longest a `Retry-After` is obeyed for; a server asking for more is asked again then. */
 export const RETRY_AFTER_MAX_MS = 120_000;
 

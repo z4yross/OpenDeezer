@@ -7,6 +7,7 @@ import { useSyncExternalStore } from 'react';
 import { ApiError, api, setErrorListener } from '../api/client';
 import { isMock } from '../api/config';
 import { followEngine } from '../api/events';
+import { DEVICE_DOWN_AFTER_MS, backoffDelay } from '../api/sse';
 import { clearToken, getToken, saveToken } from '../api/token';
 import { linkKey, linkWasStale, spendLink } from '../entry';
 import type { Link } from '../api/events';
@@ -16,6 +17,8 @@ import { restoreOutput } from './player';
 import { applyConnectStatus } from './connect';
 import { applyQueue, applyState, clearAccountData, loadAccountData } from './playerLive';
 import { setDevice } from './role';
+import { createSingleFlight } from './singleFlight';
+import type { SingleFlight } from './singleFlight';
 
 /**
  * - mock:        demo data, no engine involved
@@ -53,8 +56,10 @@ export interface Session {
   retryAt: number;
 }
 
-/** While unreachable, try again this often without being asked. */
+/** While unreachable, try again this often without being asked; the first tries come sooner (1 s, 2 s, 4 s). */
 const RETRY_MS = 5000;
+/** Tries made since the engine stopped answering. */
+let retries = 0;
 
 /** `?mock=1&as=device`: the demo as a joined device sees it. */
 const mockDevice = isMock && new URLSearchParams(window.location.search).get('as') === 'device';
@@ -96,7 +101,7 @@ function applyAuth(auth: AuthStatus): void {
 /** No session with the engine (any more): forget the token and say what to do. */
 function outside(why: Outside, retryAfter = 0): void {
   attempt += 1;
-  window.clearTimeout(retryTimer);
+  disarmRetry();
   stopEvents?.();
   stopEvents = null;
   clearToken();
@@ -109,8 +114,52 @@ function lost(): void {
   stopEvents?.();
   stopEvents = null;
   set({ phase: 'unreachable', link: null });
+  disarmRetry();
+  retries += 1;
+  armRetry();
+}
+
+/** Arm the automatic retry; `retryTimer` is 0 whenever none is armed. */
+function armRetry(): void {
   window.clearTimeout(retryTimer);
-  retryTimer = window.setTimeout(() => void connect(true), RETRY_MS);
+  retryTimer = window.setTimeout(() => {
+    retryTimer = 0;
+    autoRetry.start();
+  }, backoffDelay(Math.max(1, retries), 1000, RETRY_MS));
+}
+
+function disarmRetry(): void {
+  window.clearTimeout(retryTimer);
+  retryTimer = 0;
+}
+
+/**
+ * The automatic retry, one try at a time. The timer, the page coming back on screen and the network coming back
+ * often arrive together; two tries at once would each exchange the link's key for a session, and the one that
+ * lost the race would leave a session nobody uses, counting towards the limit of devices.
+ *
+ * A try by hand supersedes the one under way (see `connect`), so a request that hangs cannot hold later tries
+ * back. And after every try, whoever won: still unreachable with no retry armed means nothing would try again,
+ * so one is armed.
+ */
+const autoRetry: SingleFlight = createSingleFlight(
+  () => connect(true, true),
+  () => {
+    if (state.phase === 'unreachable' && retryTimer === 0 && !autoRetry.busy) armRetry();
+  },
+);
+
+/**
+ * The page is on screen again, or the browser has its network back: the moment a retry is most likely to work
+ * (a phone that was locked, a Wi-Fi that dropped). Not waiting for the timer keeps the "not reachable" screen
+ * as short as the outage.
+ */
+function backOnScreen(): void {
+  if (state.phase === 'unreachable' && document.visibilityState !== 'hidden') autoRetry.start();
+}
+if (!isMock && typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', backOnScreen);
+  window.addEventListener('online', backOnScreen);
 }
 
 /**
@@ -154,10 +203,12 @@ async function whoAmI(): Promise<SessionInfo | null> {
  * Reach the engine. A quiet attempt (the automatic retry) keeps the
  * "not reachable" screen up instead of flashing "connecting".
  */
-async function connect(quiet = false): Promise<void> {
+async function connect(quiet = false, auto = false): Promise<void> {
   if (isMock) return;
+  // Asked for by hand (or the first contact): this is the try that counts now.
+  if (!auto) autoRetry.supersede();
   const mine = ++attempt;
-  window.clearTimeout(retryTimer);
+  disarmRetry();
   stopEvents?.();
   stopEvents = null;
   // A browser that already holds a token uses it; the key of a link is only for one that does not.
@@ -176,25 +227,31 @@ async function connect(quiet = false): Promise<void> {
     applyAuth(snapshot.auth);
     if (snapshot.ambient) applyAmbientStatus(snapshot.ambient);
     set({ phase: 'ready', outside: 'none', retryAt: 0 });
+    retries = 0;
     // A browser left on "play here" goes back to it (paused: sound needs a tap).
     restoreOutput();
     // The link that was opened has served its purpose (or was never needed).
     spendLink();
-    stopEvents = followEngine({
-      onAuth: applyAuth,
-      onQueue: applyQueue,
-      onState: applyState,
-      onConnect: applyConnectStatus,
-      onAmbient: applyAmbientStatus,
-      onLink: (link) => (link === 'down' ? lost() : set({ link })),
-    });
+    stopEvents = followEngine(
+      {
+        onAuth: applyAuth,
+        onQueue: applyQueue,
+        onState: applyState,
+        onConnect: applyConnectStatus,
+        onAmbient: applyAmbientStatus,
+        onLink: (link) => (link === 'down' ? lost() : set({ link })),
+      },
+      // A phone on Wi-Fi loses the computer for a few seconds all the time (locked, in a pocket, between access
+      // points): it keeps the app on screen through that. The computer's own window reports a lost engine at once.
+      device ? DEVICE_DOWN_AFTER_MS : 0,
+    );
   } catch (error) {
     if (mine !== attempt) return;
     if (!(error instanceof ApiError && error.sessionLost)) return lost();
     if (getToken() !== '' && linkKey() !== '') {
       // The token this browser held is over, and a fresh link was opened: join with that.
       clearToken();
-      return connect(quiet);
+      return connect(quiet, auto);
     }
     const hadToken = getToken() !== '';
     const stale = linkWasStale();

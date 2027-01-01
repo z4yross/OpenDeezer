@@ -19,7 +19,7 @@ import { Empty, Loaded } from '../components/states';
 import { useConnect } from '../state/connect';
 import { useSessionDownloads } from '../state/downloads';
 import { isPhoneHere } from '../state/inviteTarget';
-import { player, useCurrentTrack, usePlayer } from '../state/player';
+import { playFromList, player, useCurrentTrack, usePlayer } from '../state/player';
 import { useIsDevice } from '../state/session';
 
 /* ---------- Kept ---------- */
@@ -97,7 +97,7 @@ function KeptTabs({ view, tab }: { view: KeptView; tab?: string }) {
                   coverSize={44}
                   sub={byline(getTrack(id))}
                   // With the engine, a liked song starts the liked list from there. The demo slots the track in.
-                  onPlay={view.liked ? () => player.playQueue(likedIds, i, 'Liked songs') : undefined}
+                  onPlay={view.liked ? () => playFromList(likedIds, i, 'Liked songs') : undefined}
                 >
                   <span className="row-note">{formatClock(getTrack(id).duration)}</span>
                   <KeepToggle track={getTrack(id)} />
@@ -237,7 +237,7 @@ export function Charts() {
                       trackId={entry.trackId}
                       coverSize={44}
                       lead={<span className="chart-rank">{entry.rank}</span>}
-                      onPlay={isMock ? undefined : () => player.playQueue(ids, i, `${active} chart`)}
+                      onPlay={isMock ? undefined : () => playFromList(ids, i, `${active} chart`)}
                     >
                       <span className={`row-note${entry.note === 'new to you' ? ' is-new' : ''}`}>{entry.note}</span>
                       <MoreButton label={getTrack(entry.trackId).title} />

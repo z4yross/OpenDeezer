@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"math/rand"
 	"testing"
 
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
@@ -298,5 +299,348 @@ func TestSetIndexAfterAdvanceRecordsHistory(t *testing.T) {
 	q2.SetIndex(4)
 	if !q2.Prev() || q2.Index() != 1 {
 		t.Fatalf("Prev after AdvanceAuto+pick should retrace to 1, got %d", q2.Index())
+	}
+}
+
+func queueIDs(q *Queue) string {
+	out := ""
+	for _, t := range q.Tracks() {
+		out += t.ID
+	}
+	return out
+}
+
+func ask(q *Queue, ids ...string) (head, added int) {
+	ts := make([]deezer.Track, len(ids))
+	for i, id := range ids {
+		ts[i] = deezer.Track{ID: id}
+	}
+	return q.Request(ts...)
+}
+
+// Requests wait behind the requests made before them and ahead of the rest.
+func TestRequestGoesBehindTheWaitingOnes(t *testing.T) {
+	q := New()
+	q.Set(tracks(4), 1) // a [b] c d
+	for _, id := range []string{"X", "Y", "Z"} {
+		if head, added := ask(q, id); added != 1 || q.Tracks()[head].ID != "X" {
+			t.Fatalf("%s: head %d, added %d: %s", id, head, added, queueIDs(q))
+		}
+	}
+	if got := queueIDs(q); got != "abXYZcd" {
+		t.Fatalf("queue = %s, want abXYZcd", got)
+	}
+	if curID(q) != "b" {
+		t.Fatalf("the cursor moved to %s", curID(q))
+	}
+	// One that waits is not added again; the head stays the one that plays next.
+	if head, added := ask(q, "Y"); added != 0 || q.Tracks()[head].ID != "X" {
+		t.Fatalf("a waiting request was added again: head %d, added %d", head, added)
+	}
+	// X plays: the next request goes behind what is left, and X may be asked for again.
+	q.Next()
+	ask(q, "W")
+	ask(q, "X")
+	if got := queueIDs(q); got != "abXYZWXcd" {
+		t.Fatalf("queue = %s, want abXYZWXcd", got)
+	}
+	// "Play next" still goes right after the playing row.
+	q.InsertAfterCurrent(deezer.Track{ID: "N"})
+	if got := queueIDs(q); got != "abXNYZWXcd" {
+		t.Fatalf("queue = %s, want abXNYZWXcd", got)
+	}
+}
+
+// A request that played, was skipped or was left behind is an ordinary row
+// again: an album's own row with the same id is not taken for a request.
+func TestRequestMarksDoNotOutliveTheirTurn(t *testing.T) {
+	q := New()
+	q.Set(tracks(4), 0) // [a] b c d
+	ask(q, "c")         // [a] c b c d: the album has its own c further down
+	q.Next()            // the request plays
+	q.Next()            // b
+	if head, added := ask(q, "X"); added != 1 || q.Tracks()[head].ID != "X" {
+		t.Fatalf("head %d, added %d", head, added)
+	}
+	if got := queueIDs(q); got != "acbXcd" {
+		t.Fatalf("queue = %s, want acbXcd (the album's c is not a waiting request)", got)
+	}
+	// Jumping past a waiting request ends its turn too.
+	ask(q, "Y") // a c [b] X Y c d
+	q.SetIndex(5)
+	ask(q, "Z")
+	if got := queueIDs(q); got != "acbXYcZd" {
+		t.Fatalf("queue = %s, want acbXYcZd", got)
+	}
+	// Under repeat-all the wrap does not find old requests waiting.
+	q.SetRepeat(RepeatAll)
+	q.SetIndex(len(q.Tracks()) - 1)
+	q.Next() // wraps to a
+	ask(q, "V")
+	if got := queueIDs(q); got != "aVcbXYcZd" {
+		t.Fatalf("queue = %s, want aVcbXYcZd", got)
+	}
+}
+
+// An empty queue takes the request at its head.
+func TestRequestIntoEmptyQueue(t *testing.T) {
+	q := New()
+	if head, added := ask(q, "X", "X", "Y"); head != 0 || added != 2 {
+		t.Fatalf("head %d, added %d, want 0 and 2", head, added)
+	}
+	if got := queueIDs(q); got != "XY" {
+		t.Fatalf("queue = %s", got)
+	}
+}
+
+// shuffleSeeds is how many different shuffles every shuffle test of the
+// requests runs against: what a request does must not depend on the draw, so
+// a wrong order cannot pass by luck.
+const shuffleSeeds = 500
+
+// eachShuffle runs fn once per seed with a queue whose draws are that seed's.
+func eachShuffle(t *testing.T, fn func(t *testing.T, q *Queue)) {
+	t.Helper()
+	for seed := int64(0); seed < shuffleSeeds; seed++ {
+		q := New()
+		q.intn = rand.New(rand.NewSource(seed)).Intn
+		fn(t, q)
+		if t.Failed() {
+			t.Fatalf("with shuffle seed %d", seed)
+		}
+	}
+}
+
+// heard returns the ids played so far in a shuffled queue: the history and
+// the current row.
+func heard(q *Queue) map[string]int {
+	out := map[string]int{}
+	for _, i := range q.history {
+		out[q.Tracks()[i].ID]++
+	}
+	out[curID(q)]++
+	return out
+}
+
+// playOut checks that the next rows are want, in that order, then plays the
+// cycle to its end and checks that every row of the list was played exactly
+// once, before included.
+func playOut(t *testing.T, q *Queue, before map[string]int, want ...string) {
+	t.Helper()
+	for _, id := range want {
+		if !q.Next() || curID(q) != id {
+			t.Errorf("next = %s, want %s (rows %s, cycle %v at %d)", curID(q), id, queueIDs(q), q.order, q.pos)
+			return
+		}
+		before[id]++
+	}
+	for q.Next() {
+		before[curID(q)]++
+	}
+	for _, tr := range q.Tracks() {
+		if before[tr.ID] != 1 {
+			t.Errorf("%s played %d times, want once (%v)", tr.ID, before[tr.ID], before)
+			return
+		}
+	}
+}
+
+// Under shuffle the requests play next in the order they were made, sit in
+// that order after the playing row, are not added twice, and nothing that
+// played comes again.
+func TestRequestUnderShuffle(t *testing.T) {
+	eachShuffle(t, func(t *testing.T, q *Queue) {
+		q.SetShuffle(true)
+		q.Set(tracks(6), 2)
+		q.Next()
+		q.Next() // two rows of the cycle are played
+		played := heard(q)
+		cur := q.Index()
+		for _, id := range []string{"X", "Y", "Z", "Y"} {
+			ask(q, id)
+		}
+		if q.Len() != 9 {
+			t.Errorf("len = %d, want 9 (Y asked twice is one row)", q.Len())
+			return
+		}
+		if got := queueIDs(q)[cur+1 : cur+4]; got != "XYZ" {
+			t.Errorf("rows after the playing one = %s, want XYZ", got)
+			return
+		}
+		playOut(t, q, played, "X", "Y", "Z")
+	})
+}
+
+// A plain Append leaves the shuffle cycle short. A request made then still
+// plays next, behind the one that waited, and what played is not replayed.
+func TestRequestUnderShuffleAfterAppend(t *testing.T) {
+	eachShuffle(t, func(t *testing.T, q *Queue) {
+		q.SetShuffle(true)
+		q.Set(tracks(5), 0)
+		q.Next()
+		q.Next()
+		played := heard(q)
+		ask(q, "X")
+		q.Append(deezer.Track{ID: "p"}, deezer.Track{ID: "q"}) // the cycle is stale now
+		ask(q, "Y")
+		playOut(t, q, played, "X", "Y")
+	})
+}
+
+// The same without a second request: the Append makes Next rebuild the cycle
+// (ensureOrder), and the requests that wait must come out of that first.
+func TestWaitingRequestsSurviveACycleRebuild(t *testing.T) {
+	eachShuffle(t, func(t *testing.T, q *Queue) {
+		q.SetShuffle(true)
+		q.Set(tracks(5), 0)
+		q.Next()
+		ask(q, "X")
+		ask(q, "Y")
+		q.Append(deezer.Track{ID: "p"}, deezer.Track{ID: "q"})
+		for _, want := range []string{"X", "Y"} {
+			if !q.Next() || curID(q) != want {
+				t.Errorf("next = %s, want %s", curID(q), want)
+				return
+			}
+		}
+	})
+}
+
+// A refill of an endless queue (AppendUnplayed) mixes its rows into what is
+// left of the cycle, behind the requests that wait.
+func TestWaitingRequestsSurviveARefill(t *testing.T) {
+	eachShuffle(t, func(t *testing.T, q *Queue) {
+		q.SetShuffle(true)
+		q.Set(tracks(5), 0)
+		q.Next()
+		played := heard(q)
+		ask(q, "X")
+		ask(q, "Y")
+		q.AppendUnplayed(deezer.Track{ID: "p"}, deezer.Track{ID: "q"}, deezer.Track{ID: "r"})
+		ask(q, "Z")
+		playOut(t, q, played, "X", "Y", "Z")
+	})
+}
+
+// Switching shuffle on while requests wait keeps them next, in their order.
+func TestWaitingRequestsSurviveShuffleSwitchedOn(t *testing.T) {
+	eachShuffle(t, func(t *testing.T, q *Queue) {
+		q.Set(tracks(6), 1)
+		ask(q, "X")
+		ask(q, "Y")
+		q.SetShuffle(true)
+		ask(q, "Z")
+		for _, want := range []string{"X", "Y", "Z"} {
+			if !q.Next() || curID(q) != want {
+				t.Errorf("next = %s, want %s", curID(q), want)
+				return
+			}
+		}
+	})
+}
+
+// A Move after an Append renumbers the short shuffle cycle: the rows it lacks
+// are then not the last ones of the list. Mending it for a request must still
+// leave every row in the cycle exactly once, with the requests first.
+func TestRequestUnderShuffleAfterAppendAndMove(t *testing.T) {
+	eachShuffle(t, func(t *testing.T, q *Queue) {
+		q.SetShuffle(true)
+		q.Set(tracks(3), 1) // a [b] c
+		q.order, q.pos = []int{1, 0, 2}, 0
+		ask(q, "W")
+		q.Append(deezer.Track{ID: "d"})
+		q.Move(q.Len()-1, 0) // d a [b] W c: the cycle is short and renumbered
+		ask(q, "X")
+		if len(q.order) != q.Len() {
+			t.Errorf("cycle has %d rows, the list %d", len(q.order), q.Len())
+			return
+		}
+		seen := map[int]bool{}
+		for _, idx := range q.order {
+			if idx < 0 || idx >= q.Len() || seen[idx] {
+				t.Errorf("cycle %v is not a permutation of the list %s", q.order, queueIDs(q))
+				return
+			}
+			seen[idx] = true
+		}
+		playOut(t, q, heard(q), "W", "X")
+	})
+}
+
+// Under shuffle the host's "play next" in front of waiting requests plays
+// first, and a later request still goes behind all of them.
+func TestPlayNextInFrontOfRequestsUnderShuffle(t *testing.T) {
+	eachShuffle(t, func(t *testing.T, q *Queue) {
+		q.SetShuffle(true)
+		q.Set(tracks(5), 0)
+		q.Next()
+		played := heard(q)
+		ask(q, "R")
+		q.InsertAfterCurrent(deezer.Track{ID: "N"})
+		ask(q, "S")
+		playOut(t, q, played, "N", "R", "S")
+	})
+}
+
+// AdvanceToRequest under shuffle steps onto the requests in their order and
+// stops at the first ordinary row.
+func TestAdvanceToRequestUnderShuffle(t *testing.T) {
+	eachShuffle(t, func(t *testing.T, q *Queue) {
+		q.SetShuffle(true)
+		q.Set(tracks(5), 0)
+		q.Next()
+		ask(q, "R")
+		q.Append(deezer.Track{ID: "p"}) // stale cycle
+		ask(q, "S")
+		for _, want := range []string{"R", "S"} {
+			if tr, ok := q.AdvanceToRequest(); !ok || tr.ID != want {
+				t.Errorf("got %q (%v), want %s", tr.ID, ok, want)
+				return
+			}
+		}
+		if tr, ok := q.AdvanceToRequest(); ok {
+			t.Errorf("stepped onto the ordinary row %s", tr.ID)
+		}
+	})
+}
+
+// The host's "play next" in front of waiting requests joins them: a later
+// request still goes behind the requests made before it.
+func TestPlayNextInFrontOfRequestsKeepsTheirOrder(t *testing.T) {
+	q := New()
+	q.Set(tracks(3), 0) // [a] b c
+	ask(q, "R")
+	ask(q, "S")
+	q.InsertAfterCurrent(deezer.Track{ID: "N"})
+	ask(q, "T")
+	if got := queueIDs(q); got != "aNRSTbc" {
+		t.Fatalf("queue = %s, want aNRSTbc", got)
+	}
+	// With nothing waiting, "play next" is an ordinary row: a request goes in front of it.
+	q2 := New()
+	q2.Set(tracks(3), 0)
+	q2.InsertAfterCurrent(deezer.Track{ID: "N"})
+	ask(q2, "R")
+	if got := queueIDs(q2); got != "aRNbc" {
+		t.Fatalf("queue = %s, want aRNbc", got)
+	}
+}
+
+// AdvanceToRequest steps onto the waiting request, and only onto a request.
+func TestAdvanceToRequest(t *testing.T) {
+	q := New()
+	q.Set(tracks(3), 0) // [a] b c
+	if _, ok := q.AdvanceToRequest(); ok || curID(q) != "a" {
+		t.Fatalf("moved onto an ordinary row: %s", curID(q))
+	}
+	ask(q, "R")
+	ask(q, "S")
+	for _, want := range []string{"R", "S"} {
+		if tr, ok := q.AdvanceToRequest(); !ok || tr.ID != want || curID(q) != want {
+			t.Fatalf("got %q (%v), cursor on %s, want %s", tr.ID, ok, curID(q), want)
+		}
+	}
+	if _, ok := q.AdvanceToRequest(); ok || curID(q) != "S" {
+		t.Fatalf("moved past the last request onto %s", curID(q))
 	}
 }

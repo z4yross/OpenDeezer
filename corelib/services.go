@@ -349,6 +349,50 @@ func engineQueueInsertNext(ts []deezer.Track) {
 	notifyControlState()
 }
 
+// engineQueueRequest queues tracks listeners asked for (queue.Request): after
+// the playing track and behind the requests already waiting there, never
+// twice. With stopped (the caller saw the player stopped) and no row on its
+// way (startsInFlight, read under the queue lock: whoever moves the cursor to
+// start a row raises it first), the player is idle: the cursor moves, in the
+// same step, onto the request that plays next, the start is claimed
+// (startsInFlight is raised: the caller releases it when the start is over)
+// and that row is returned for the caller to play. started is false when
+// there is nothing to start.
+func engineQueueRequest(ts []deezer.Track, stopped bool) (play deezer.Track, started bool) {
+	queueMu.Lock()
+	head, added := engineQ.Request(ts...)
+	if stopped && head >= 0 && startsInFlight.Load() == 0 {
+		engineQ.SetIndex(head)
+		if play, started = engineQ.Current(); started {
+			startsInFlight.Add(1)
+		}
+	}
+	queueMu.Unlock()
+	if added > 0 || started {
+		clearEnginePreload()
+		notifyControlState()
+	}
+	return play, started
+}
+
+// engineRequestAfterFailedStart is for the request whose start just failed
+// while the caller still holds the claim on startsInFlight: when the player is
+// still the caller's to start (stopped, no other row on its way) and another
+// request waits right behind the failed one, the cursor moves onto it and it
+// is returned to be played instead.
+func engineRequestAfterFailedStart(stopped bool) (play deezer.Track, ok bool) {
+	queueMu.Lock()
+	if stopped && startsInFlight.Load() == 1 { // 1: the caller's own claim
+		play, ok = engineQ.AdvanceToRequest()
+	}
+	queueMu.Unlock()
+	if ok {
+		clearEnginePreload()
+		notifyControlState()
+	}
+	return play, ok
+}
+
 // fetchTrackMeta fills in the full metadata for the current track (title/artist/
 // album), so Discord + remote status show more than an id. Best-effort.
 func fetchTrackMeta(c *deezer.Client, id string) {
@@ -1020,6 +1064,8 @@ func playSuperseded(seq uint64) bool { return playSeq.Load() != seq }
 // recording it as the current track. Blocking (network round-trip); callers must
 // be off the realtime audio path.
 func enginePlayResolved(c *deezer.Client, p *audio.Player, t deezer.Track) bool {
+	startsInFlight.Add(1)
+	defer startsInFlight.Add(-1)
 	plan, startMS, err := engineResolve(c, t)
 	if err != nil {
 		engineTrackFailed(t) // no-op unless built with the `webapp` tag
@@ -1028,6 +1074,12 @@ func enginePlayResolved(c *deezer.Client, p *audio.Player, t deezer.Track) bool 
 	return engineStartPlan(p, t, plan, startMS)
 }
 
+// startsInFlight counts the queue rows being started right now: a stream is
+// resolving (the advance to the next track, a jump, next/prev) and the player
+// is still stopped. A listener's request reads it so that it does not take
+// that silence for an idle player and start itself over the row on its way.
+var startsInFlight atomic.Int32
+
 // enginePlayResolvedGuarded is enginePlayResolved for the ASYNC auto-advance
 // path: it resolves the stream (a network round-trip) and then, just before
 // starting playback, drops the result if a newer play (a user DZPlay /
@@ -1035,6 +1087,8 @@ func enginePlayResolved(c *deezer.Client, p *audio.Player, t deezer.Track) bool 
 // at launch. Without the guard a slow auto-advance resolve could clobber the
 // track the user started while it was resolving. (B3)
 func enginePlayResolvedGuarded(c *deezer.Client, p *audio.Player, t deezer.Track, seq uint64) bool {
+	startsInFlight.Add(1)
+	defer startsInFlight.Add(-1)
 	plan, startMS, err := engineResolve(c, t)
 	if err != nil {
 		if !playSuperseded(seq) {
@@ -1102,6 +1156,8 @@ func engineLoadAndPlay(c *deezer.Client, p *audio.Player, ts []deezer.Track, sta
 // before the list runs out (webapp_endless.go). The library build only stores
 // it: its frontends own their queues.
 func engineLoadAndPlayFrom(c *deezer.Client, p *audio.Player, ts []deezer.Track, start int, src queue.Source) bool {
+	startsInFlight.Add(1) // before the cursor moves (see engineAdvanceOnFinish)
+	defer startsInFlight.Add(-1)
 	queueMu.Lock()
 	engineQ.Set(ts, start)
 	engineQ.SetSource(src)
@@ -1204,15 +1260,22 @@ func engineAdvanceOnFinish() bool {
 	if p := curPlayer(); p != nil && p.State() == audio.Playing {
 		return engineSyncOnGaplessPromote()
 	}
+	// Raised before the cursor moves and released when the start is over, so
+	// a listener's request never sees "stopped, nothing on its way" in between.
+	startsInFlight.Add(1)
 	next, ok := engineQueueAdvance(currentTrack().ID)
 	if !ok {
+		startsInFlight.Add(-1)
 		return false
 	}
 	// Claim a seq for this auto-advance launch; a user DZPlay that races the
 	// async resolve below bumps past it, so the resolver drops the stale result
 	// instead of clobbering the user's track. (B3)
 	seq := nextPlaySeq()
-	go autoAdvanceLaunch(next, seq, 0)
+	go func() {
+		defer startsInFlight.Add(-1)
+		autoAdvanceLaunch(next, seq, 0)
+	}()
 	return true
 }
 
@@ -1275,6 +1338,14 @@ func autoAdvanceLaunch(t deezer.Track, seq uint64, fails int) {
 // further, or after autoAdvanceMaxFails failures in a row. It reports whether
 // a track started. Blocking; run it off the player's manage goroutine.
 func autoAdvanceRun(t deezer.Track, seq uint64, fails int, try func(deezer.Track, uint64) bool) bool {
+	// A run counts as a start in flight from its first attempt to its end,
+	// the waits between attempts included: the player is stopped all along,
+	// and a listener's request must queue behind the track being retried
+	// instead of starting itself over it. A run that a pause holds ends here
+	// (it drops out at its next check); the held track is not a start in
+	// flight, and requestStartsPlayback keeps requests from starting then.
+	startsInFlight.Add(1)
+	defer startsInFlight.Add(-1)
 	defer autoAdvanceRetryDone(seq)
 	retried := false
 	for {
@@ -1388,6 +1459,14 @@ func autoAdvanceHold() bool {
 	autoAdvanceRetry.held, autoAdvanceRetry.hasHeld = t, true
 	autoAdvanceRetry.heldSeq = playSeq.Add(1) // the run drops out at its next check
 	return true
+}
+
+// autoAdvanceHasHeld reports whether a pause or the sleep timer holds a track
+// back: the player is stopped, but as a paused one, not an idle one.
+func autoAdvanceHasHeld() bool {
+	autoAdvanceRetry.Lock()
+	defer autoAdvanceRetry.Unlock()
+	return autoAdvanceRetry.hasHeld && !playSuperseded(autoAdvanceRetry.heldSeq)
 }
 
 // autoAdvanceStartNow is a play or a toggle while a run is retrying (the
@@ -1525,13 +1604,18 @@ func engineSkipFailedOnFinish() bool {
 		odlog.Warn("auto-advance: %d streams in a row failed; stopping", fails)
 		return false
 	}
+	startsInFlight.Add(1) // before the cursor moves (see engineAdvanceOnFinish)
 	next, ok := engineQueueSkipFailed(failedID)
 	if !ok {
+		startsInFlight.Add(-1)
 		return false
 	}
 	odlog.Warn("auto-advance: the stream of track %s failed; skipping it", failedID)
 	seq := nextPlaySeq()
-	go autoAdvanceLaunch(next, seq, fails)
+	go func() {
+		defer startsInFlight.Add(-1)
+		autoAdvanceLaunch(next, seq, fails)
+	}()
 	return true
 }
 
@@ -1587,6 +1671,8 @@ func engineNext() {
 		}
 		return
 	}
+	startsInFlight.Add(1) // before the cursor moves (see engineAdvanceOnFinish)
+	defer startsInFlight.Add(-1)
 	queueMu.Lock()
 	moved := engineQ.Next()
 	t, ok := engineQ.Current()
@@ -1607,6 +1693,8 @@ func enginePrev() {
 		}
 		return
 	}
+	startsInFlight.Add(1) // before the cursor moves (see engineAdvanceOnFinish)
+	defer startsInFlight.Add(-1)
 	queueMu.Lock()
 	moved := engineQ.Prev()
 	t, ok := engineQ.Current()
@@ -1697,6 +1785,8 @@ func engineQueueJump(index int) error {
 	if c == nil || p == nil {
 		return errNotReady
 	}
+	startsInFlight.Add(1) // before the cursor moves (see engineAdvanceOnFinish)
+	defer startsInFlight.Add(-1)
 	t, err := engineQueueSelect(index)
 	if err != nil {
 		return err
