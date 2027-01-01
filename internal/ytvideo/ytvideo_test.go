@@ -149,12 +149,12 @@ func TestFinderCachesAndPersists(t *testing.T) {
 	if e, _ := f2.Find(context.Background(), "2", s, ep); e.VideoID != "" || e.Source != SourceNone {
 		t.Fatalf("no match = %+v", e)
 	}
-	f2.Find(context.Background(), "2", s, ep)
+	_, _ = f2.Find(context.Background(), "2", s, ep)
 	if s.searches != 2 {
 		t.Fatalf("a recent miss was searched again (%d)", s.searches)
 	}
 	now = now.Add(NoMatchTTL + time.Hour)
-	f2.Find(context.Background(), "2", s, ep)
+	_, _ = f2.Find(context.Background(), "2", s, ep)
 	if s.searches != 3 {
 		t.Fatalf("an old miss was not searched again (%d)", s.searches)
 	}
@@ -203,19 +203,19 @@ func TestAPISearchAndErrorsNeverCarryTheKey(t *testing.T) {
 		paths = append(paths, r.URL.Path)
 		if r.URL.Query().Get("key") != key {
 			w.WriteHeader(http.StatusBadRequest)
-			w.Write([]byte(`{"error":{"errors":[{"reason":"keyInvalid"}]}}`))
+			_, _ = w.Write([]byte(`{"error":{"errors":[{"reason":"keyInvalid"}]}}`))
 			return
 		}
 		switch r.URL.Path {
 		case "/search":
 			if r.URL.Query().Get("q") == "quota" {
 				w.WriteHeader(http.StatusForbidden)
-				w.Write([]byte(`{"error":{"errors":[{"reason":"quotaExceeded"}]}}`))
+				_, _ = w.Write([]byte(`{"error":{"errors":[{"reason":"quotaExceeded"}]}}`))
 				return
 			}
-			w.Write([]byte(`{"items":[{"id":{"videoId":"aaaaaaaaaaa"}},{"id":{"videoId":"bad"}}]}`))
+			_, _ = w.Write([]byte(`{"items":[{"id":{"videoId":"aaaaaaaaaaa"}},{"id":{"videoId":"bad"}}]}`))
 		case "/videos":
-			w.Write([]byte(`{"items":[{"id":"aaaaaaaaaaa","snippet":{"title":"T","channelTitle":"C","liveBroadcastContent":"none"},"contentDetails":{"duration":"PT1H"},"status":{"embeddable":true}}]}`))
+			_, _ = w.Write([]byte(`{"items":[{"id":"aaaaaaaaaaa","snippet":{"title":"T","channelTitle":"C","liveBroadcastContent":"none"},"contentDetails":{"duration":"PT1H"},"status":{"embeddable":true}}]}`))
 		}
 	}))
 	defer srv.Close()

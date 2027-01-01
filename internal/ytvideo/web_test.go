@@ -33,7 +33,7 @@ func fixture(t *testing.T, name string) []byte {
 
 func serveFixture(t *testing.T, name string) func(http.ResponseWriter, *http.Request) {
 	b := fixture(t, name)
-	return func(w http.ResponseWriter, _ *http.Request) { w.Write(b) }
+	return func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(b) }
 }
 
 func status(code int) func(http.ResponseWriter, *http.Request) {
@@ -104,8 +104,8 @@ func TestWebSearchReadsInnerTube(t *testing.T) {
 			t.Errorf("request %s %v", r.Method, r.Header)
 		}
 		raw, _ := io.ReadAll(r.Body)
-		json.Unmarshal(raw, &body)
-		w.Write(fixture(t, "search_innertube.json"))
+		_ = json.Unmarshal(raw, &body) // an empty body fails the checks below
+		_, _ = w.Write(fixture(t, "search_innertube.json"))
 	}}
 	withWebStub(t, s)
 	cs, err := (&Web{}).Search(context.Background(), "Lex Fridman Podcast Jensen Huang")
@@ -129,7 +129,7 @@ func TestWebSearchFallsBackToTheResultsPage(t *testing.T) {
 		if r.URL.Query().Get("search_query") != "q" || r.URL.Query().Get("sp") != searchVideosParam {
 			t.Errorf("page query = %v", r.URL.Query())
 		}
-		w.Write(fixture(t, "search_page.html"))
+		_, _ = w.Write(fixture(t, "search_page.html"))
 	}}
 	withWebStub(t, s)
 	cs, err := (&Web{}).Search(context.Background(), "q")
@@ -149,13 +149,13 @@ func TestWebSearchNoResultsIsEmptyNotAnError(t *testing.T) {
 
 func TestWebSearchUnknownLayoutIsAnError(t *testing.T) {
 	odd := func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(`{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"lockupViewModel":{"contentId":"vif8NQcjVf0"}}}}}`))
+		_, _ = w.Write([]byte(`{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"lockupViewModel":{"contentId":"vif8NQcjVf0"}}}}}`))
 	}
 	for name, s := range map[string]*webStub{
-		"new layout": {innerTube: odd, page: func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("<html>no data</html>")) }},
-		"not json":   {innerTube: func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("<html>")) }, page: status(http.StatusFound)},
+		"new layout": {innerTube: odd, page: func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html>no data</html>")) }},
+		"not json":   {innerTube: func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html>")) }, page: status(http.StatusFound)},
 		"broken objects": {innerTube: func(w http.ResponseWriter, _ *http.Request) {
-			w.Write([]byte(`{"videoRenderer":[1,2],"x":{"videoRenderer":{"videoId":5}}}`))
+			_, _ = w.Write([]byte(`{"videoRenderer":[1,2],"x":{"videoRenderer":{"videoId":5}}}`))
 		}, page: odd},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -180,7 +180,7 @@ func TestWebSearchBacksOffAfterFailures(t *testing.T) {
 		t.Fatalf("searched during the backoff: %v", err)
 	}
 	now = now.Add(webBackoffMin + time.Second)
-	w.Search(context.Background(), "q") // fails again: 60 s now
+	_, _ = w.Search(context.Background(), "q") // fails again: 60 s now
 	now = now.Add(webBackoffMin + time.Second)
 	if _, err := w.Search(context.Background(), "q"); !errors.Is(err, ErrBackoff) {
 		t.Fatalf("the second backoff did not double: %v", err)
@@ -224,7 +224,7 @@ func TestWebSearchCallerCancelIsNoFailure(t *testing.T) {
 
 func TestWebSearchOtherNoticesAreNotNoResults(t *testing.T) {
 	notice := func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(`{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[{"itemSectionRenderer":{"contents":[{"backgroundPromoRenderer":{"title":{"runs":[{"text":"Something went wrong"}]}}}]}}]}}}}}`))
+		_, _ = w.Write([]byte(`{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[{"itemSectionRenderer":{"contents":[{"backgroundPromoRenderer":{"title":{"runs":[{"text":"Something went wrong"}]}}}]}}]}}}}}`))
 	}
 	withWebStub(t, &webStub{innerTube: notice, page: notice})
 	if cs, err := (&Web{}).Search(context.Background(), "q"); !errors.Is(err, ErrLayout) {
@@ -269,9 +269,9 @@ func TestWebOEmbedRateLimitPausesSearches(t *testing.T) {
 
 func TestWebSearchBoundsTheBody(t *testing.T) {
 	big := func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(`{"x":"`))
-		w.Write([]byte(strings.Repeat("a", maxWebBody)))
-		w.Write([]byte(`"}`))
+		_, _ = w.Write([]byte(`{"x":"`))
+		_, _ = w.Write([]byte(strings.Repeat("a", maxWebBody)))
+		_, _ = w.Write([]byte(`"}`))
 	}
 	withWebStub(t, &webStub{innerTube: big, page: big})
 	if _, err := (&Web{}).Search(context.Background(), "q"); !errors.Is(err, ErrLayout) {
@@ -284,7 +284,7 @@ func TestWebVideosAndEmbeddableUseOEmbed(t *testing.T) {
 		u := r.URL.Query().Get("url")
 		switch {
 		case strings.HasSuffix(u, "v=dQw4w9WgXcQ"):
-			w.Write([]byte(`{"title":"Right one","author_name":"Chan","type":"video"}`))
+			_, _ = w.Write([]byte(`{"title":"Right one","author_name":"Chan","type":"video"}`))
 		case strings.HasSuffix(u, "v=bbbbbbbbbbb"):
 			w.WriteHeader(http.StatusUnauthorized)
 		default:
@@ -399,10 +399,10 @@ func TestWebSearchLangAsksForTitlesInIt(t *testing.T) {
 	withWebStub(t, &webStub{innerTube: func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		var body map[string]any
-		json.Unmarshal(raw, &body)
+		_ = json.Unmarshal(raw, &body) // an empty body leaves hl empty
 		hl, _ = field(field(body["context"], "client"), "hl").(string)
 		al = r.Header.Get("Accept-Language")
-		w.Write(fixture(t, "search_show_es.json"))
+		_, _ = w.Write(fixture(t, "search_show_es.json"))
 	}})
 	cs, err := (&Web{}).SearchLang(context.Background(), "Sospechosamente Light", "es")
 	if err != nil || len(cs) != 6 || hl != "es" || !strings.HasPrefix(al, "es-419") {
@@ -412,7 +412,7 @@ func TestWebSearchLangAsksForTitlesInIt(t *testing.T) {
 		t.Errorf("second = %+v", cs[1])
 	}
 	// An unknown language searches in English.
-	(&Web{}).SearchLang(context.Background(), "q", "xx")
+	_, _ = (&Web{}).SearchLang(context.Background(), "q", "xx")
 	if hl != "" || !strings.HasPrefix(al, "en-US") {
 		t.Errorf("unknown language: hl %q, Accept-Language %q", hl, al)
 	}
@@ -421,7 +421,9 @@ func TestWebSearchLangAsksForTitlesInIt(t *testing.T) {
 func TestWebNoResultsNoticeIsReadInTheLanguageAskedFor(t *testing.T) {
 	es := []byte(`{"contents":{"x":[{"backgroundPromoRenderer":{"title":{"runs":[{"text":"No se han encontrado resultados"}]},"icon":{"iconType":"EMPTY_SEARCH"}}}]}}`)
 	var tree any
-	json.Unmarshal(es, &tree)
+	if err := json.Unmarshal(es, &tree); err != nil {
+		t.Fatal(err)
+	}
 	if cs, err := parseSearch(tree, "es"); err != nil || len(cs) != 0 {
 		t.Errorf("Spanish notice in Spanish = %v %v", cs, err)
 	}
@@ -469,7 +471,9 @@ func TestWebOnlyASignInButtonMakesAWall(t *testing.T) {
 
 func TestWebLayoutErrorNamesKeysOnly(t *testing.T) {
 	var tree any
-	json.Unmarshal([]byte(`{"responseContext":{"visitorData":"SECRET"},"SECRET key, odd Renderer":1,"contents":{"newResultsRenderer":{"items":[{"fancyCardViewModel":{"title":"SECRET TITLE"}},{"SECRET-ViewModel":{}}]}}}`), &tree)
+	if err := json.Unmarshal([]byte(`{"responseContext":{"visitorData":"SECRET"},"SECRET key, odd Renderer":1,"contents":{"newResultsRenderer":{"items":[{"fancyCardViewModel":{"title":"SECRET TITLE"}},{"SECRET-ViewModel":{}}]}}}`), &tree); err != nil {
+		t.Fatal(err)
+	}
 	_, err := parseSearch(tree, "")
 	var le *LayoutError
 	if !errors.As(err, &le) || !errors.Is(err, ErrLayout) {
@@ -514,7 +518,7 @@ func TestFinderSearchesTheShowBehindASignInWall(t *testing.T) {
 	if e, err := f.Find(context.Background(), "1", s, ep); err != nil || e.Source != SourceNone {
 		t.Fatalf("Find behind two walls = %+v %v", e, err)
 	}
-	f.Find(context.Background(), "1", s, ep)
+	_, _ = f.Find(context.Background(), "1", s, ep)
 	if len(s.queries) != 2 {
 		t.Errorf("a remembered no-match searched again: %v", s.queries)
 	}
