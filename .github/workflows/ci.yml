@@ -40,6 +40,11 @@ jobs:
         # analyzers stay on.
         if: runner.os == 'Linux'
         run: go vet -stdmethods=false ./...
+      - name: Beat analysis accuracy (no race)
+        # The race run below only takes a subset of these tables (the detector
+        # makes this arithmetic ~100x slower); the full set runs here.
+        if: runner.os == 'Linux'
+        run: go test ./internal/beat/... ./cmd/beatprobe/...
       - name: Test (race + coverage)
         shell: bash
         run: |
@@ -47,11 +52,6 @@ jobs:
             export CC=x86_64-w64-mingw32-gcc
           fi
           go test -race -coverprofile=coverage.out ./...
-      - name: Beat analysis accuracy (no race)
-        # The race run above only takes a subset of these tables (the detector
-        # makes this arithmetic ~100x slower); the full set runs here.
-        if: runner.os == 'Linux'
-        run: go test ./internal/beat/... ./cmd/beatprobe/...
       - name: Coverage summary (ratchet)
         if: runner.os == 'Linux'
         run: |
