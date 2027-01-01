@@ -51,6 +51,16 @@ func aux(sec float64) float64 {
 	return sec
 }
 
+// parallel runs the calling subtest in parallel, except under the race
+// detector: there the cases are slow enough that fanning them out would take
+// every core of a CI runner for minutes and starve the timing-sensitive
+// tests of other packages running alongside.
+func parallel(t *testing.T) {
+	if !raceBuild {
+		t.Parallel()
+	}
+}
+
 const (
 	bpmTolerance   = 0.01 // 1 %
 	phaseTolerance = 20.0 // ms
@@ -105,12 +115,11 @@ func TestSyntheticAccuracy(t *testing.T) {
 		phaseErr      float64
 	}
 	results := make([]result, len(cases))
-	// The cases run in parallel (the race detector makes each one slow); the
-	// group returns once all of them have finished.
+	// The cases run in parallel; the group returns once all have finished.
 	t.Run("cases", func(t *testing.T) {
 		for i, c := range cases {
 			t.Run(c.name, func(t *testing.T) {
-				t.Parallel()
+				parallel(t)
 				a := Analyze(c.pcm(), 1, testRate, 0)
 				if a.BPM <= 0 {
 					t.Fatalf("no tempo")
@@ -191,7 +200,7 @@ func TestAbstains(t *testing.T) {
 	t.Run("cases", func(t *testing.T) {
 		for i, c := range cases {
 			t.Run(c.name, func(t *testing.T) {
-				t.Parallel()
+				parallel(t)
 				a := Analyze(c.pcm(), 1, testRate, 0)
 				rows[i] = fmt.Sprintf("| %-20s | %8.2f | %.2f |\n", c.name, a.BPM, a.Confidence)
 				if a.Confidence >= 0.3 {
