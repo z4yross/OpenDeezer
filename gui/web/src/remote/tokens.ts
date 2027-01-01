@@ -62,6 +62,23 @@ export function lanTarget(lan: { enabled: boolean; host?: string; port?: number;
   return lanAddress(lan.url);
 }
 
+/**
+ * Where an app on this same computer finds the engine: `http://127.0.0.1:<port>`, with the port this page
+ * itself was loaded from (the engine moves to a free one when its usual port is taken). Null when the page
+ * was not loaded from this computer's own engine, so there is no port to read.
+ */
+export function localBase(pageOrigin: string | null | undefined): string | null {
+  let url: URL;
+  try {
+    url = new URL(pageOrigin ?? '');
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' || !url.port) return null;
+  if (url.hostname !== 'localhost' && url.hostname !== '[::1]' && !/^127\./.test(url.hostname)) return null;
+  return `http://127.0.0.1:${url.port}`;
+}
+
 export type Restore = 'pending' | 'address_missing' | 'address_unknown' | 'failed';
 
 /**

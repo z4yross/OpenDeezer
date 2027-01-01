@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanLabel, deviceText, lanAddress, lanTarget, pickScopes, restoreText, scopeWords } from './tokens.ts';
+import { cleanLabel, deviceText, lanAddress, lanTarget, localBase, pickScopes, restoreText, scopeWords } from './tokens.ts';
 
 test('scopeWords: plain words in a fixed order', () => {
   assert.deepEqual(scopeWords(['stream', 'control']), ['See and control', 'Play audio elsewhere']);
@@ -13,6 +13,17 @@ test('scopeWords: nothing, and a scope this app does not know', () => {
   assert.deepEqual(scopeWords(null), []);
   assert.deepEqual(scopeWords(undefined), []);
   assert.deepEqual(scopeWords(['control', 'later']), ['See and control', 'later']);
+});
+
+test('localBase: the loopback address with the port the page came from', () => {
+  assert.equal(localBase('http://127.0.0.1:7655'), 'http://127.0.0.1:7655');
+  assert.equal(localBase('http://127.0.0.1:51234'), 'http://127.0.0.1:51234');
+  assert.equal(localBase('http://localhost:7655'), 'http://127.0.0.1:7655');
+  assert.equal(localBase('http://192.168.1.20:7655'), null);
+  assert.equal(localBase('http://127.0.0.1'), null);
+  assert.equal(localBase('wails://wails'), null);
+  assert.equal(localBase(''), null);
+  assert.equal(localBase(null), null);
 });
 
 test('pickScopes: the two checkboxes', () => {
