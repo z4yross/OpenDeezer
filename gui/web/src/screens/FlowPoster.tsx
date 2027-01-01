@@ -15,7 +15,7 @@ import { Link } from '../router';
 import { Cover, coverReady } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import { artworkAt } from '../cover/size';
-import { player, useCurrentTrack, usePlayer } from '../state/player';
+import { playNow, player, useCurrentTrack, usePlayer } from '../state/player';
 import { useLyricsOnScreen } from '../state/lyricsOnScreen';
 import { LISTS_MIN, stagePlanWithNotes } from './stagePlan';
 
@@ -258,7 +258,10 @@ interface ListRow {
  * A titled list of tracks as the notes draw them: as many whole rows as the box has room for; the row
  * at `at` is the playing one. A tap plays a row.
  */
-function TrackRows({ kicker, rows, at = -1 }: { kicker: string; rows: ListRow[]; at?: number }) {
+function TrackRows({ kicker, rows, at = -1, queued = false }: { kicker: string; rows: ListRow[]; at?: number; queued?: boolean }) {
+  // Rows of the queue itself jump to their row, for a guest too (as in the queue panel); a row of the album is
+  // a song to play, which for a guest is a request.
+  const play = queued ? playNow : player.playTrack;
   const listBox = useRef<HTMLOListElement>(null);
   const fit = useRowsThatFit(listBox, rows.length);
   // A window of the list around the playing row: the one before it, then what comes after.
@@ -273,7 +276,7 @@ function TrackRows({ kicker, rows, at = -1 }: { kicker: string; rows: ListRow[];
           const playing = n === at;
           return (
             <li key={`${t.id}-${n}`} className={playing ? 'is-now' : undefined} aria-current={playing ? 'true' : undefined}>
-              <button type="button" disabled={playing} onClick={() => player.playTrack(t.id)} aria-label={playing ? `${t.title}, playing` : `Play ${t.title}`}>
+              <button type="button" disabled={playing} onClick={() => play(t.id)} aria-label={playing ? `${t.title}, playing` : `Play ${t.title}`}>
                 <span className="flow-notes-n">{playing ? <Icon name="volume" size={14} /> : n + 1}</span>
                 <span className="flow-notes-t">
                   {t.title}
@@ -316,7 +319,7 @@ function useUpNext(): ListRow[] {
 function UpNextList() {
   const rows = useUpNext();
   if (rows.length === 0) return null;
-  return <TrackRows kicker="Up next" rows={rows} />;
+  return <TrackRows kicker="Up next" rows={rows} queued />;
 }
 
 /** The playing track's album facts, for the notes; nothing for an episode. */

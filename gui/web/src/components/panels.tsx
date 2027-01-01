@@ -8,7 +8,7 @@ import type { LyricLine } from '../data/types';
 import { source, useResource } from '../data/useResource';
 import type { Resource } from '../data/useResource';
 import { Link } from '../router';
-import { player, useCurrentTrack, useEqPreset, useOutput, useOutputMode, usePlayer } from '../state/player';
+import { playNow, player, useCurrentTrack, useEqPreset, useOutput, useOutputMode, usePlayer } from '../state/player';
 import { useControlled } from '../state/connect';
 import { useShowsLyrics } from '../state/lyricsOnScreen';
 import { OFFSET_MAX, lyricsPosition, offsetLabel, setOffset, stepOffset, useLyricsOffset } from '../state/lyricsOffset';
@@ -150,7 +150,7 @@ export function QueueList() {
                   type="button"
                   className="row-hit"
                   aria-label={`Play ${track.title} by ${artistOf(track).name}`}
-                  onClick={() => player.playTrack(id)}
+                  onClick={() => playNow(id)}
                 >
                   {track.title}
                 </button>

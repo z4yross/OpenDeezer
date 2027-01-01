@@ -828,6 +828,12 @@ func (e *webEngine) QueueAdd(req webapi.QueueAddRequest) error {
 
 // queueAddHere adds to this device's queue.
 func (e *webEngine) queueAddHere(req webapi.QueueAddRequest) error {
+	if req.Request {
+		if routedRemote() != nil {
+			return e.queueRequestRouted(req)
+		}
+		return e.queueRequestHere(req)
+	}
 	if req.TrackID != "" {
 		err := engineQueueAdd(req.TrackID, req.Next)
 		if errors.Is(err, errNotReady) {
@@ -848,6 +854,118 @@ func (e *webEngine) queueAddHere(req webapi.QueueAddRequest) error {
 	queueMu.Unlock()
 	clearEnginePreload()
 	notifyControlState()
+	return nil
+}
+
+// requestMu makes the decision of a request one step: seeing the player idle,
+// queueing, and claiming the start (startsInFlight) do not interleave with
+// another request. The player stays stopped while a stream resolves, so
+// without it two requests made within that second would both start, and the
+// first would be skipped. It is not held while the stream resolves: requests
+// made meanwhile see the start under way and queue.
+var requestMu sync.Mutex
+
+// queueRequestHere queues what a listener asked for (QueueAddRequest.Request)
+// behind the earlier requests, and starts the music when nothing is loaded
+// here: the first request of an idle player plays, every later one waits its
+// turn instead of cutting off what plays.
+func (e *webEngine) queueRequestHere(req webapi.QueueAddRequest) error {
+	var ts []deezer.Track
+	if req.TrackID != "" {
+		c := curClient()
+		if c == nil {
+			return webapi.ErrNotLoggedIn
+		}
+		t, err := c.Track(req.TrackID)
+		if err != nil {
+			return err
+		}
+		if t.ID == "" {
+			return webapi.BadRequestf("track %s not found", req.TrackID)
+		}
+		ts = []deezer.Track{t}
+	} else if ts = tracksFromInsertJSON(string(req.Tracks)); len(ts) == 0 {
+		return webapi.BadRequestf("tracks must be a track object or an array of them, each with an id")
+	}
+	// Idle is: stopped, and no row on its way (between two tracks the player
+	// is stopped too, while the next one resolves; so it is during a jump).
+	// engineQueueRequest checks the second half and claims the start.
+	t, start := func() (deezer.Track, bool) {
+		requestMu.Lock()
+		defer requestMu.Unlock() // also when the queue code panics
+		return engineQueueRequest(ts, requestStartsPlayback())
+	}()
+	if !start {
+		return nil
+	}
+	defer startsInFlight.Add(-1) // the claim, held until the start is over
+	err := requestPlay(t)
+	// The start failed, and requests made meanwhile only queued, because a
+	// start was under way: nobody else will start them. Play the one that
+	// waits next instead, a few rows at most, so that a run of requests that
+	// cannot be played ends. Whoever asked for the failed one gets its error.
+	for skipped, failed := 0, err != nil; failed && skipped < maxRequestSkips; skipped++ {
+		next, ok := engineRequestAfterFailedStart(requestStartsPlayback())
+		if !ok {
+			break
+		}
+		failed = requestPlay(next) != nil
+	}
+	return err
+}
+
+// maxRequestSkips bounds how many waiting requests are tried in a row after
+// a request's start failed.
+const maxRequestSkips = 3
+
+// queueRequestRouted is a request while playback is routed to a Connect
+// device of the older remote control: the queue that plays is that device's,
+// so the request is added there (at its end: that API has no requests), never
+// to the local queue, which nobody hears.
+func (e *webEngine) queueRequestRouted(req webapi.QueueAddRequest) error {
+	ids := []string{req.TrackID}
+	if req.TrackID == "" {
+		ids = ids[:0]
+		for _, t := range tracksFromInsertJSON(string(req.Tracks)) {
+			ids = append(ids, t.ID)
+		}
+		if len(ids) == 0 {
+			return webapi.BadRequestf("tracks must be a track object or an array of them, each with an id")
+		}
+	}
+	for _, id := range ids {
+		if err := engineQueueAdd(id, false); err != nil {
+			if errors.Is(err, errNotReady) {
+				return webapi.ErrNotLoggedIn
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// requestStartsPlayback reports whether the player allows a request to be
+// played at once: this device has a player and it is stopped (nothing loaded,
+// or the queue ran out). A paused player stays paused; tests replace it. The
+// caller also wants no start under way (startsInFlight).
+var requestStartsPlayback = func() bool {
+	p := curPlayer()
+	// A track held back by a pause (autoAdvanceHold) is a paused player too.
+	return p != nil && p.State() == audio.Stopped && !autoAdvanceHasHeld()
+}
+
+// requestPlay plays the row the cursor was moved onto for a request, as
+// QueueJump plays the row it selects; tests replace it. It returns once the
+// player has the stream (it is no longer stopped) or the start failed.
+var requestPlay = func(t deezer.Track) error {
+	c, p := curClient(), curPlayer()
+	if c == nil || p == nil {
+		return webapi.ErrNotLoggedIn
+	}
+	playSeq.Add(1)
+	if !enginePlayResolved(c, p, t) {
+		return webapi.Upstreamf("could not start track %s", t.ID)
+	}
 	return nil
 }
 
@@ -874,6 +992,8 @@ func (e *webEngine) QueueJump(index int) error {
 	if routedRemote() != nil { // playback is on a Connect device: its queue, its errors
 		return engineQueueJump(index)
 	}
+	startsInFlight.Add(1) // before the cursor moves (see engineAdvanceOnFinish)
+	defer startsInFlight.Add(-1)
 	t, err := engineQueueSelect(index)
 	if err != nil {
 		return webapi.BadRequest(err) // out of range

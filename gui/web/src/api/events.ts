@@ -6,7 +6,7 @@
  * client header every call has to carry.
  */
 import { ApiError, api, http, isAbort } from './client';
-import { backoffDelay, createSseParser, queueChanged, retryDelay } from './sse';
+import { backoffDelay, createFailureClock, createSseParser, queueChanged, retryDelay } from './sse';
 import type { SseEvent } from './sse';
 import type { ConnectStatus } from './connect';
 import type { ApiAmbient, ApiPlayerState, ApiQueue, ApiSnapshot, AuthStatus } from './types';
@@ -44,16 +44,42 @@ const POLL_FAILURES = 2;
 /** While polling, how often to try the stream again. */
 const STREAM_RETRY_MS = 30_000;
 
-const sleep = (ms: number, signal: AbortSignal) =>
+const pageHidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
+/** When the page last came back on screen; 0 while it never left. */
+let pageShownAt = 0;
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (!pageHidden()) pageShownAt = Date.now();
+  });
+}
+
+/**
+ * Wait `ms`. With `untilBack`, the wait also ends when the page comes back on screen or the browser reports the
+ * network back: a retry is worth making at that moment, not when the timer says.
+ */
+const sleep = (ms: number, signal: AbortSignal, untilBack = false) =>
   new Promise<void>((resolve) => {
     if (signal.aborted) return resolve();
     const timer = setTimeout(done, ms);
+    const shown = () => {
+      if (!pageHidden()) done();
+    };
+    const listen = untilBack && typeof window !== 'undefined' && typeof document !== 'undefined';
     function done() {
       clearTimeout(timer);
       signal.removeEventListener('abort', done);
+      if (listen) {
+        document.removeEventListener('visibilitychange', shown);
+        window.removeEventListener('online', done);
+      }
       resolve();
     }
     signal.addEventListener('abort', done);
+    if (listen) {
+      document.addEventListener('visibilitychange', shown);
+      window.addEventListener('online', done);
+    }
   });
 
 /**
@@ -134,8 +160,13 @@ function parseJson(data: string): unknown {
   }
 }
 
-/** Start following the engine. Returns the function that stops it. */
-export function followEngine(handlers: EventHandlers): () => void {
+/**
+ * Start following the engine. Returns the function that stops it.
+ *
+ * @param downAfterMs how long nothing may answer, with the page on screen, before the link is reported down;
+ *                    0 reports it after POLL_FAILURES failed polls (the computer's own window).
+ */
+export function followEngine(handlers: EventHandlers, downAfterMs = 0): () => void {
   const stop = new AbortController();
   let link: Link | null = null;
   let lastQueue: { version: number; index: number } | null = null;
@@ -173,14 +204,16 @@ export function followEngine(handlers: EventHandlers): () => void {
   /** Poll until `until` (a timestamp) passes; forever when it is Infinity. */
   async function poll(until: number): Promise<void> {
     let etag = '';
-    let failures = 0;
-    while (!stop.signal.aborted && Date.now() < until) {
+    const failing = createFailureClock(downAfterMs, POLL_FAILURES);
+    // Past `until` only while nothing answers: the failures in a row are what decides the link is down, and
+    // going back to the stream would start that count again.
+    while (!stop.signal.aborted && (Date.now() < until || failing.failures > 0)) {
       try {
         const response = await http.send('/state', {
           signal: stop.signal,
           headers: etag ? { 'If-None-Match': etag } : undefined,
         });
-        failures = 0;
+        failing.ok();
         setLink('polling');
         if (response.status !== 304) {
           etag = response.headers.get('ETag') ?? '';
@@ -193,9 +226,8 @@ export function followEngine(handlers: EventHandlers): () => void {
         await sleep(POLL_MS, stop.signal);
       } catch (error) {
         if (isAbort(error)) return;
-        failures += 1;
-        if (failures >= POLL_FAILURES) setLink('down');
-        await sleep(backoffDelay(failures, POLL_MS, 5000), stop.signal);
+        if (failing.fail(Date.now(), pageHidden(), pageShownAt)) setLink('down');
+        await sleep(backoffDelay(failing.failures, POLL_MS, 5000), stop.signal, true);
       }
     }
   }
@@ -225,7 +257,7 @@ export function followEngine(handlers: EventHandlers): () => void {
         await poll(Date.now() + retryDelay(1, retryAfter, STREAM_RETRY_MS, STREAM_RETRY_MS));
         failures = STREAM_ATTEMPTS - 1;
       } else {
-        await sleep(backoffDelay(failures), stop.signal);
+        await sleep(backoffDelay(failures), stop.signal, true);
       }
     }
   }
