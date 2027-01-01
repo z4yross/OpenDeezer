@@ -71,7 +71,6 @@ func main() {
 	fmt.Printf("%s — %s (%s)\n", track.ArtistLine, track.Name, track.ID)
 
 	res = get("/api/stream/" + track.ID + "?q=mp3_320")
-	defer res.Body.Close()
 	format, ext := res.Header.Get("X-OpenDeezer-Format"), ".mp3"
 	if res.Header.Get("Content-Type") == "audio/flac" {
 		ext = ".flac"
@@ -79,9 +78,11 @@ func main() {
 	name := filepath.Join(os.TempDir(), "od-"+track.ID+"-"+format+ext)
 	out, err := os.Create(name)
 	if err != nil {
+		_ = res.Body.Close()
 		log.Fatal(err)
 	}
 	n, err := io.Copy(out, res.Body)
+	_ = res.Body.Close()
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
