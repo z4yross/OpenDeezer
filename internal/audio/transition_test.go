@@ -744,15 +744,17 @@ func TestPlanFallsBackWhenIncomingNotReady(t *testing.T) {
 	if stuck.ring.buffered() != 0 {
 		t.Fatal("arming did not flush the incoming ring")
 	}
-	// Play across the start without waiting on the stuck source.
-	p.next.Store(nil)
-	out := pull(t, p, outStart-1000)
-	p.next.Store(stuck)
-	buf := make([]byte, 4000*frameBytes)
-	if n := p.readPCM(buf); n != len(buf) {
-		t.Fatalf("short read across the start: %d", n)
+	// Play across the start. pull would wait for the stuck source, so drive
+	// the callback here, waiting on the outgoing track only.
+	var out []byte
+	buf := make([]byte, pullBuf*frameBytes)
+	for len(out) < (outStart+4000)*frameBytes {
+		waitRing(t, p.cur.Load(), len(buf))
+		if n := p.readPCM(buf); n != len(buf) {
+			t.Fatalf("short read across the start: %d", n)
+		}
+		out = append(out, buf...)
 	}
-	out = append(out, buf...)
 	if !bytes.Equal(out, cur[:len(out)]) {
 		t.Fatal("outgoing track was altered although the transition could not start")
 	}
