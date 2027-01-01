@@ -146,13 +146,11 @@ func (c *client) control(d time.Duration) (Control, error) {
 
 // closed waits for the server to close c and returns its close code.
 func (c *client) closed(d time.Duration) int {
-	for {
-		_, err := c.read(-1, d)
-		if err == errNothing {
-			return -2
-		}
-		return closeCode(err)
+	_, err := c.read(-1, d)
+	if err == errNothing {
+		return -2
 	}
+	return closeCode(err)
 }
 
 func closeCode(err error) int {
