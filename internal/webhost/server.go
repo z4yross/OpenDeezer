@@ -1162,21 +1162,6 @@ func decode(r *http.Request, v any) error {
 	return nil
 }
 
-// decodeOptional is decode for routes whose body may be empty.
-func decodeOptional(r *http.Request, v any) error {
-	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxBody))
-	if err != nil {
-		return &apiErr{status: http.StatusRequestEntityTooLarge, code: "body_too_large"}
-	}
-	if len(strings.TrimSpace(string(body))) == 0 {
-		return nil
-	}
-	if json.Unmarshal(body, v) != nil {
-		return badRequest("malformed JSON body")
-	}
-	return nil
-}
-
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	b, err := json.Marshal(v)
 	if err != nil {
