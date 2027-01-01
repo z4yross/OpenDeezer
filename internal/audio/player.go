@@ -185,19 +185,40 @@ type source struct {
 	rgFac  float64 // ReplayGain amplitude factor (immutable; read from RT callback)
 	// cache is the optional raw-stream cache handed down from the Player
 	// (nil = off). Immutable once download() starts.
-	cache   StreamCache
-	sb      *streamBuffer
-	ring    *pcmRing
-	eof     atomic.Bool  // decoder reached end and ring will not grow
-	seekTo  atomic.Int64 // pending PCM-byte seek target, or -1
-	dead    atomic.Bool
-	errMsg  atomic.Value // string: download/decode error, if any
-	decoded atomic.Int64 // PCM bytes successfully decoded and written to the ring
+	cache  StreamCache
+	sb     *streamBuffer
+	ring   *pcmRing
+	eof    atomic.Bool  // decoder reached end and ring will not grow
+	seekTo atomic.Int64 // pending PCM-byte seek target, or -1
+	// flushGen is the ring sequence of the latest control-side flush that
+	// went with a seek (seekFlush); servedSeq is the ring sequence the decode
+	// goroutine got from its own flush when it last served a seek. A served
+	// seek older than the control flush lost its first PCM to that flush and
+	// must be served again (see seekStale).
+	flushGen  atomic.Uint64
+	servedSeq atomic.Uint64
+	flushing  atomic.Int32 // seekFlush calls between raising their request and publishing their flush
+	dead      atomic.Bool
+	errMsg    atomic.Value // string: download/decode error, if any
+	decoded   atomic.Int64 // PCM bytes successfully decoded and written to the ring
 
 	// xfadeConsumed counts bytes of this source's ring drained by the crossfade
 	// path while it is the incoming ("next") track, so the swap can resume it at
 	// the position already played instead of restarting from 0. RT-incremented.
 	xfadeConsumed atomic.Int64
+
+	// Planned transitions (transition.go). ep is set while this source's
+	// position must be derived from a rate episode; armReq marks a pending
+	// seek that arms the rate stage. Both nil in ordinary playback.
+	ep     atomic.Pointer[episode]
+	armReq atomic.Pointer[armRequest]
+	// inexact: this source's position is not known to the sample (its decoder
+	// last seeked by estimate, or it came in through the ms-based crossfade).
+	// Only planned transitions care; they are refused on such a track.
+	inexact atomic.Bool
+	// recuedAt (UnixNano) is set when a dropped plan re-cued this source to
+	// its start, so a promote right after can wait for the ring to refill.
+	recuedAt atomic.Int64
 
 	// mu/cond let the decode goroutine park after decoder EOF and wake on a seek
 	// or kill (so seeking back into a finished-decoding track still works).
@@ -271,6 +292,12 @@ type Player struct {
 	// mix is a reusable scratch buffer for the crossfade path so the realtime
 	// callback never allocates. Accessed only from readPCM (single goroutine).
 	mix []byte
+
+	// plan is the planned transition for the cur->next pair, nil when none
+	// is set (see transition.go). planMu serializes the control-side plan
+	// operations; the realtime callback never takes it.
+	plan   atomic.Pointer[activePlan]
+	planMu sync.Mutex
 
 	// Sleep timer (core-owned so every client shares one implementation).
 	sleepArmed atomic.Bool
@@ -483,14 +510,33 @@ func (p *Player) readPCM(out []byte) int {
 		return 0
 	}
 
-	n := cur.ring.read(out)
-	gainApplied := false
+	// Planned transition (transition.go): when a plan owns this pair it either
+	// produces the whole buffer itself or holds the ordinary crossfade off.
+	// With no plan set this is one nil check.
+	planMode := planIdle
+	var n int
+	if tp := p.plan.Load(); tp != nil {
+		n, planMode = p.readPlanned(tp, cur, next, out)
+	}
+	// ce is set for a track that came in through a planned transition: its
+	// position is counted on its rate episode.
+	var ce *episode
+	if planMode != planMixed {
+		n = cur.ring.read(out)
+		if ce = cur.ep.Load(); ce != nil {
+			ce.consumed.Add(int64(n))
+		}
+	}
+	gainApplied := planMode == planMixed
 
 	// Crossfade: within the crossfade window of the end, with a next source
 	// ready, mix in next (fading in) while cur fades out.
-	if xfadeMS > 0 && next != nil {
+	if xfadeMS > 0 && next != nil && planMode == planIdle {
 		total := cur.durMS
 		pos := p.played.Load() * 1000 / bytesPerSec
+		if ce != nil {
+			pos = ce.timelineBytes() * 1000 / bytesPerSec
+		}
 		if total > 0 && pos >= total-xfadeMS {
 			// Reuse a scratch buffer instead of allocating on every RT callback.
 			if cap(p.mix) < len(out) {
@@ -530,7 +576,7 @@ func (p *Player) readPCM(out []byte) int {
 	}
 
 	if !gainApplied {
-		applyGain(out[:n], p.effectiveVolume())
+		applyGain(out[:n], p.curGain(cur, ce))
 	}
 	// Equalizer + mono downmix (no-op when both are off). Linear DSP commutes
 	// with the scalar gains above; runs before the fade-in ramp so the ramp
@@ -612,7 +658,7 @@ func (p *Player) SetOnSleepExpired(fn func()) {
 func (p *Player) State() State      { return State(p.state.Load()) }
 func (p *Player) LastError() string { s, _ := p.lastErr.Load().(string); return s }
 func (p *Player) PositionMS() int64 {
-	played := p.played.Load()
+	played := p.timelinePlayed()
 	var latencyBytes int64
 	if p.out != nil {
 		latencyBytes = int64(p.out.latencyFrames() * frameBytes)
@@ -720,17 +766,33 @@ func (p *Player) Preload(plan *deezer.StreamPlan, durationMS int64) {
 	src.cache = p.streamCache
 	go src.download()
 	go src.decode()
-	if old := p.next.Swap(src); old != nil {
-		old.kill()
-	}
+	p.swapPreload(src)
 }
 
 // ClearPreload discards any preloaded next source. Call when the upcoming track
 // is no longer determined (e.g. shuffle/repeat was toggled after a linear-next
 // was preloaded) so a stale preload can't be gaplessly swapped in.
 func (p *Player) ClearPreload() {
-	if old := p.next.Swap(nil); old != nil {
+	p.swapPreload(nil)
+}
+
+// swapPreload installs src (nil: none) as the preloaded source and releases
+// the previous one. A planned transition that is mixing the previous one is
+// cut with the usual short fade, since its incoming track is going away.
+func (p *Player) swapPreload(src *source) {
+	mixing := p.planMixing()
+	if mixing {
+		p.fadeOutAndWait()
+	}
+	if p.plan.Load() != nil {
+		p.forgetPlan()
+	}
+	if old := p.next.Swap(src); old != nil {
 		old.kill()
+	}
+	if mixing {
+		p.endFadeOut()
+		p.fadeLeft.Store(fadeInFrames)
 	}
 }
 
@@ -753,6 +815,9 @@ func (p *Player) manage() {
 				case remain <= 0:
 					if p.State() == Playing {
 						p.state.Store(int32(Paused))
+						if p.plan.Load() != nil {
+							p.settlePlan(false) // same rule as Pause()
+						}
 					}
 					p.clearSleep()
 					p.sleepGain.Store(math.Float64bits(1))
@@ -783,6 +848,13 @@ func (p *Player) manage() {
 					p.loaded()
 				}
 			}
+			// Planned transition: promote once the callback finished the mix,
+			// clean up a plan it gave up on. A no-op when no plan is set.
+			if p.managePlan() {
+				if cb := p.onFinish.Load(); cb != nil && cb.fn != nil {
+					cb.fn()
+				}
+			}
 			if State(p.state.Load()) != Playing {
 				continue
 			}
@@ -797,7 +869,10 @@ func (p *Player) manage() {
 			// parked decode goroutine only clears eof after it wakes — without
 			// the guard a tick landing in that window would skip the track,
 			// discarding the seek.
-			if cur.eof.Load() && cur.ring.buffered() == 0 && cur.seekTo.Load() < 0 {
+			if cur.eof.Load() && cur.ring.buffered() == 0 && !cur.seekPending() {
+				if p.planHoldsFinish(cur, next) {
+					continue // a planned transition is mixing; it ends on its own
+				}
 				if cur.lastErr() != "" && cur.decoded.Load() == 0 {
 					p.lastErr.Store(cur.lastErr())
 					if next != nil {
@@ -847,32 +922,10 @@ func (p *Player) manage() {
 					continue
 				}
 				if next != nil {
-					// Seamless swap to the preloaded next track. Use CAS so a
-					// concurrent Play/Stop/ClearPreload that swapped these pointers
-					// (and killed the sources) can't be clobbered: claim next, then
-					// install it as cur only if cur is unchanged.
-					if !p.next.CompareAndSwap(next, nil) {
-						continue // preload was cleared/replaced under us
+					if p.holdPromote(next) {
+						continue // just re-cued by a dropped plan: let its ring refill
 					}
-					if !p.cur.CompareAndSwap(cur, next) {
-						next.kill() // we own next now; cur changed, so release it
-						continue
-					}
-					cur.kill()
-					// Re-verify p.cur == next before writing metadata and calling onFinish.
-					if p.cur.Load() == next {
-						// Crossfade already played next.xfadeConsumed bytes at real time;
-						// resume from there (0 for a plain gapless transition).
-						p.played.Store(next.xfadeConsumed.Load())
-						p.totalMS.Store(next.durMS)
-						p.format.Store(next.format)
-						// Recompute the per-track ReplayGain for the swapped-in track;
-						// otherwise it would keep playing at the previous track's gain.
-						if p.rgOn.Load() && next.plan != nil {
-							p.gainFac.Store(math.Float64bits(dbToFactor(next.plan.GainDB)))
-						} else {
-							p.gainFac.Store(math.Float64bits(1))
-						}
+					if p.promoteNext(cur, next) {
 						if cb := p.onFinish.Load(); cb != nil && cb.fn != nil {
 							cb.fn()
 						}
@@ -894,11 +947,72 @@ func (p *Player) manage() {
 	}
 }
 
+// promoteNext swaps the preloaded next source in as the current one (gapless,
+// crossfade and planned-transition promotes all end here). Reports whether
+// the swap happened, in which case the caller fires onFinish.
+func (p *Player) promoteNext(cur, next *source) bool {
+	// Seamless swap to the preloaded next track. Use CAS so a
+	// concurrent Play/Stop/ClearPreload that swapped these pointers
+	// (and killed the sources) can't be clobbered: claim next, then
+	// install it as cur only if cur is unchanged.
+	if !p.next.CompareAndSwap(next, nil) {
+		return false // preload was cleared/replaced under us
+	}
+	if !p.cur.CompareAndSwap(cur, next) {
+		next.kill() // we own next now; cur changed, so release it
+		return false
+	}
+	cur.kill()
+	// Re-verify p.cur == next before writing metadata and calling onFinish.
+	if p.cur.Load() != next {
+		return false
+	}
+	// Crossfade already played next.xfadeConsumed bytes at real time;
+	// resume from there (0 for a plain gapless transition).
+	p.played.Store(next.xfadeConsumed.Load())
+	if next.xfadeConsumed.Load() > 0 {
+		next.inexact.Store(true) // the crossfade hand-over is not sample-exact
+	}
+	p.totalMS.Store(next.durMS)
+	p.format.Store(next.format)
+	// Recompute the per-track ReplayGain for the swapped-in track;
+	// otherwise it would keep playing at the previous track's gain.
+	if p.rgOn.Load() && next.plan != nil {
+		p.gainFac.Store(math.Float64bits(dbToFactor(next.plan.GainDB)))
+	} else {
+		p.gainFac.Store(math.Float64bits(1))
+	}
+	return true
+}
+
 // SeekMS jumps to an absolute position in the current track.
 func (p *Player) SeekMS(ms int64) {
 	cur := p.cur.Load()
 	if cur == nil {
 		return
+	}
+	// Ramp the pre-seek audio out first (anti-click) so the jump doesn't pop, then
+	// set the seek target and flush the ring synchronously so pre-seek PCM stops
+	// playing immediately (the decode goroutine's own flush can lag by a device
+	// period while it's blocked in ring.write). requestSeek before flush so the
+	// decoder re-checks the target instead of refilling the flushed ring with
+	// pre-seek PCM. The ring is now empty, so fadeLeft is spent on the first
+	// post-seek PCM (the real discontinuity), not on stale audio.
+	hadPlan := p.plan.Load() != nil
+	p.fadeOutAndWait()
+	// Also a plan that was set while the fade played out.
+	if hadPlan || p.plan.Load() != nil {
+		// A seek ends a planned transition (armed or mixing); the incoming
+		// track goes back to its start at rate 1.0.
+		p.settlePlan(true)
+		if now := p.cur.Load(); now != cur {
+			// The transition completed while we waited and the incoming track
+			// was promoted: the position asked for belonged to the track that
+			// is gone, so there is nothing to seek.
+			p.endFadeOut()
+			p.fadeLeft.Store(fadeInFrames)
+			return
+		}
 	}
 	if ms < 0 {
 		ms = 0
@@ -908,16 +1022,11 @@ func (p *Player) SeekMS(ms int64) {
 	}
 	off := ms * bytesPerSec / 1000
 	off -= off % frameBytes
-	// Ramp the pre-seek audio out first (anti-click) so the jump doesn't pop, then
-	// set the seek target and flush the ring synchronously so pre-seek PCM stops
-	// playing immediately (the decode goroutine's own flush can lag by a device
-	// period while it's blocked in ring.write). requestSeek before flush so the
-	// decoder re-checks the target instead of refilling the flushed ring with
-	// pre-seek PCM. The ring is now empty, so fadeLeft is spent on the first
-	// post-seek PCM (the real discontinuity), not on stale audio.
-	p.fadeOutAndWait()
-	cur.requestSeek(off)
-	cur.ring.flush()
+	// A track that came in through a planned transition leaves its rate
+	// episode here: the decoder restarts at the target at rate 1.0.
+	cur.ep.Store(nil)
+	cur.armReq.Store(nil)
+	cur.seekFlush(off)
 	p.played.Store(off)
 	p.endFadeOut()
 	p.fadeLeft.Store(fadeInFrames) // anti-click ramp on the first post-seek PCM
@@ -944,6 +1053,11 @@ func (p *Player) Pause() {
 	if p.State() == Playing {
 		p.fadeOutAndWait() // anti-click ramp before going silent
 		p.state.Store(int32(Paused))
+		if p.plan.Load() != nil {
+			// Pausing in the middle of a planned transition cancels it: on
+			// resume the outgoing track plays on alone.
+			p.settlePlan(false)
+		}
 		// Leave fadeOut/fadeOutArmed set: state is now Paused so the callback
 		// returns silence anyway; Resume clears them and re-arms the fade-in.
 	}
@@ -989,6 +1103,7 @@ func (p *Player) Stop() {
 }
 
 func (p *Player) stopSources() {
+	p.forgetPlan()
 	if cur := p.cur.Swap(nil); cur != nil {
 		cur.kill()
 	}
@@ -1526,33 +1641,76 @@ func (s *source) decode() {
 		// seek requests until the source is killed. Returning immediately
 		// instead would let a SeekMS on this errored source leave seekTo set
 		// forever, wedging manage() out of ever finishing/advancing.
+		s.servedSeq.Store(math.MaxUint64) // no decoder: a seek can never be stale
 		for s.waitSeekOrDead() {
 			s.seekTo.Store(-1)
 		}
 		return
 	}
+	s.decodeLoop(dec)
+}
+
+// decodeLoop pumps dec's PCM into the ring, honoring seek requests. The
+// decoder runs behind the rate stage (ratestage.go), a pass-through unless a
+// planned transition armed it.
+func (s *source) decodeLoop(dec pcmStream) {
+	rate := newRateStream(dec)
 	buf := make([]byte, decodeChunk)
 	seq := s.ring.seq()
+	lastSeek := int64(-1) // target of the seek served last
 	for {
 		if s.dead.Load() {
 			return
 		}
-		if s.seekTo.Load() >= 0 {
+		if s.seekTo.Load() >= 0 || s.seekStale() {
 			// Clear eof BEFORE consuming the seek target: manage()'s finish check
 			// is `eof && ring empty && no pending seek`, so the "not finished"
 			// signal must hand off from seekTo to eof without a gap. Swapping
 			// seekTo first would open a window (seekTo=-1, eof still true) in
 			// which manage() could finish and skip the track.
 			s.eof.Store(false) // seeking back into the track: PCM will grow again
-			if to := s.seekTo.Swap(-1); to >= 0 {
+			to := s.seekTo.Swap(-1)
+			if to < 0 {
+				// No new request, but the control side flushed the ring after we
+				// served the last one: whatever we wrote for it is gone. Serve it
+				// again instead of carrying on past the lost PCM.
+				to = lastSeek
+			}
+			if to < 0 {
+				// Nothing was ever served (cannot happen: every control flush
+				// follows a request). Just catch up with the ring.
+				seq = s.ring.seq()
+				s.servedSeq.Store(s.flushGen.Load())
+			} else {
+				lastSeek = to
+				req := s.armReq.Load()
+				if req != nil && req.off != to {
+					req = nil // belongs to another seek
+				}
+				failed := true // also when the decoder panics
 				func() {
 					defer func() { _ = recover() }()
-					_, _ = dec.Seek(to, io.SeekStart)
+					var err error
+					if req != nil && req.sc != nil {
+						err = rate.arm(req.sc)
+					} else {
+						_, err = rate.Seek(to, io.SeekStart)
+					}
+					failed = err != nil
 				}()
+				// The position is not exact when the decoder could not be placed
+				// at all, or placed itself by estimate (an MP3 still downloading):
+				// fine for listening, not for sample-accurate transitions.
+				inexact := failed || rate.seekEstimated()
+				s.inexact.Store(inexact)
+				if inexact && req != nil && req.sc != nil {
+					s.armFailed(req)
+				}
 				seq = s.ring.flush()
+				s.servedSeq.Store(seq)
 			}
 		}
-		n, rerr := dec.Read(buf)
+		n, rerr := rate.Read(buf)
 		if n > 0 {
 			if !s.ring.write(buf[:n], seq) {
 				// The ring was flushed/closed under us (a seek, from here or from
@@ -1580,15 +1738,71 @@ func (s *source) decode() {
 	}
 }
 
-// waitSeekOrDead blocks until a seek is requested or the source is killed.
-// Returns true if a seek is pending, false if the source is dead.
+// seekStale reports that the control side flushed the ring (seekFlush) after
+// the decode goroutine served the latest seek, so that seek's PCM was thrown
+// away and it has to be served again.
+func (s *source) seekStale() bool {
+	return s.servedSeq.Load() < s.flushGen.Load()
+}
+
+// seekPending reports whether a seek is still on its way: requested and not
+// taken yet, or taken but to be served again (seekStale). Until it is over
+// the ring being empty says nothing about the track having ended.
+func (s *source) seekPending() bool {
+	return s.seekTo.Load() >= 0 || ((s.flushing.Load() > 0 || s.seekStale()) && !s.dead.Load())
+}
+
+// seekFlushHook, when set (tests only), runs between the seek request and
+// the ring flush of seekFlush.
+var seekFlushHook func(*source)
+
+// seekFlush requests a seek to off and empties the ring at once, so PCM from
+// before the seek stops playing immediately and a decoder blocked on a full
+// ring wakes up. The request comes first so the decoder does not refill the
+// emptied ring with pre-seek PCM.
+//
+// That order leaves one case to catch: a decoder that is quick (parked at the
+// end of the track, say) can serve the request and write its first chunks
+// before the flush, which then throws them away. The flush's ring sequence is
+// published in flushGen; a seek served with an older sequence is stale and
+// the decode goroutine serves it once more. A seek served after the flush is
+// left alone, so nothing is ever decoded twice into a ring that is playing.
+func (s *source) seekFlush(off int64) {
+	// From here until flushGen is published the seek counts as pending even
+	// if the decoder already took it: the flush below may be about to discard
+	// what it wrote. Raised before the request, so there is no moment with
+	// the request taken and nothing saying a flush is on its way; a counter,
+	// so overlapping calls cannot close each other's window.
+	s.flushing.Add(1)
+	s.requestSeek(off)
+	if seekFlushHook != nil {
+		seekFlushHook(s)
+	}
+	s.ring.flushPublish(&s.flushGen)
+	s.flushing.Add(-1)
+	s.mu.Lock()
+	s.cond.Broadcast() // a decoder parked after EOF re-checks seekStale
+	s.mu.Unlock()
+}
+
+// armFailed marks the episode armed by req as unusable (the decoder could not
+// be positioned), so the planned transition falls back instead of mixing a
+// track that sits somewhere else.
+func (s *source) armFailed(req *armRequest) {
+	if e := s.ep.Load(); e != nil && e.sc == req.sc {
+		e.failed.Store(true)
+	}
+}
+
+// waitSeekOrDead blocks until a seek is requested (or has to be served again,
+// see seekStale) or the source is killed. Returns false if the source is dead.
 func (s *source) waitSeekOrDead() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for s.seekTo.Load() < 0 && !s.dead.Load() {
+	for s.seekTo.Load() < 0 && !s.dead.Load() && !s.seekStale() {
 		s.cond.Wait()
 	}
-	return s.seekTo.Load() >= 0
+	return !s.dead.Load()
 }
 
 func (s *source) requestSeek(pcmOffset int64) {

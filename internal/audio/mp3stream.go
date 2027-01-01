@@ -35,7 +35,13 @@ type mp3Stream struct {
 	rate     int
 	upgraded bool       // dec was rebuilt seekable (post full-download); Seek works
 	lay      *mp3Layout // read by the first seek while downloading (mp3seek.go)
+	// estimated: the last Seek placed the decoder by estimate (mp3seek.go), so
+	// the PCM that follows is near the requested offset, not provably on it.
+	estimated bool
 }
+
+// seekEstimated reports whether the last Seek landed by estimate.
+func (m *mp3Stream) seekEstimated() bool { return m.estimated }
 
 func newMP3Stream(sb *streamBuffer) (*mp3Stream, error) {
 	d, err := mp3.NewDecoder(readerOnly{sb})
@@ -52,6 +58,7 @@ func (m *mp3Stream) SampleRate() int { return m.rate }
 func (m *mp3Stream) Read(p []byte) (int, error) { return m.dec.Read(p) }
 
 func (m *mp3Stream) Seek(off int64, whence int) (int64, error) {
+	m.estimated = false
 	if !m.upgraded && whence == io.SeekStart && !m.sb.complete() {
 		// Still downloading: estimate instead of waiting for every byte
 		// (mp3seek.go). Falls through to the exact path when it cannot.

@@ -312,5 +312,7 @@ func (m *mp3Stream) seekPartial(pcmOff int64) (int64, bool) {
 		return 0, false
 	}
 	m.dec = dec
+	// Only now: a failed attempt falls through to the exact path in Seek.
+	m.estimated = warm >= 0
 	return pcmOff, true
 }

@@ -312,3 +312,28 @@ func (p *Player) saveEQNow() {
 		GainsDB: append([]float64(nil), c.gainsDB[:]...), Preset: c.preset,
 	})
 }
+
+// highpassCoeffs computes RBJ cookbook high-pass coefficients at the pipeline
+// sample rate (used per source by the transition bass swap, see transition.go).
+func highpassCoeffs(freq, q float64) biquad {
+	w0 := 2 * math.Pi * freq / sampleRate
+	sw, cw := math.Sin(w0), math.Cos(w0)
+	alpha := sw / (2 * q)
+	a0 := 1 + alpha
+	return biquad{
+		b0: (1 + cw) / 2 / a0,
+		b1: -(1 + cw) / a0,
+		b2: (1 + cw) / 2 / a0,
+		a1: -2 * cw / a0,
+		a2: (1 - alpha) / a0,
+	}
+}
+
+// step runs one sample through the filter (direct form II transposed, the
+// same recurrence eqConfig.process uses). z is the filter memory.
+func (co *biquad) step(z *[2]float64, x float64) float64 {
+	y := co.b0*x + z[0]
+	z[0] = co.b1*x - co.a1*y + z[1]
+	z[1] = co.b2*x - co.a2*y
+	return y
+}
