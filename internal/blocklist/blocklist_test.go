@@ -190,8 +190,13 @@ func TestStoreSaveFailureRollsBack(t *testing.T) {
 	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// The parent "directory" is a file: MkdirAll fails.
-	s := mustOpen(t, filepath.Join(blocker, "blocklist-1.json"))
+	// The parent "directory" is a file: MkdirAll fails. Reading below a file
+	// is "not found" on Windows and ENOTDIR elsewhere, which Open reports
+	// next to the empty store it still returns; either is fine here.
+	s, _ := Open(filepath.Join(blocker, "blocklist-1.json"))
+	if s == nil {
+		t.Fatal("Open returned no store")
+	}
 	v := s.Version()
 	if _, err := s.Add(KindTrack, "1", "a"); err == nil {
 		t.Fatal("the write should have failed")
