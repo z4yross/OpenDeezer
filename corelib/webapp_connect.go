@@ -50,7 +50,11 @@ var (
 	connectLive  atomic.Pointer[connect.Node]
 	connectErr   string // why the node does not run although enabled
 	connectKickC = make(chan struct{}, 1)
-	connectOnce  sync.Once
+
+	// The sync goroutine of startConnect, nil while none runs.
+	connectLoopMu   sync.Mutex
+	connectLoopStop chan struct{}
+	connectLoopDone chan struct{}
 
 	// connectTransport builds the Node's transport; tests replace it.
 	connectTransport func(room [connect.RoomSize]byte, self connect.DeviceID) connect.Transport
@@ -85,17 +89,62 @@ func connectEnabled(s *connect.Store) bool {
 }
 
 // startConnect starts the goroutine that keeps the Node in line with the
-// switch and the session. Called with every web server.
+// switch and the session. Called with every web server; stopConnect ends it.
 func startConnect() {
-	connectOnce.Do(func() {
-		go func() {
-			for range connectKickC {
-				time.Sleep(200 * time.Millisecond) // coalesce a burst of changes
-				connectSync()
-			}
-		}()
-	})
+	connectLoopMu.Lock()
+	if connectLoopStop == nil {
+		stop, done := make(chan struct{}), make(chan struct{})
+		connectLoopStop, connectLoopDone = stop, done
+		go connectLoop(stop, done)
+	}
+	connectLoopMu.Unlock()
 	connectKick()
+}
+
+func connectLoop(stop <-chan struct{}, done chan<- struct{}) {
+	defer close(done)
+	for {
+		select {
+		case <-stop:
+			return
+		case <-connectKickC:
+		}
+		wait := time.NewTimer(connectCoalesce) // coalesce a burst of changes
+		select {
+		case <-stop:
+			wait.Stop()
+			return
+		case <-wait.C:
+		}
+		connectSync()
+	}
+}
+
+// stopConnect ends the sync goroutine and the Node, and returns once both are
+// gone: no sync runs afterwards, so nothing opens the store of whatever the
+// config directory is by then. A sync that was only asked for is dropped.
+// startConnect brings both back. Not to be called from a Node callback.
+func stopConnect() {
+	connectLoopMu.Lock()
+	stop, done := connectLoopStop, connectLoopDone
+	connectLoopStop, connectLoopDone = nil, nil
+	connectLoopMu.Unlock()
+	if stop != nil {
+		close(stop)
+		<-done
+	}
+	select {
+	case <-connectKickC:
+	default:
+	}
+	connectMu.Lock()
+	defer connectMu.Unlock()
+	if n := connectNode; n != nil {
+		connectNode = nil
+		connectLive.Store(nil)
+		n.Stop()
+	}
+	connectStore, connectDir, connectErr = nil, "", ""
 }
 
 // connectKick asks for a sync and publishes the player state. Cheap and
@@ -261,6 +310,9 @@ func connectError(err error) error {
 }
 
 const reasonNotReady = "not_ready"
+
+// connectCoalesce is how long a sync waits for more changes to arrive.
+const connectCoalesce = 200 * time.Millisecond
 
 // Why a device could not open an invite (the codes of its web server).
 const (

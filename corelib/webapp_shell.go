@@ -166,6 +166,7 @@ func shellStop() {
 	if webHandler.CompareAndSwap(h.handler, nil) {
 		h.handler.Close()
 	}
+	stopConnect() // no sync and no Node once the server is gone
 	resumeShutdown() // before the stop: the saved session keeps the position
 	DZStop()
 	if h.logFile != nil {
