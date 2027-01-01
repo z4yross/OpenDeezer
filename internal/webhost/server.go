@@ -814,7 +814,8 @@ func (s *Server) routes() http.Handler {
 	for _, route := range localOnlyRoutes {
 		mux.Handle(route, localAPI)
 	}
-	// A joined device starts a saved mix and sets how the playing one plays:
+	// A joined device starts any saved mix and sets how the playing one plays
+	// (so, by starting it first, the mode of any of them):
 	// it gets the list without the profiles and seeds, and the mode of the
 	// mix the queue plays (mixes.go). Integration tokens stay out.
 	mux.Handle("GET /api/mixes", session(s.mixesForDevices(localAPI, s.handleDeviceMixes)))
