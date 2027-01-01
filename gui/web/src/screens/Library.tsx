@@ -428,6 +428,8 @@ export function Lyrics() {
 const moreLinks: { to: string; label: string; icon: IconName; note: string; computer?: boolean }[] = [
   { to: '/charts', label: 'Charts', icon: 'chart', note: 'What you already know is marked' },
   { to: '/podcasts', label: 'Podcasts', icon: 'mic', note: 'Shows you follow, new episodes' },
+  // Saved mixes are the computer's (the engine refuses a joined device); the phone has no mood chips to reach them.
+  { to: '/mixes', label: 'Mixes', icon: 'flow', note: 'Your own Flow mixes, Comfy or Discover', computer: true },
   { to: '/history', label: 'History', icon: 'history', note: 'Everything you played', computer: true },
   { to: '/downloads', label: 'Downloads', icon: 'download', note: isMock ? '14.6 GB' : 'Music on this computer', computer: true },
   { to: '/lyrics', label: 'Lyrics', icon: 'queue', note: 'For the playing track' },

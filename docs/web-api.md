@@ -341,7 +341,7 @@ WebLoginStatus {
 | GET | `/api/flow` | `{"tracks":[Track]}`, without what is on the [Not for me list](#not-for-me-list-blocklist) |
 | GET | `/api/charts` | `{"tracks","albums","artists","playlists"}` (global) |
 | GET | `/api/search?q=` | `{"tracks":[Track],"albums":[Album],"artists":[Artist],"playlists":[Playlist]}` |
-| GET | `/api/search/podcasts?q=` | `{"podcasts":[Podcast]}`; each show carries `nbFans` (Deezer followers, 0 or absent when unknown), used to rank search, never shown |
+| GET | `/api/search/podcasts?q=` | `{"podcasts":[Podcast],"episodes":[Episode]}`; each show carries `nbFans` (Deezer followers, 0 or absent when unknown), used to rank search, never shown. `episodes` are the episodes that match, in Deezer's order, each with `podcastId` and `podcastName`; they come from Deezer's `deezer.pageSearch` (the public API has no episode search). The two searches run side by side: one failing leaves its list empty, both failing is an error |
 | GET | `/api/album/{id}` | `{"tracks":[Track]}` |
 | GET | `/api/playlist/{id}` | `{"tracks":[Track]}` |
 | GET | `/api/artist/{id}` | `{"artist":Artist,"top":[Track],"albums":[Album],"related":[Artist]}` |

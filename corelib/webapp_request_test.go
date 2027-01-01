@@ -258,3 +258,77 @@ func TestQueueRequestFailedStartsAreBounded(t *testing.T) {
 		t.Fatalf("starts in flight = %d afterwards", startsInFlight.Load())
 	}
 }
+
+// A track ends and the next one cannot be started; a guest asks for a song
+// while the auto-advance retries. The request queues behind the track being
+// retried (a run is a start in flight, its waits included), and when the run
+// gives that track up and skips it, the request is the row it plays.
+func TestQueueRequestIsReachedWhenTheAdvanceSkipsAFailedTrack(t *testing.T) {
+	h, _ := webTestEngine(t)
+	t.Cleanup(resetEngineQueue)
+	prevSleep := autoAdvanceSleep
+	autoAdvanceSleep = func(time.Duration) {}
+	t.Cleanup(func() { autoAdvanceSleep = prevSleep })
+	requestPlayed := ""
+	prevStart, prevPlay := requestStartsPlayback, requestPlay
+	requestStartsPlayback = func() bool { return true } // stopped all along: nothing starts
+	requestPlay = func(tr deezer.Track) error { requestPlayed = tr.ID; return nil }
+	t.Cleanup(func() { requestStartsPlayback, requestPlay = prevStart, prevPlay })
+
+	ids := seqIDs("t", 3)
+	loadPlaying(richTracks(3), 1, queue.Source{}) // the advance moved onto the row that will not start
+	failing := ids[1]
+	var tried []string
+	asked := 0
+	try := func(tr deezer.Track, _ uint64) bool {
+		tried = append(tried, tr.ID)
+		if tr.ID != failing {
+			return true
+		}
+		if len(tried) == 1 {
+			asked, _ = webDo(t, h, "POST", "/api/queue/add", `{"tracks":[{"id":"901"}],"request":true}`)
+		}
+		return false
+	}
+	if !autoAdvanceRun(richTracks(3)[1], nextPlaySeq(), 0, try) {
+		t.Fatalf("the run started nothing (tried %v)", tried)
+	}
+	if asked != 200 {
+		t.Fatalf("the request made during the retry: %d", asked)
+	}
+	if requestPlayed != "" {
+		t.Fatalf("the request started itself (%s) over the track being retried", requestPlayed)
+	}
+	if want := []string{failing, failing, "901"}; len(tried) != 3 || tried[2] != "901" {
+		t.Fatalf("tried %v, want %v", tried, want)
+	}
+	if want := ids[0] + "," + ids[1] + ",901," + ids[2]; queueIDs() != want || engineQueueIndex() != 2 {
+		t.Fatalf("queue = %s at %d, want %s at 2", queueIDs(), engineQueueIndex(), want)
+	}
+	if startsInFlight.Load() != 0 {
+		t.Fatalf("starts in flight = %d after the run", startsInFlight.Load())
+	}
+}
+
+// A retry that a pause holds back makes the player a paused one for requests
+// (requestStartsPlayback reads this), until something else plays.
+func TestAutoAdvanceHasHeld(t *testing.T) {
+	webTestEngine(t)
+	t.Cleanup(resetEngineQueue)
+	loadPlaying(richTracks(2), 0, queue.Source{})
+	if autoAdvanceHasHeld() {
+		t.Fatal("a hold is reported with no retry")
+	}
+	autoAdvanceRetrySet(richTracks(2)[0], nextPlaySeq())
+	if !autoAdvanceHold() {
+		t.Fatal("nothing to hold")
+	}
+	t.Cleanup(func() { autoAdvanceResumeHeld() })
+	if !autoAdvanceHasHeld() {
+		t.Fatal("the held track is not reported")
+	}
+	playSeq.Add(1) // something else played since: the hold is over
+	if autoAdvanceHasHeld() {
+		t.Fatal("a superseded hold still counts")
+	}
+}

@@ -12,6 +12,7 @@ import { SearchSkeleton } from '../components/Skeleton';
 import { ErrorState } from '../components/states';
 import { player } from '../state/player';
 import { podcastsFirst, topResult } from '../data/topResult';
+import { EpisodeRow } from './Podcasts';
 
 const scopes = [
   { id: 'all', label: 'Everything' },
@@ -26,6 +27,8 @@ type Scope = (typeof scopes)[number]['id'];
 
 /** The engine is asked once typing pauses; the demo data answers on every key. */
 const TYPING_PAUSE_MS = isMock ? 0 : 280;
+/** How many episodes "Everything" lists; the Podcasts tab has them all. */
+const EPISODES_IN_EVERYTHING = 4;
 /** A query that stays this long counts as a search worth remembering. */
 const REMEMBER_MS = 2500;
 
@@ -104,7 +107,7 @@ function Results({ found, scope, query }: { found: SearchView; scope: Scope; que
     (show('artists') ? found.artists.length : 0) +
     (show('albums') ? found.albums.length : 0) +
     (show('playlists') ? found.playlists.length : 0) +
-    (show('podcasts') ? found.podcasts.length : 0);
+    (show('podcasts') ? found.podcasts.length + found.episodes.length : 0);
   const nothing = Object.values(found).every((list) => list.length === 0);
 
   // A show that matches strongly is likely what was looked for: its section goes above albums and playlists.
@@ -161,6 +164,19 @@ function Results({ found, scope, query }: { found: SearchView; scope: Scope; que
               <b>{podcast.title}</b>
               <small>{podcast.status}</small>
             </Link>
+          ))}
+        </div>
+      </>
+    );
+
+  // Episodes come after the shows: a show is found by its name, an episode by what it is about.
+  const episodes =
+    show('podcasts') && found.episodes.length > 0 && (
+      <>
+        <h2 className="search-section">Episodes</h2>
+        <div className="episodes">
+          {found.episodes.slice(0, scope === 'all' ? EPISODES_IN_EVERYTHING : undefined).map((episode) => (
+            <EpisodeRow key={episode.id} episode={episode} showLink />
           ))}
         </div>
       </>
@@ -242,8 +258,10 @@ function Results({ found, scope, query }: { found: SearchView; scope: Scope; que
         </>
       )}
       {podcastsUp && podcasts}
+      {podcastsUp && episodes}
       {albumsAndPlaylists}
       {!podcastsUp && podcasts}
+      {!podcastsUp && episodes}
     </>
   );
 }

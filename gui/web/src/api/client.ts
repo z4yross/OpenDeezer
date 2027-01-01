@@ -137,8 +137,11 @@ export const api = {
   mixArtist: async (artistId: string, signal?: AbortSignal) =>
     list((await get<{ tracks: ApiTrack[] | null }>(`/mix/artist/${id(artistId)}`, signal)).tracks),
   search: (q: string, signal?: AbortSignal) => get<ApiSearch>(`/search?q=${id(q)}`, signal),
-  searchPodcasts: async (q: string, signal?: AbortSignal) =>
-    list((await get<{ podcasts: ApiPodcast[] | null }>(`/search/podcasts?q=${id(q)}`, signal)).podcasts),
+  /** Shows and episodes that match. An engine from before episode search sends no `episodes`. */
+  searchPodcasts: async (q: string, signal?: AbortSignal) => {
+    const found = await get<{ podcasts: ApiPodcast[] | null; episodes?: ApiEpisode[] | null }>(`/search/podcasts?q=${id(q)}`, signal);
+    return { podcasts: list(found.podcasts), episodes: list(found.episodes) };
+  },
   albumTracks: async (albumId: string, signal?: AbortSignal) =>
     list((await get<{ tracks: ApiTrack[] | null }>(`/album/${id(albumId)}`, signal)).tracks),
   playlistTracks: async (playlistId: string, signal?: AbortSignal) =>

@@ -433,10 +433,6 @@ func (e *webEngine) Search(q string) (any, error) {
 	return cJSON(q, func(c *C.char) *C.char { return DZSearchJSON(c) })
 }
 
-func (e *webEngine) SearchPodcasts(q string) (any, error) {
-	return cJSON(q, func(c *C.char) *C.char { return DZSearchPodcastsJSON(c) })
-}
-
 func (e *webEngine) AlbumTracks(id string) (any, error) {
 	return cJSON(id, func(c *C.char) *C.char { return DZAlbumTracksJSON(c) })
 }
@@ -954,7 +950,8 @@ func (e *webEngine) queueRequestRouted(req webapi.QueueAddRequest) error {
 // caller also wants no start under way (startsInFlight).
 var requestStartsPlayback = func() bool {
 	p := curPlayer()
-	return p != nil && p.State() == audio.Stopped
+	// A track held back by a pause (autoAdvanceHold) is a paused player too.
+	return p != nil && p.State() == audio.Stopped && !autoAdvanceHasHeld()
 }
 
 // requestPlay plays the row the cursor was moved onto for a request, as

@@ -9,6 +9,7 @@ package main
 
 import (
 	"errors"
+	"time"
 
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/bridge"
 	"github.com/Cycl0o0/OpenDeezer/v3/internal/deezer"
@@ -43,6 +44,65 @@ func podcastList(ps []deezer.Podcast, err error) (any, error) {
 		return nil, podcastErr(err)
 	}
 	return map[string]any{"podcasts": bridge.FromPodcasts(ps)}, nil
+}
+
+// SearchPodcasts answers GET /api/search/podcasts: the shows and the episodes
+// that match, searched at the same time.
+func (e *webEngine) SearchPodcasts(q string) (any, error) {
+	c, err := session()
+	if err != nil {
+		return nil, err
+	}
+	return podcastSearch(q, c.SearchPodcasts, c.SearchEpisodes)
+}
+
+// podcastEpisodeSearchMax is how long the episode search may take. The search
+// screen waits for this answer together with the music results, so a slow gw
+// call is given up on: the shows are sent with no episodes.
+var podcastEpisodeSearchMax = 4 * time.Second
+
+// errEpisodeSearchSlow is the episode search not answering in time.
+var errEpisodeSearchSlow = errors.New("episode search timed out")
+
+// podcastSearch runs the show search and the episode search side by side.
+// Either may fail and leave its list empty; only when both fail is the show
+// search's error returned, so "nothing matches" is told from "Deezer did not
+// answer". The episode search has podcastEpisodeSearchMax to answer; the gw
+// client takes no deadline, so a late call is left to finish on its own and
+// its answer is dropped.
+func podcastSearch(q string, shows func(string) ([]deezer.Podcast, error), episodes func(string) ([]deezer.Episode, error)) (any, error) {
+	type episodeAnswer struct {
+		es  []deezer.Episode
+		err error
+	}
+	answered := make(chan episodeAnswer, 1) // buffered: a late answer blocks nobody
+	go func() {
+		es, err := episodes(q)
+		answered <- episodeAnswer{es, err}
+	}()
+	late := time.NewTimer(podcastEpisodeSearchMax)
+	defer late.Stop()
+	ps, psErr := shows(q)
+	var (
+		es    []deezer.Episode
+		esErr error
+	)
+	select {
+	case a := <-answered:
+		es, esErr = a.es, a.err
+	case <-late.C:
+		esErr = errEpisodeSearchSlow
+	}
+	if psErr != nil && esErr != nil {
+		return nil, podcastErr(psErr)
+	}
+	if psErr != nil {
+		odlog.Warn("web api: podcast search: shows: %s", webapi.Redact(psErr.Error()))
+	}
+	if esErr != nil {
+		odlog.Warn("web api: podcast search: episodes: %s", webapi.Redact(esErr.Error()))
+	}
+	return map[string]any{"podcasts": bridge.FromPodcasts(ps), "episodes": bridge.FromEpisodes(es)}, nil
 }
 
 func (e *webEngine) FollowedPodcasts() (any, error) {

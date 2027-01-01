@@ -217,6 +217,11 @@
     gap: 0;
   }
 
+  /* The chip's arrow to the mixes goes with the name. */
+  .mobile-source > .icon:last-child {
+    display: none;
+  }
+
   .mobile-source-label {
     position: absolute;
     width: 1px;

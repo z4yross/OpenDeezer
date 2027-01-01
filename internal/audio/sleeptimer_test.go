@@ -111,3 +111,24 @@ func TestApplyFadeInRampsUp(t *testing.T) {
 		t.Errorf("fade-in should reach ~unity, got last sample %d", last)
 	}
 }
+
+// TestSleepTimerExpiryCallbackFiresWhileStopped: the expiry is reported even
+// when nothing is playing (between two tracks), so a pending start can be
+// held back.
+func TestSleepTimerExpiryCallbackFiresWhileStopped(t *testing.T) {
+	p := newBarePlayer()
+	fired := make(chan struct{}, 1)
+	p.SetOnSleepExpired(func() { fired <- struct{}{} })
+	go p.manage()
+	defer close(p.stopMgr)
+
+	p.SetSleepTimer(20*time.Millisecond, false)
+	select {
+	case <-fired:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no sleep-expired callback while stopped")
+	}
+	if p.SleepActive() {
+		t.Fatal("the timer should be cleared after it ran out")
+	}
+}
