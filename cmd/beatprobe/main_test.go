@@ -164,6 +164,18 @@ func TestLoadShortAndBroken(t *testing.T) {
 	if cl.frames != len(pcm)/2-2 || len(cl.tail) != 5*8000*2 {
 		t.Errorf("cut file: %d frames, tail %d", cl.frames, len(cl.tail))
 	}
+	if cl.warning == "" {
+		t.Error("cut file: expected a warning about the short data chunk")
+	}
+	if ok, err := load(write("whole.wav", full), 5); err != nil || ok.warning != "" {
+		t.Errorf("intact file: err %v, warning %q", err, ok.warning)
+	}
+	// A header claiming an absurd format must be refused before anything is
+	// sized from it.
+	huge := bytes.Clone(full)
+	binary.LittleEndian.PutUint32(huge[24:], 4000000) // sample rate
+	wide := bytes.Clone(full)
+	binary.LittleEndian.PutUint16(wide[22:], 64) // channels
 	adpcm := bytes.Clone(full)
 	adpcm[20] = 2 // format tag: MS ADPCM, which is not supported
 	for name, b := range map[string][]byte{
@@ -172,6 +184,8 @@ func TestLoadShortAndBroken(t *testing.T) {
 		"nodata.wav":  full[:40],
 		"header.flac": []byte("fLaC"),
 		"adpcm.wav":   adpcm,
+		"huge.wav":    huge,
+		"wide.wav":    wide,
 	} {
 		if _, err := load(write(name, b), 15); err == nil {
 			t.Errorf("%s: expected an error", name)

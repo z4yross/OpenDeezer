@@ -181,8 +181,8 @@ func measureRealMusic(t *testing.T, dir string, tracks []realTrack) {
 	// synthetic signals.
 	const tol = 0.02
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "\n| %-32s | %5s | %7s | %6s | %-5s | %4s | %4s %4s %4s %4s |\n", "track", "label", "got", "err%", "rel", "conf", "sal", "std", "agr", "tgt")
-	var n, exact, octave, conf, confExact, confOctave int
+	fmt.Fprintf(&sb, "\n| %-32s | %5s | %7s | %6s | %-5s | %4s | %-9s | %4s %4s %4s %4s |\n", "track", "label", "got", "err%", "rel", "conf", "edges", "sal", "std", "agr", "tgt")
+	var n, exact, octave, conf, confExact, confOctave, headOK, tailOK int
 	for _, tr := range tracks {
 		b, err := fetchHead(dir, tr.isrc, tr.file)
 		if err != nil {
@@ -225,13 +225,29 @@ func measureRealMusic(t *testing.T, dir string, tracks []realTrack) {
 				confOctave++
 			}
 		}
-		fmt.Fprintf(&sb, "| %-32s | %5.0f | %7.2f | %+6.1f | %-5s | %.2f | %.2f %.2f %.2f %.2f |\n",
-			tr.title, tr.bpm, a.BPM, (a.BPM/tr.bpm-1)*100, rel, a.Confidence, a.Salience, a.Steadiness, a.Agreement, a.Tightness)
+		edges := "-"
+		if a.Reliable() {
+			edges = ""
+			if a.ReliableAt(EdgeHead) {
+				edges += "head "
+				headOK++
+			}
+			if a.ReliableAt(EdgeTail) {
+				edges += "tail"
+				tailOK++
+			}
+			if edges == "" {
+				edges = "none"
+			}
+		}
+		fmt.Fprintf(&sb, "| %-32s | %5.0f | %7.2f | %+6.1f | %-5s | %.2f | %-9s | %.2f %.2f %.2f %.2f |\n",
+			tr.title, tr.bpm, a.BPM, (a.BPM/tr.bpm-1)*100, rel, a.Confidence, edges, a.Salience, a.Steadiness, a.Agreement, a.Tightness)
 	}
 	t.Log(sb.String())
 	t.Logf("tracks analysed: %d", n)
 	t.Logf("all tracks:      exact %d/%d, exact or octave %d/%d", exact, n, octave, n)
 	t.Logf("confidence>=%.1f: %d tracks, exact %d, exact or octave %d", ReliableConfidence, conf, confExact, confOctave)
+	t.Logf("of those %d: reliable at the segment start %d, at the segment end %d", conf, headOK, tailOK)
 	if n == 0 {
 		t.Fatal("no track could be fetched")
 	}

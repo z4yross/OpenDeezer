@@ -203,3 +203,16 @@ func toInt16(x []float32) []int16 {
 	}
 	return out
 }
+
+// variedClicks is a click track whose tempo and placement are given by a
+// function of time: at sec seconds it returns the tempo in force and a shift,
+// in beats, applied to the click. It also returns the click times (samples).
+func variedClicks(seconds float64, at func(sec float64) (bpm, shift float64)) ([]float32, []float64) {
+	var times []float64
+	for t := 2000.0; t < seconds*testRate; {
+		bpm, shift := at(t / testRate)
+		times = append(times, t+shift*60*testRate/bpm)
+		t += 60 * testRate / bpm
+	}
+	return clicksAt(seconds, times), times
+}

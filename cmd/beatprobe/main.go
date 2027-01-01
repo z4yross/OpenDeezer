@@ -8,7 +8,7 @@
 //
 // Usage:
 //
-//	go run ./cmd/beatprobe [-seconds 45] [-bpm 0] [-beats] file.(wav|mp3|flac) [more files...]
+//	go run ./cmd/beatprobe [-seconds 45] [-bpm 0] [-beats] [-maxrate 0.06] file.(wav|mp3|flac) [more files...]
 //
 // It only reads files. It does not touch the player, the network or any
 // account.
@@ -42,10 +42,12 @@ func main() {
 		flag.PrintDefaults()
 	}
 	flag.Parse()
-	if flag.NArg() == 0 || *seconds < beat.MinSeconds {
-		if flag.NArg() > 0 {
-			fmt.Fprintf(os.Stderr, "-seconds must be at least %.0f\n", beat.MinSeconds)
-		}
+	// The comparison is written so that NaN fails it too.
+	if !(*seconds >= beat.MinSeconds && *seconds <= beat.MaxSeconds) {
+		fmt.Fprintf(os.Stderr, "-seconds must be between %.0f and %.0f\n", beat.MinSeconds, beat.MaxSeconds)
+		os.Exit(2)
+	}
+	if flag.NArg() == 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -62,22 +64,24 @@ func main() {
 		}
 		name := filepath.Base(path)
 		fmt.Printf("%s  (%s, %d Hz, %d ch)\n", name, formatTime(float64(clip.frames)/float64(clip.rate)), clip.rate, clip.channels)
+		if clip.warning != "" {
+			fmt.Printf("  warning: %s; analysing what was read\n", clip.warning)
+		}
 		head := beat.Analyze(clip.head, clip.channels, clip.rate, *prior)
-		report("head", head, 0, *showBeats)
+		report("head", head, beat.EdgeHead, 0, *showBeats)
 		tail := head
 		if clip.tailStart > 0 {
 			tail = beat.Analyze(clip.tail, clip.channels, clip.rate, *prior)
-			report("tail", tail, clip.tailStart, *showBeats)
+			report("tail", tail, beat.EdgeTail, clip.tailStart, *showBeats)
 		} else {
 			fmt.Printf("  tail  (file is no longer than one segment; same as head)\n")
 		}
 		if prevTail != nil {
-			rate, ok := beat.Mixable(*prevTail, head, *maxRate)
+			rate, mult, ok := beat.Mixable(*prevTail, head, *maxRate)
 			verdict := "not mixable"
 			if ok {
 				verdict = "mixable"
 			}
-			_, mult := beat.Relation(*prevTail, head)
 			fmt.Printf("  %s -> %s: %s, rate %.4f (%+.2f %%), relation x%g\n", prevName, name, verdict, rate, (rate-1)*100, mult)
 		}
 		t := tail
@@ -89,21 +93,28 @@ func main() {
 	}
 }
 
-// report prints one analysed segment. offset is where the segment starts in
-// the file, in frames, so beat times can be given in file time.
-func report(label string, a beat.Analysis, offset int, showBeats bool) {
+// report prints one analysed segment. edge is the end of the segment a
+// transition would use (the start of a head, the end of a tail). offset is
+// where the segment starts in the file, in frames, so beat times can be given
+// in file time.
+func report(label string, a beat.Analysis, edge beat.Edge, offset int, showBeats bool) {
 	if a.BPM <= 0 {
 		fmt.Printf("  %s  no tempo found (silent, too short or featureless)  confidence 0.00\n", label)
 		return
 	}
 	verdict := "UNRELIABLE (no steady pulse found; treat the BPM as a guess)"
-	if a.Reliable() {
+	switch {
+	case a.ReliableAt(edge):
 		verdict = "reliable"
+	case a.Reliable():
+		verdict = "UNRELIABLE AT THE EDGE (steady overall, but the grid does not hold at the " + map[beat.Edge]string{beat.EdgeHead: "start", beat.EdgeTail: "end"}[edge] + " of this segment)"
 	}
 	fmt.Printf("  %s  %7.2f BPM  beat %.1f ms  first beat at %s (+%.0f ms into the segment)  confidence %.2f  %s\n",
 		label, a.BPM, a.Seconds(a.Period)*1000, formatTime(a.Seconds(float64(offset)+a.Phase)), a.Seconds(a.Phase)*1000, a.Confidence, verdict)
 	fmt.Printf("        salience %.2f  steadiness %.2f  agreement %.2f  tightness %.2f  strength %.3f\n",
 		a.Salience, a.Steadiness, a.Agreement, a.Tightness, a.Strength)
+	fmt.Printf("        thirds %.2f %.2f %.2f  at the edge: grid error %.0f ms, tightness %.2f\n",
+		a.Thirds[0], a.Thirds[1], a.Thirds[2], a.EdgeError[edge]*1000, a.EdgeTightness[edge])
 	if showBeats {
 		n := min(len(a.Beats), 16)
 		parts := make([]string, n)
@@ -124,7 +135,8 @@ type clip struct {
 	rate, channels int
 	frames         int // total frames in the file
 	head, tail     []float32
-	tailStart      int // frame index where tail begins (0 if the file fits in one segment)
+	tailStart      int    // frame index where tail begins (0 if the file fits in one segment)
+	warning        string // set when decoding stopped before a clean end of file
 }
 
 // collector keeps the first and the last n samples of a stream, so a long
@@ -141,10 +153,13 @@ func (c *collector) add(v float32) {
 	if len(c.head) < c.n {
 		c.head = append(c.head, v)
 	}
-	if c.ring == nil {
-		c.ring = make([]float32, c.n)
+	// The ring grows with the data until it holds n samples, so a header
+	// that promises a huge format does not allocate anything up front.
+	if len(c.ring) < c.n {
+		c.ring = append(c.ring, v)
+	} else {
+		c.ring[c.pos] = v
 	}
-	c.ring[c.pos] = v
 	c.pos = (c.pos + 1) % c.n
 	c.total++
 }
@@ -187,8 +202,12 @@ func newCollector(seconds float64, rate, channels int) *collector {
 	return &collector{n: int(seconds*float64(rate)) * channels}
 }
 
+// checkFormat rejects formats no real music file has. The limits also bound
+// what a forged header can make this program allocate: at most
+// MaxSeconds * maxSampleRate * maxChannels samples per segment.
 func checkFormat(rate, channels int) error {
-	if rate < 4000 || rate > 768000 || channels < 1 || channels > 32 {
+	const maxSampleRate, maxChannels = 192000, 8
+	if rate < 4000 || rate > maxSampleRate || channels < 1 || channels > maxChannels {
 		return fmt.Errorf("unsupported format: %d Hz, %d channels", rate, channels)
 	}
 	return nil
@@ -204,6 +223,7 @@ func loadMP3(r io.Reader, seconds float64) (clip, error) {
 		return clip{}, err
 	}
 	c := newCollector(seconds, rate, 2)
+	warning := ""
 	buf := make([]byte, 1<<15)
 	for {
 		n, err := io.ReadFull(dec, buf)
@@ -212,13 +232,18 @@ func loadMP3(r io.Reader, seconds float64) (clip, error) {
 			c.add(float32(int16(binary.LittleEndian.Uint16(buf[i:]))) / 32768)
 		}
 		if err != nil {
-			break // EOF, or a damaged frame: analyse what decoded
+			if err != io.EOF && err != io.ErrUnexpectedEOF {
+				warning = fmt.Sprintf("MP3 decoding stopped after %s: %v", formatTime(float64(c.total/2)/float64(rate)), err)
+			}
+			break
 		}
 	}
 	if c.total == 0 {
 		return clip{}, errors.New("no audio decoded")
 	}
-	return c.clip(rate, 2), nil
+	out := c.clip(rate, 2)
+	out.warning = warning
+	return out, nil
 }
 
 func loadFLAC(r io.Reader, seconds float64) (clip, error) {
@@ -235,12 +260,17 @@ func loadFLAC(r io.Reader, seconds float64) (clip, error) {
 	}
 	scale := float32(1 / math.Pow(2, float64(bits-1)))
 	c := newCollector(seconds, rate, channels)
+	warning := ""
 	for {
 		fr, err := s.ParseNext()
 		if err != nil {
+			if err != io.EOF {
+				warning = fmt.Sprintf("FLAC decoding stopped after %s: %v", formatTime(float64(c.total/channels)/float64(rate)), err)
+			}
 			break
 		}
 		if len(fr.Subframes) < channels {
+			warning = "FLAC frame with missing channels"
 			break
 		}
 		for i := 0; i < int(fr.BlockSize); i++ {
@@ -255,7 +285,9 @@ func loadFLAC(r io.Reader, seconds float64) (clip, error) {
 	if c.total == 0 {
 		return clip{}, errors.New("no audio decoded")
 	}
-	return c.clip(rate, channels), nil
+	out := c.clip(rate, channels)
+	out.warning = warning
+	return out, nil
 }
 
 // loadWAV reads PCM (8/16/24/32-bit) and IEEE float (32/64-bit) WAV files,
@@ -328,9 +360,11 @@ func readWAVData(r io.Reader, size int64, format, channels, rate, bits int, seco
 	frame := width * channels
 	c := newCollector(seconds, rate, channels)
 	// Streamed WAVs carry a size of 0 or 0xFFFFFFFF: read to the end then.
-	if size == 0 || size == 0xFFFFFFFF {
+	streamed := size == 0 || size == 0xFFFFFFFF
+	if streamed {
 		size = math.MaxInt64
 	}
+	warning := ""
 	buf := make([]byte, frame*4096)
 	for size > 0 {
 		want := int64(len(buf))
@@ -347,11 +381,19 @@ func readWAVData(r io.Reader, size int64, format, channels, rate, bits int, seco
 		}
 		size -= int64(n)
 		if err != nil {
+			switch {
+			case err != io.EOF && err != io.ErrUnexpectedEOF:
+				warning = fmt.Sprintf("reading stopped: %v", err)
+			case !streamed:
+				warning = "the WAV data chunk is shorter than its header says"
+			}
 			break
 		}
 	}
 	if c.total == 0 {
 		return clip{}, errors.New("WAV file has no samples")
 	}
-	return c.clip(rate, channels), nil
+	out := c.clip(rate, channels)
+	out.warning = warning
+	return out, nil
 }

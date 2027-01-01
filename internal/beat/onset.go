@@ -24,12 +24,17 @@ const (
 // sample is the PCM element types Analyze accepts.
 type sample interface{ ~float32 | ~int16 }
 
-// downmix averages interleaved channels into mono, scaling by scale and
-// clamping non-finite or absurd values so a corrupt sample cannot poison the
-// whole envelope.
-func downmix[T sample](pcm []T, channels int, scale float32) []float32 {
+// sampleLimit is the largest magnitude a downmixed sample may have. Float
+// PCM legitimately overshoots 1 a little (inter-sample peaks, hot masters);
+// several times full scale means the buffer is not PCM in [-1,1].
+const sampleLimit = 4
+
+// downmix averages interleaved channels into mono, scaling by scale. Samples
+// beyond sampleLimit are clamped to it and NaN becomes 0, so one corrupt
+// sample cannot poison the envelope; bad counts how many frames needed that.
+func downmix[T sample](pcm []T, channels int, scale float32) (out []float32, bad int) {
 	frames := len(pcm) / channels
-	out := make([]float32, frames)
+	out = make([]float32, frames)
 	inv := scale / float32(channels)
 	for i := range out {
 		var s float32
@@ -38,12 +43,17 @@ func downmix[T sample](pcm []T, channels int, scale float32) []float32 {
 			s += float32(pcm[base+c])
 		}
 		s *= inv
-		if !(s >= -4 && s <= 4) { // also catches NaN
-			s = 0
+		switch {
+		case s > sampleLimit:
+			s, bad = sampleLimit, bad+1
+		case s < -sampleLimit:
+			s, bad = -sampleLimit, bad+1
+		case math.IsNaN(float64(s)):
+			s, bad = 0, bad+1
 		}
 		out[i] = s
 	}
-	return out
+	return out, bad
 }
 
 // decimate low-pass filters x and keeps every factor-th sample. The FIR is

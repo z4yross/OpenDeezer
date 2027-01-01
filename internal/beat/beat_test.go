@@ -261,6 +261,59 @@ func TestDegenerateInput(t *testing.T) {
 	}
 }
 
+// TestInputRange: float input must be in [-1,1]. A few overshoots are
+// clamped and tolerated; a buffer that is mostly out of range (int16-scale
+// floats are the likely mistake) is refused instead of analysed.
+func TestInputRange(t *testing.T) {
+	out, bad := downmix([]float32{0.5, -9, 9, float32(math.NaN()), float32(math.Inf(-1)), 3.5}, 1, 1)
+	if want := []float32{0.5, -sampleLimit, sampleLimit, 0, -sampleLimit, 3.5}; !reflect.DeepEqual(out, want) || bad != 4 {
+		t.Errorf("downmix = %v with %d bad, want %v with 4", out, bad, want)
+	}
+	pcm := drumLoop(aux(30), 120, 4000, 0.5, 0, 8)
+	ref := Analyze(pcm, 1, testRate, 0)
+	if !ref.Reliable() {
+		t.Fatalf("reference confidence %.2f", ref.Confidence)
+	}
+	spiky := append([]float32(nil), pcm...)
+	for i := 0; i < len(spiky); i += 400 { // 0.25 % of the samples
+		spiky[i] = 50
+	}
+	if a := Analyze(spiky, 1, testRate, 0); a.BPM == 0 {
+		t.Error("a few out-of-range samples must not stop the analysis")
+	}
+	scaled := make([]float32, len(pcm))
+	for i, v := range pcm {
+		scaled[i] = v * 32768
+	}
+	if a := Analyze(scaled, 1, testRate, 0); a.Confidence != 0 || a.BPM != 0 {
+		t.Errorf("int16-scale floats: %.2f BPM, confidence %.2f; want a refusal", a.BPM, a.Confidence)
+	}
+	if a := AnalyzeInt16(toInt16(pcm), 1, testRate, 0); !a.Reliable() || !within(a.BPM, ref.BPM, 1e-3) {
+		t.Errorf("the same audio as int16: %.2f BPM, confidence %.2f", a.BPM, a.Confidence)
+	}
+}
+
+// TestMaxSeconds: input past MaxSeconds is ignored, so the result is the
+// same as for the first MaxSeconds alone and no beat is reported beyond it.
+func TestMaxSeconds(t *testing.T) {
+	if raceBuild {
+		t.Skip("two 90 s analyses are too slow under the race detector")
+	}
+	long := drumLoop(MaxSeconds+40, 110, 2500, 0.5, 0.05, 12)
+	limit := int(MaxSeconds * testRate)
+	// Make the part past the limit different, so reading it would show.
+	for i := limit; i < len(long); i++ {
+		long[i] = 0
+	}
+	a, b := Analyze(long, 1, testRate, 0), Analyze(long[:limit], 1, testRate, 0)
+	if !reflect.DeepEqual(a, b) {
+		t.Errorf("long input: %.3f BPM conf %.2f, first %v s alone: %.3f BPM conf %.2f", a.BPM, a.Confidence, MaxSeconds, b.BPM, b.Confidence)
+	}
+	if !a.Reliable() || len(a.Beats) == 0 || a.Beats[len(a.Beats)-1] >= limit {
+		t.Errorf("confidence %.2f, last beat %v, limit %d", a.Confidence, a.Beats[max(0, len(a.Beats)-1):], limit)
+	}
+}
+
 // TestBeatGrid checks the shape of the result the player will consume.
 func TestBeatGrid(t *testing.T) {
 	const bpm = 123.4
@@ -402,8 +455,16 @@ func TestDeterministic(t *testing.T) {
 	}
 }
 
+// steadyAnalysis is a hand-built analysis that is reliable at both edges.
+func steadyAnalysis(bpm, conf float64) Analysis {
+	return Analysis{
+		SampleRate: testRate, BPM: bpm, Confidence: conf,
+		Thirds: [3]float64{1, 1, 1}, EdgeTightness: [2]float64{1, 1},
+	}
+}
+
 func TestMixable(t *testing.T) {
-	an := func(bpm, conf float64) Analysis { return Analysis{SampleRate: testRate, BPM: bpm, Confidence: conf} }
+	an := steadyAnalysis
 	cases := []struct {
 		name     string
 		a, b     Analysis
@@ -421,22 +482,26 @@ func TestMixable(t *testing.T) {
 		{"b at double time", an(70, 1), an(141, 1), 0.06, 140.0 / 141, 2, true},
 		{"b at half time", an(174, 1), an(86, 1), 0.06, 87.0 / 86, 0.5, true},
 		{"three against two is not mixable", an(120, 1), an(180, 1), 0.06, 240.0 / 180, 2, false},
-		{"default limit", an(125, 1), an(120, 1), 0, 125.0 / 120, 1, true},
+		{"zero limit means default", an(125, 1), an(120, 1), 0, 125.0 / 120, 1, true},
+		{"negative limit means default", an(125, 1), an(120, 1), -1, 125.0 / 120, 1, true},
 		{"default limit exceeded", an(130, 1), an(120, 1), 0, 130.0 / 120, 1, false},
-		{"limit given as a ratio", an(125, 1), an(120, 1), 1.06, 125.0 / 120, 1, true},
-		{"ratio limit exceeded", an(130, 1), an(120, 1), 1.06, 130.0 / 120, 1, false},
+		{"tiny limit", an(120.5, 1), an(120, 1), 0.001, 120.5 / 120, 1, false},
+		{"limit just under 1", an(200, 1), an(110, 1), 0.999, 100.0 / 110, 0.5, true},
+		{"limit of exactly 1 is rejected", an(120, 1), an(120, 1), 1, 1, 1, false},
+		{"limit given as a ratio is rejected", an(125, 1), an(120, 1), 1.06, 125.0 / 120, 1, false},
+		{"NaN limit is rejected", an(120, 1), an(120, 1), math.NaN(), 1, 1, false},
+		{"infinite limit is rejected", an(120, 1), an(120, 1), math.Inf(1), 1, 1, false},
 		{"a unreliable", an(120, 0.2), an(120, 1), 0.06, 1, 1, false},
 		{"b unreliable", an(120, 1), an(120, 0.49), 0.06, 1, 1, false},
 		{"threshold confidence", an(120, ReliableConfidence), an(120, ReliableConfidence), 0.06, 1, 1, true},
 	}
 	for _, c := range cases {
-		rate, ok := Mixable(c.a, c.b, c.maxRate)
-		if ok != c.wantOK || math.Abs(rate-c.wantRate) > 1e-9 {
-			t.Errorf("%s: Mixable = %.4f, %v; want %.4f, %v", c.name, rate, ok, c.wantRate, c.wantOK)
+		rate, mult, ok := Mixable(c.a, c.b, c.maxRate)
+		if ok != c.wantOK || math.Abs(rate-c.wantRate) > 1e-9 || mult != c.wantMult {
+			t.Errorf("%s: Mixable = %.4f, x%v, %v; want %.4f, x%v, %v", c.name, rate, mult, ok, c.wantRate, c.wantMult, c.wantOK)
 		}
-		r2, mult := Relation(c.a, c.b)
-		if r2 != rate || mult != c.wantMult {
-			t.Errorf("%s: Relation = %.4f x%v; want %.4f x%v", c.name, r2, mult, rate, c.wantMult)
+		if r2, m2 := Relation(c.a, c.b); r2 != rate || m2 != mult {
+			t.Errorf("%s: Relation = %.4f x%v, Mixable said %.4f x%v", c.name, r2, m2, rate, mult)
 		}
 		// Applying the rate must actually line the tempos up.
 		if got := c.b.BPM * rate; !within(got, c.a.BPM*mult, 1e-9) {
@@ -444,26 +509,167 @@ func TestMixable(t *testing.T) {
 		}
 	}
 	for _, c := range []struct{ a, b Analysis }{{an(0, 1), an(120, 1)}, {an(120, 1), an(0, 1)}, {Analysis{}, Analysis{}}, {an(math.NaN(), 1), an(120, 1)}} {
-		if rate, ok := Mixable(c.a, c.b, 0.06); ok || rate != 1 {
-			t.Errorf("Mixable(%v BPM, %v BPM) = %v, %v; want 1, false", c.a.BPM, c.b.BPM, rate, ok)
+		if rate, mult, ok := Mixable(c.a, c.b, 0.06); ok || rate != 1 || mult != 0 {
+			t.Errorf("Mixable(%v BPM, %v BPM) = %v, x%v, %v; want 1, x0, false", c.a.BPM, c.b.BPM, rate, mult, ok)
 		}
 	}
 }
 
-// TestMixableEndToEnd analyses two real (synthetic) segments and checks the
-// rate Mixable proposes against the tempos they were generated at.
+// TestMixableEdges: Mixable looks at the tail of a and the head of b, and
+// MixableAt at whichever edges it is told.
+func TestMixableEdges(t *testing.T) {
+	good := steadyAnalysis(120, 1)
+	badTail, badHead := good, good
+	badTail.EdgeError[EdgeTail] = 2 * EdgeTolerance
+	badHead.Thirds[0] = 0.5
+	loose := good
+	loose.EdgeTightness[EdgeHead] = 0.1
+	if !good.ReliableAt(EdgeHead) || !good.ReliableAt(EdgeTail) || good.ReliableAt(Edge(7)) || good.ReliableAt(Edge(-1)) {
+		t.Fatal("ReliableAt on a steady analysis")
+	}
+	if badTail.ReliableAt(EdgeTail) || !badTail.ReliableAt(EdgeHead) || !badTail.Reliable() {
+		t.Error("a bad tail must only fail the tail edge")
+	}
+	if badHead.ReliableAt(EdgeHead) || !badHead.ReliableAt(EdgeTail) || loose.ReliableAt(EdgeHead) {
+		t.Error("a bad head must only fail the head edge")
+	}
+	check := func(name string, ok, want bool) {
+		if ok != want {
+			t.Errorf("%s: ok = %v, want %v", name, ok, want)
+		}
+	}
+	_, _, ok := Mixable(badTail, good, 0.06)
+	check("outgoing track with a bad tail", ok, false)
+	_, _, ok = Mixable(good, badTail, 0.06)
+	check("incoming track with a bad tail", ok, true)
+	_, _, ok = Mixable(good, badHead, 0.06)
+	check("incoming track with a bad head", ok, false)
+	_, _, ok = Mixable(badHead, good, 0.06)
+	check("outgoing track with a bad head", ok, true)
+	_, _, ok = MixableAt(badTail, EdgeHead, badHead, EdgeTail, 0.06)
+	check("MixableAt on the good edges", ok, true)
+	_, _, ok = MixableAt(badTail, EdgeTail, badHead, EdgeTail, 0.06)
+	check("MixableAt on a bad edge", ok, false)
+}
+
+// worstBeatError is the largest distance, in ms, from a reported beat inside
+// [from, to) seconds to the nearest true click.
+func worstBeatError(a Analysis, clicks []float64, from, to float64) float64 {
+	worst := 0.0
+	for _, b := range a.Beats {
+		sec := float64(b) / testRate
+		if sec < from || sec >= to {
+			continue
+		}
+		near := math.Inf(1)
+		for _, c := range clicks {
+			near = math.Min(near, math.Abs(float64(b)-c))
+		}
+		worst = math.Max(worst, near/testRate*1000)
+	}
+	return worst
+}
+
+// TestEdgeReliability: a segment that is steady on average but goes wrong
+// near one end must not be reported reliable at that end, because that is
+// where a transition places its beats. Wherever an edge is reported reliable,
+// the beats next to it are checked against the true clicks.
+func TestEdgeReliability(t *testing.T) {
+	const seconds = segmentSeconds
+	steady := func(float64) (float64, float64) { return 120, 0 }
+	lastThird := func(bpm, shift float64) func(float64) (float64, float64) {
+		return func(sec float64) (float64, float64) {
+			if sec >= 2*seconds/3 {
+				return bpm, shift
+			}
+			return 120, 0
+		}
+	}
+	firstThird := func(bpm, shift float64) func(float64) (float64, float64) {
+		return func(sec float64) (float64, float64) {
+			if sec < seconds/3 {
+				return bpm, shift
+			}
+			return 120, 0
+		}
+	}
+	drift := func(by float64) func(float64) (float64, float64) {
+		return func(sec float64) (float64, float64) { return 120 * (1 + by*sec/seconds), 0 }
+	}
+	type want int
+	const (
+		good   want = iota // reliable at this edge
+		bad                // must not be reliable at this edge
+		either             // whatever it says must be true
+	)
+	cases := []struct {
+		name       string
+		tempo      func(float64) (float64, float64)
+		head, tail want
+		oneBad     bool // at least one edge must be refused
+	}{
+		{"steady", steady, good, good, false},
+		{"126 BPM in the last third", lastThird(126, 0), good, bad, true},
+		{"126 BPM in the first third", firstThird(126, 0), bad, good, true},
+		{"half-beat shift in the last third", lastThird(120, 0.5), good, bad, true},
+		{"quarter-beat shift in the last third", lastThird(120, 0.25), good, bad, true},
+		{"half-beat shift in the first third", firstThird(120, 0.5), bad, good, true},
+		{"quarter-beat shift in the first third", firstThird(120, 0.25), bad, good, true},
+		{"1 % drift", drift(0.01), either, either, true},
+		{"1.5 % drift", drift(0.015), either, either, true},
+		{"0.1 % drift", drift(0.001), good, good, false},
+	}
+	for _, c := range thin(cases, 3) {
+		pcm, clicks := variedClicks(seconds, c.tempo)
+		a := Analyze(pcm, 1, testRate, 0)
+		head, tail := a.ReliableAt(EdgeHead), a.ReliableAt(EdgeTail)
+		t.Logf("%-38s %.2f BPM conf %.2f thirds %.2f edge error %.0f/%.0f ms tightness %.2f/%.2f head %v tail %v",
+			c.name, a.BPM, a.Confidence, a.Thirds, a.EdgeError[EdgeHead]*1000, a.EdgeError[EdgeTail]*1000,
+			a.EdgeTightness[EdgeHead], a.EdgeTightness[EdgeTail], head, tail)
+		for _, e := range []struct {
+			name     string
+			got      bool
+			want     want
+			from, to float64
+		}{{"head", head, c.head, 0, 8}, {"tail", tail, c.tail, seconds - 8, seconds}} {
+			if e.want == good && !e.got {
+				t.Errorf("%s: %s should be reliable", c.name, e.name)
+			}
+			if e.want == bad && e.got {
+				t.Errorf("%s: %s reported reliable", c.name, e.name)
+			}
+			// The claim itself: a reliable edge has its beats on the clicks.
+			if e.got {
+				if worst := worstBeatError(a, clicks, e.from, e.to); worst > 1000*EdgeTolerance+10 {
+					t.Errorf("%s: %s reported reliable but a beat there is %.0f ms off", c.name, e.name, worst)
+				}
+			}
+		}
+		if c.oneBad {
+			if head && tail {
+				t.Errorf("%s: reliable at both edges", c.name)
+			}
+			if _, _, ok := Mixable(a, a, 0.06); ok {
+				t.Errorf("%s: mixable with itself although an edge is unreliable", c.name)
+			}
+		}
+	}
+}
+
+// TestMixableEndToEnd analyses generated segments and checks the rate
+// Mixable proposes against the tempos they were generated at.
 func TestMixableEndToEnd(t *testing.T) {
 	a := Analyze(drumLoop(aux(30), 124, 3000, 0.5, 0.05, 41), 1, testRate, 0)
 	b := Analyze(drumLoop(aux(30), 128, 7000, 0.5, 0.05, 42), 1, testRate, 0)
 	c := Analyze(drumLoop(aux(30), 100, 7000, 0.5, 0.05, 43), 1, testRate, 0)
 	n := Analyze(whiteNoise(aux(30), 44), 1, testRate, 0)
-	if rate, ok := Mixable(a, b, 0.06); !ok || !within(rate, 124.0/128, 0.002) {
-		t.Errorf("124 <- 128: rate %.4f ok %v", rate, ok)
+	if rate, mult, ok := Mixable(a, b, 0.06); !ok || mult != 1 || !within(rate, 124.0/128, 0.002) {
+		t.Errorf("124 <- 128: rate %.4f x%v ok %v", rate, mult, ok)
 	}
-	if _, ok := Mixable(a, c, 0.06); ok {
+	if _, _, ok := Mixable(a, c, 0.06); ok {
 		t.Error("124 <- 100 reported mixable at 6 %")
 	}
-	if _, ok := Mixable(a, n, 0.06); ok {
+	if _, _, ok := Mixable(a, n, 0.06); ok {
 		t.Error("noise reported mixable")
 	}
 }
