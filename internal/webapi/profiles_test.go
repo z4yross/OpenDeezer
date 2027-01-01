@@ -22,7 +22,7 @@ func (p *profileEngine) SwitchProfile(id string) error {
 	if p.switchErr != nil {
 		return p.switchErr
 	}
-	p.fakeEngine.auth = AuthStatus{LoggedIn: true, Account: map[string]any{"userId": id, "name": "Kid", "family": true}}
+	p.auth = AuthStatus{LoggedIn: true, Account: map[string]any{"userId": id, "name": "Kid", "family": true}}
 	return nil
 }
 
