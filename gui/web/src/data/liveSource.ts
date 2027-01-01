@@ -215,13 +215,15 @@ export const liveSource: DataSource = {
 
   async search(query, signal) {
     const [found, podcasts] = await Promise.all([api.search(query, signal), optional(api.searchPodcasts(query, signal))]);
-    const showList = seen((podcasts ?? []).map(toShow));
+    const showList = seen((podcasts?.podcasts ?? []).map(toShow));
     return {
       artists: (found.artists ?? []).map(toArtist),
       tracks: toTracks(found.tracks ?? []),
       albums: (found.albums ?? []).map(toAlbum),
       playlists: (found.playlists ?? []).map(toPlaylist),
       podcasts: showList,
+      // An episode without a title cannot be told from the next one.
+      episodes: (podcasts?.episodes ?? []).filter((e) => e.title !== '').map((e) => toEpisode(e)),
     };
   },
 

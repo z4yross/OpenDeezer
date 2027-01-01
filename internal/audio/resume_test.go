@@ -391,3 +391,62 @@ func TestDownloadResumeShortEOF(t *testing.T) {
 		t.Fatalf("unexpected error: %s", e)
 	}
 }
+
+// stalledServer serves body once up to stallAt and then keeps the connection
+// open without sending anything more (a stalled transfer, not a torn one). A
+// Range request gets the remainder.
+func stalledServer(t *testing.T, body []byte, stallAt int) *httptest.Server {
+	t.Helper()
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rng := r.Header.Get("Range"); rng != "" {
+			start := parseRangeStart(t, rng)
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(body)-1, len(body)))
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)-start))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(body[start:])
+			return
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		_, _ = w.Write(body[:stallAt])
+		w.(http.Flusher).Flush()
+		select { // hold the connection open and silent
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() { close(release) })
+	return srv
+}
+
+// TestDownloadResumesStalledBody verifies that a connection that goes silent
+// mid-body (no error, no EOF) is given up on after streamIdleTimeout and the
+// download resumes with a Range request, instead of blocking forever.
+func TestDownloadResumesStalledBody(t *testing.T) {
+	prev := streamIdleTimeout
+	streamIdleTimeout = 200 * time.Millisecond
+	defer func() { streamIdleTimeout = prev }()
+
+	body := make([]byte, 250000)
+	for i := range body {
+		body[i] = byte((i*13 + 1) % 255)
+	}
+	srv := stalledServer(t, body, 90000)
+	defer srv.Close()
+
+	s := newSource(&deezer.StreamPlan{CDNURL: srv.URL, TrackID: "1", Format: "MP3_128"}, 10000)
+	done := make(chan struct{})
+	go func() { s.download(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		s.kill()
+		t.Fatal("download still blocked on a stalled body")
+	}
+	if got := drainStreamBuffer(s.sb); !bytes.Equal(got, body) {
+		t.Fatalf("resumed body mismatch: got %d bytes, want %d", len(got), len(body))
+	}
+	if e := s.lastErr(); e != "" {
+		t.Fatalf("unexpected error after resuming a stalled body: %s", e)
+	}
+}
