@@ -1,6 +1,7 @@
 package webhost
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -183,10 +185,11 @@ func randomHex(n int) string {
 }
 
 // cleanScopes validates a scope list and returns it sorted, without
-// duplicates. Nil or empty selects the default, control only.
+// duplicates. A list has to name at least one scope: nothing is granted by
+// default.
 func cleanScopes(in []string) ([]string, error) {
 	if len(in) == 0 {
-		return []string{ScopeControl}, nil
+		return nil, badRequest("scopes required")
 	}
 	set := map[string]bool{}
 	for _, s := range in {
@@ -887,8 +890,16 @@ func (s *Server) handleTokenMint(r *http.Request, id websession.Identity) (any, 
 		Label  string   `json:"label"`
 		Scopes []string `json:"scopes"`
 	}
-	if err := decodeOptional(r, &req); err != nil {
-		return nil, err
+	// Strict: a field this route does not know (a mistyped "scope") is an
+	// error, not a body without scopes.
+	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxBody))
+	if err != nil {
+		return nil, &apiErr{status: http.StatusRequestEntityTooLarge, code: "body_too_large"}
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&req) != nil || dec.More() {
+		return nil, badRequest("malformed JSON body")
 	}
 	info, secret, err := s.tokens.mint(req.Label, req.Scopes)
 	if err != nil {

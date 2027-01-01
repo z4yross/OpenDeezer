@@ -179,6 +179,9 @@ func newStreamServer(t *testing.T, mut func(*Config, *streamEngine)) (*Server, *
 // mintToken creates a token as the desktop UI and returns its id and secret.
 func mintToken(t *testing.T, s *Server, label string, scopes ...string) (id, secret string) {
 	t.Helper()
+	if len(scopes) == 0 {
+		scopes = []string{ScopeControl}
+	}
 	body, _ := json.Marshal(map[string]any{"label": label, "scopes": scopes})
 	r := exec(t, s, local("POST", "/api/remote/tokens", string(body)))
 	want(t, r, 200, "mint a token")
@@ -197,10 +200,28 @@ func TestTokenLifecycle(t *testing.T) {
 		t.Fatalf("tokens before any was minted: %s", r.raw)
 	}
 
-	// Scopes are validated; the default is control only.
-	want(t, exec(t, s, local("POST", "/api/remote/tokens", `{"label":"x","scopes":["admin"]}`)), 400, "unknown scope")
-	want(t, exec(t, s, local("POST", "/api/remote/tokens", `{"scopes":"control"}`)), 400, "scopes that are not a list")
-	r = exec(t, s, local("POST", "/api/remote/tokens", `{"label":"  Home\tAssistant\u0000  "}`))
+	// Scopes are validated and have to be named: nothing is granted by
+	// default, and a mistyped field is not read as "no scopes given".
+	for what, body := range map[string]string{
+		"unknown scope":                `{"label":"x","scopes":["admin"]}`,
+		"a known and an unknown one":   `{"label":"x","scopes":["library","admin"]}`,
+		"scopes that are not a list":   `{"scopes":"control"}`,
+		"no scopes":                    `{"label":"x"}`,
+		"an empty list":                `{"label":"x","scopes":[]}`,
+		"null scopes":                  `{"label":"x","scopes":null}`,
+		"a mistyped field":             `{"label":"x","scope":["library"]}`,
+		"an unknown field with scopes": `{"label":"x","scopes":["library"],"admin":true}`,
+		"an empty object":              `{}`,
+		"no body":                      ``,
+		"not JSON":                     `scopes=library`,
+		"two documents":                `{"scopes":["library"]}{"scopes":["control"]}`,
+	} {
+		want(t, exec(t, s, local("POST", "/api/remote/tokens", body)), 400, what)
+	}
+	if n := len(exec(t, s, local("GET", "/api/remote/tokens", "")).body["tokens"].([]any)); n != 0 {
+		t.Fatalf("%d tokens after the refused bodies", n)
+	}
+	r = exec(t, s, local("POST", "/api/remote/tokens", `{"label":"  Home\tAssistant\u0000  ","scopes":["control"]}`))
 	want(t, r, 200, "mint")
 	id, token := r.str("id"), r.str("token")
 	if len(token) != len(TokenPrefix)+43 || r.str("label") != "Home Assistant" || r.body["lastSeen"] != nil ||
@@ -298,7 +319,7 @@ func TestTokenLifecycle(t *testing.T) {
 	for i := 1; i < maxTokens; i++ {
 		mintToken(t, s, fmt.Sprintf("t%d", i))
 	}
-	r = exec(t, s, local("POST", "/api/remote/tokens", `{"label":"one too many"}`))
+	r = exec(t, s, local("POST", "/api/remote/tokens", `{"label":"one too many","scopes":["control"]}`))
 	if r.code != 409 || r.str("error") != "too_many_tokens" {
 		t.Fatalf("token cap: %d %s", r.code, r.raw)
 	}
@@ -695,8 +716,12 @@ func outcome(t *testing.T, s *Server, method, target, token string) (code int, e
 	rr := httptest.NewRecorder()
 	func() {
 		defer func() {
-			if recover() != nil {
+			switch v := recover(); v {
+			case nil:
+			case errReached:
 				reached = true
+			default:
+				panic(v) // a real fault, not the fake engine saying it was reached
 			}
 		}()
 		s.ServeHTTP(rr, req)
