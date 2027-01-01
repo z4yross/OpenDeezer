@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"unicode"
@@ -32,8 +33,9 @@ import (
 //
 // While a mix plays, every track of the queue says which lane sent it (the
 // "lane" of the track wire shape), in the queue, the player state, the polled
-// state and the event stream. A device reads there what it reads of that
-// label in GET /api/mixes (deviceBody).
+// state and the event stream. Everybody but the desktop UI reads there what a
+// device reads of that label in GET /api/mixes (guestBody), and the lane such
+// a caller sends with a track is not kept (withoutSentLanes).
 
 // sourceFlowLanes is QueueSource.Kind while the queue plays a saved mix
 // (queue.SourceFlowLanes).
@@ -163,22 +165,28 @@ func (s *Server) handleDeviceMixMode(w http.ResponseWriter, r *http.Request) {
 	s.api.ServeHTTP(w, r)
 }
 
-// laneKey is how a track that says its lane starts to say it in JSON.
-var laneKey = []byte(`"lane":`)
+// What marks a body that may name a Family member: a track that says its
+// lane, and the account of the auth status.
+var (
+	laneKey    = []byte(`"lane":`)
+	accountKey = []byte(`"account":`)
+)
 
-// deviceBody is webapi.Options.BodyFor: the answers and events of the engine
-// API reach a joined device without the name of a Family member in the lane
-// of a track. Everybody else reads them as they are.
-func (s *Server) deviceBody(r *http.Request) func([]byte) []byte {
-	if id, _ := websession.FromContext(r.Context()); id.Role != websession.RoleDevice {
+// guestBody is webapi.Options.BodyFor: the answers and events of the engine
+// API reach everybody but the desktop UI (a joined device, an integration
+// token, whatever role comes later) without the name of a Family member, in
+// the lane of a track and in the account of the auth status. The desktop UI
+// reads them as they are.
+func (s *Server) guestBody(r *http.Request) func([]byte) ([]byte, error) {
+	if id, _ := websession.FromContext(r.Context()); id.Role == websession.RoleHost {
 		return nil
 	}
-	return func(body []byte) []byte {
-		if !bytes.Contains(body, laneKey) {
-			return body
+	return func(body []byte) ([]byte, error) {
+		if !bytes.Contains(body, laneKey) && !bytes.Contains(body, accountKey) {
+			return body, nil
 		}
 		var labels map[string]string
-		if f, ok := s.eng.(webapi.FlowMixes); ok {
+		if f, ok := s.eng.(webapi.FlowMixes); ok && bytes.Contains(body, laneKey) {
 			if all, err := f.Mixes(); err == nil {
 				labels = deviceLaneLabels(all)
 			}
@@ -187,14 +195,10 @@ func (s *Server) deviceBody(r *http.Request) func([]byte) []byte {
 		dec.UseNumber() // numbers go out as they came
 		var v any
 		if err := dec.Decode(&v); err != nil {
-			return []byte("null")
+			return nil, err
 		}
-		relabelLanes(v, labels)
-		out, err := json.Marshal(v)
-		if err != nil {
-			return []byte("null")
-		}
-		return out
+		withoutMemberNames(v, labels)
+		return json.Marshal(v)
 	}
 }
 
@@ -215,26 +219,101 @@ func deviceLaneLabels(all webapi.Mixes) map[string]string {
 	return out
 }
 
-// relabelLanes rewrites the "lane" of every object in v, a decoded JSON
-// value. A label that no saved mix has (the mix was edited or deleted while
-// its tracks stayed queued, or the mixes could not be read) is left out: it
-// may be the name the lane had before.
-func relabelLanes(v any, labels map[string]string) {
+// withoutMemberNames rewrites v, a decoded JSON value, in place:
+//
+//   - the "lane" of every object becomes what labels has for it. A label that
+//     no saved mix has (the mix was edited or deleted while its tracks stayed
+//     queued, or the mixes could not be read) is left out, since it may be the
+//     name the lane had before, and so is a lane that is not a string;
+//   - the name of an "account" (AuthStatus.Account) is the name of the active
+//     Family profile on an account with profiles, and is replaced unless the
+//     account says it has none ("family": false).
+func withoutMemberNames(v any, labels map[string]string) {
 	switch t := v.(type) {
 	case map[string]any:
-		if lane, ok := t["lane"].(string); ok {
-			if shown, ok := labels[lane]; ok {
+		if lane, has := t["lane"]; has {
+			label, _ := lane.(string)
+			if shown, ok := labels[label]; ok && label != "" {
 				t["lane"] = shown
 			} else {
 				delete(t, "lane")
 			}
 		}
+		if account, ok := t["account"].(map[string]any); ok {
+			if _, named := account["name"]; named && account["family"] != false {
+				account["name"] = profileLaneLabel
+			}
+		}
 		for _, child := range t {
-			relabelLanes(child, labels)
+			withoutMemberNames(child, labels)
 		}
 	case []any:
 		for _, child := range t {
-			relabelLanes(child, labels)
+			withoutMemberNames(child, labels)
 		}
 	}
+}
+
+// maxSentBody bounds the request bodies withoutSentLanes reads; the engine
+// API takes no more (a full queue of wire tracks fits easily).
+const maxSentBody = 8 << 20
+
+// withoutSentLanes drops the "lane" of whatever JSON a caller other than the
+// desktop UI sends to the engine API (tracks for the queue, or to play). The
+// engine keeps the lane a client sends back with a queue, and the answer
+// would then say what a label reads like to that caller, which tells a
+// guessed name from any other text. The body is decoded whatever it looks
+// like: the engine's decoder also takes "LANE" and an escaped key for it.
+func (s *Server) withoutSentLanes(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, _ := websession.FromContext(r.Context())
+		if id.Role == websession.RoleHost || r.Body == nil || r.Body == http.NoBody {
+			next.ServeHTTP(w, r)
+			return
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSentBody))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "request body too large or unreadable")
+			return
+		}
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.UseNumber()
+		var v any
+		// What is not JSON goes on as it came: the engine API refuses it.
+		if dec.Decode(&v) == nil && dropLanes(v) {
+			if clean, err := json.Marshal(v); err == nil {
+				body = clean
+			} else {
+				writeError(w, http.StatusBadRequest, "malformed JSON body")
+				return
+			}
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		r.ContentLength = int64(len(body))
+		next.ServeHTTP(w, r)
+	})
+}
+
+// dropLanes removes every "lane" key, whatever its case, from v, a decoded
+// JSON value, and reports whether there was one.
+func dropLanes(v any) bool {
+	found := false
+	switch t := v.(type) {
+	case map[string]any:
+		for key, child := range t {
+			if strings.EqualFold(key, "lane") {
+				delete(t, key)
+				found = true
+			} else if dropLanes(child) {
+				found = true
+			}
+		}
+	case []any:
+		for _, child := range t {
+			if dropLanes(child) {
+				found = true
+			}
+		}
+	}
+	return found
 }

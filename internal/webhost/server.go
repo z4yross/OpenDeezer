@@ -362,7 +362,7 @@ func New(cfg Config) *Server {
 			id, _ := websession.FromContext(r.Context())
 			return id.Role == websession.RoleHost
 		},
-		BodyFor: s.deviceBody,
+		BodyFor: s.guestBody,
 	})
 	s.static = StaticHandler(cfg.Static)
 	mw := s.sessions.Middleware(websession.Options{
@@ -844,7 +844,7 @@ func (s *Server) routes() http.Handler {
 	// same door. The event stream additionally ends with the session that
 	// opened it.
 	mux.Handle("GET /api/events", scoped(s.eventSlots(s.watchSession(s.api))))
-	mux.Handle("/api/", scoped(s.api))
+	mux.Handle("/api/", scoped(s.withoutSentLanes(s.api)))
 	return mux
 }
 

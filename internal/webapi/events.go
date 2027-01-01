@@ -106,7 +106,7 @@ func (h *Handler) handleEvents(w http.ResponseWriter, r *http.Request) {
 	marshal := func(v any) ([]byte, error) {
 		b, err := json.Marshal(v)
 		if err == nil && rewrite != nil {
-			b = rewrite(b)
+			b, err = rewrite(b)
 		}
 		return b, err
 	}
@@ -228,7 +228,10 @@ func (h *Handler) handleState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rewrite := h.rewriteFor(r); rewrite != nil {
-		body = rewrite(body)
+		if body, err = rewrite(body); err != nil {
+			writeError(w, http.StatusInternalServerError, "could not encode response")
+			return
+		}
 	}
 	sum := sha256.Sum256(body)
 	etag := `"` + hex.EncodeToString(sum[:8]) + `"`

@@ -37,10 +37,11 @@ type Options struct {
 	// BodyFor returns what rewrites the JSON a caller is sent (the answer of
 	// a route, GET /api/state and every event of the stream), or nil to send
 	// it as it is. It is asked once per request, and for an event stream the
-	// rewrite runs on every event. The host uses it to keep from some callers
-	// what the engine has no way to leave out (internal/webhost: the lane
-	// labels of a joined device).
-	BodyFor func(r *http.Request) func(body []byte) []byte
+	// rewrite runs on every event. A rewrite that fails is a 500, and an
+	// event that is not sent. The host uses it to keep from some callers what
+	// the engine has no way to leave out (internal/webhost: the names of the
+	// Family members, for everybody but the desktop UI).
+	BodyFor func(r *http.Request) func(body []byte) ([]byte, error)
 	// Logf receives server-side diagnostics (the detail of errors answered with
 	// a generic 500). Arguments are already redacted. Defaults to log.Printf.
 	Logf func(format string, args ...any)
@@ -59,7 +60,7 @@ type Handler struct {
 
 	maxSubs       int
 	connectEvents func(r *http.Request) bool
-	bodyFor       func(r *http.Request) func(body []byte) []byte
+	bodyFor       func(r *http.Request) func(body []byte) ([]byte, error)
 	subMu         sync.Mutex
 	subs          map[chan struct{}]struct{}
 }
@@ -99,17 +100,23 @@ func (h *Handler) handle(pattern string, fn endpoint) {
 			v = map[string]bool{"ok": true}
 		}
 		if rewrite := h.rewriteFor(r); rewrite != nil {
-			if b, err := json.Marshal(v); err == nil {
-				writeBody(w, http.StatusOK, rewrite(b))
+			b, err := json.Marshal(v)
+			if err == nil {
+				b, err = rewrite(b)
+			}
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "could not encode response")
 				return
 			}
+			writeBody(w, http.StatusOK, b)
+			return
 		}
 		writeJSON(w, http.StatusOK, v)
 	})
 }
 
 // rewriteFor is Options.BodyFor for r, nil when the body goes out as it is.
-func (h *Handler) rewriteFor(r *http.Request) func([]byte) []byte {
+func (h *Handler) rewriteFor(r *http.Request) func([]byte) ([]byte, error) {
 	if h.bodyFor == nil {
 		return nil
 	}

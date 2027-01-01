@@ -3,9 +3,12 @@ package webhost
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +20,35 @@ import (
 // sent it, as the engine does (the "lane" of the track wire shape).
 type laneEngine struct {
 	*mixEngine
+	// single is an account without Family profiles.
+	single atomic.Bool
+	sentMu sync.Mutex
+	sent   []string // the tracks the engine was handed, as JSON
+}
+
+func (e *laneEngine) got(tracks json.RawMessage) error {
+	e.sentMu.Lock()
+	e.sent = append(e.sent, string(tracks))
+	e.sentMu.Unlock()
+	return nil
+}
+func (e *laneEngine) lastSent() string {
+	e.sentMu.Lock()
+	defer e.sentMu.Unlock()
+	if len(e.sent) == 0 {
+		return ""
+	}
+	return e.sent[len(e.sent)-1]
+}
+func (e *laneEngine) QueueSet(tracks json.RawMessage, _ int) error { return e.got(tracks) }
+func (e *laneEngine) QueueAdd(req webapi.QueueAddRequest) error    { return e.got(req.Tracks) }
+func (e *laneEngine) Play(req webapi.PlayRequest) error            { return e.got(req.Tracks) }
+
+// The account is the active Family profile's: its name is a member's.
+func (e *laneEngine) AuthStatus() webapi.AuthStatus {
+	return webapi.AuthStatus{LoggedIn: true, Account: map[string]any{
+		"userId": "5559999", "name": "Mercurio", "offer": "Deezer Family", "premium": true, "family": !e.single.Load(),
+	}}
 }
 
 func laneTracks() []map[string]any {
@@ -28,6 +60,7 @@ func laneTracks() []map[string]any {
 		{"id": "5", "name": "Five", "lane": "Guilty pleasures"},
 		{"id": "6", "name": "Six", "lane": "Old Name"}, // a label no saved mix has any more
 		{"id": "7", "name": "Seven"},
+		{"id": "8", "name": "Eight", "lane": []string{"Mercurio"}}, // not a label at all
 	}
 }
 
@@ -50,7 +83,7 @@ func newLaneServer(t *testing.T) (*Server, *laneEngine) {
 	t.Helper()
 	var eng *laneEngine
 	s, _ := newTestServer(t, func(c *Config) {
-		eng = &laneEngine{&mixEngine{fakeEngine: c.Engine.(*fakeEngine), saved: ownerMixes()}}
+		eng = &laneEngine{mixEngine: &mixEngine{fakeEngine: c.Engine.(*fakeEngine), saved: ownerMixes()}}
 		c.Engine = eng
 	})
 	return s, eng
@@ -75,6 +108,7 @@ func namesAMember(t *testing.T, what, raw string) {
 func TestDeviceQueueNeverNamesAFamilyMember(t *testing.T) {
 	s, _ := newLaneServer(t)
 	device := joinDevice(t, s, lanPhone)
+	_, token := mintToken(t, s, "remote", "control")
 
 	queue := []string{`"lane":"Profile"`, `"lane":"Techno"`, `"lane":"Songs Profile likes"`, `"lane":"Guilty pleasures"`, `"name":"Six"`, `"name":"Seven"`}
 	playing := []string{`"lane":"Profile"`, `"name":"One"`, `"durationMs":181500`}
@@ -84,7 +118,7 @@ func TestDeviceQueueNeverNamesAFamilyMember(t *testing.T) {
 	}{
 		{"GET", "/api/queue", "", queue},
 		{"GET", "/api/player", "", playing},
-		{"GET", "/api/state", "", append(append([]string{}, queue...), playing...)},
+		{"GET", "/api/state", "", append(append([]string{`"name":"Profile"`, `"userId":"5559999"`, `"offer":"Deezer Family"`}, queue...), playing...)},
 		{"POST", "/api/player/pause", "", playing},
 		{"POST", "/api/queue/remove", `{"index":3}`, queue},
 		{"POST", "/api/queue/more", "", append([]string{`"added":2`}, queue...)},
@@ -102,8 +136,17 @@ func TestDeviceQueueNeverNamesAFamilyMember(t *testing.T) {
 					t.Errorf("device: %s lacks %s: %s", what, shown, r.raw)
 				}
 			}
-			if n := strings.Count(r.raw, `"lane":`); strings.Contains(r.raw, `"tracks"`) && n < 5 {
+			if n := strings.Count(r.raw, `"lane":`); c.path != "/api/state" && strings.Contains(r.raw, `"tracks"`) && n != 5 {
 				t.Errorf("device: %s has %d lanes, want the five a saved mix has: %s", what, n, r.raw)
+			}
+		}
+		// An integration token is no more the desktop UI than a device is.
+		tok := exec(t, s, call{method: c.method, path: c.path, body: c.body, lan: "192.168.1.70", token: token})
+		want(t, tok, 200, "integration token: "+what)
+		namesAMember(t, "integration token: "+what, tok.raw)
+		for _, shown := range c.shown {
+			if !strings.Contains(tok.raw, shown) {
+				t.Errorf("integration token: %s lacks %s: %s", what, shown, tok.raw)
 			}
 		}
 		full := exec(t, s, local(c.method, c.path, c.body))
@@ -189,12 +232,18 @@ func TestDeviceEventStreamNeverNamesAFamilyMember(t *testing.T) {
 	if !strings.Contains(dev["state"], `"lane":"Profile"`) {
 		t.Errorf("device: the state event lacks the lane: %s", dev["state"])
 	}
+	if !strings.Contains(dev["auth"], `"name":"Profile"`) || !strings.Contains(dev["auth"], `"userId":"5559999"`) {
+		t.Errorf("device: the auth event: %s", dev["auth"])
+	}
 
 	full := events("desktop UI", asLocal)
 	for _, name := range []string{"queue", "state"} {
 		if !strings.Contains(full[name], `"lane":"Mercurio"`) {
 			t.Errorf("desktop UI: the %s event lacks the lane label as it is: %s", name, full[name])
 		}
+	}
+	if !strings.Contains(full["auth"], `"name":"Mercurio"`) {
+		t.Errorf("desktop UI: the auth event lacks the account's name: %s", full["auth"])
 	}
 	if !strings.Contains(full["queue"], `"lane":"Old Name"`) {
 		t.Errorf("desktop UI: the queue event lacks a label: %s", full["queue"])
@@ -242,4 +291,77 @@ func TestDeviceLaneLabels(t *testing.T) {
 			t.Errorf("label %q reads %q, want %q", label, got[label], shown)
 		}
 	}
+}
+
+// The auth status names the account, which is the active Family profile on an
+// account with profiles. Everybody but the desktop UI reads "Profile" there;
+// the name of an account without profiles is its owner's and stays.
+func TestGuestsNeverReadTheActiveProfileName(t *testing.T) {
+	s, eng := newLaneServer(t)
+	device := joinDevice(t, s, lanPhone)
+	_, token := mintToken(t, s, "remote", "control")
+	guests := map[string]call{
+		"device":            phone(lanPhone, device, "GET", "/api/auth/status", ""),
+		"integration token": phone("192.168.1.70", token, "GET", "/api/auth/status", ""),
+	}
+	for who, c := range guests {
+		r := exec(t, s, c)
+		want(t, r, 200, who+": the auth status")
+		namesAMember(t, who+": GET /api/auth/status", r.raw)
+		for _, shown := range []string{`"name":"Profile"`, `"userId":"5559999"`, `"offer":"Deezer Family"`, `"family":true`, `"loggedIn":true`} {
+			if !strings.Contains(r.raw, shown) {
+				t.Errorf("%s: the auth status lacks %s: %s", who, shown, r.raw)
+			}
+		}
+	}
+	full := exec(t, s, local("GET", "/api/auth/status", ""))
+	if !strings.Contains(full.raw, `"name":"Mercurio"`) {
+		t.Errorf("desktop UI: the auth status: %s", full.raw)
+	}
+
+	eng.single.Store(true)
+	for who, c := range guests {
+		if r := exec(t, s, c); !strings.Contains(r.raw, `"name":"Mercurio"`) || !strings.Contains(r.raw, `"family":false`) {
+			t.Errorf("%s: the auth status of an account without profiles: %s", who, r.raw)
+		}
+	}
+}
+
+// The engine keeps the lane a client sends back with a queue. From anybody
+// but the desktop UI it is dropped on the way in: the answer would otherwise
+// tell a guessed name (read back as "Profile") from any other text (left out).
+func TestGuestsCannotSendALane(t *testing.T) {
+	s, eng := newLaneServer(t)
+	device := joinDevice(t, s, lanPhone)
+	_, token := mintToken(t, s, "remote", "control")
+	// The engine's decoder takes the key in any case and escaped.
+	const tracks = `[{"id":"1","name":"One","lane":"Mercurio","durationMs":181500},{"id":"2","LANE":"Techno"},{"id":"3","l\u0061ne":"Old Name"},{"id":"4","Lane":["x"]}]`
+	for _, c := range []struct{ method, path, body string }{
+		{"PUT", "/api/queue", `{"tracks":` + tracks + `,"index":1}`},
+		{"POST", "/api/queue/add", `{"tracks":` + tracks + `}`},
+		{"POST", "/api/player/play", `{"tracks":` + tracks + `,"index":1}`},
+	} {
+		what := c.method + " " + c.path
+		for who, guest := range map[string]call{
+			"device":            phone(lanPhone, device, c.method, c.path, c.body),
+			"integration token": phone("192.168.1.70", token, c.method, c.path, c.body),
+		} {
+			want(t, exec(t, s, guest), 200, who+": "+what)
+			got := eng.lastSent()
+			if low := strings.ToLower(got); strings.Contains(low, "lane") || strings.Contains(low, "mercurio") || strings.Contains(low, "old name") {
+				t.Errorf("%s: %s hands the engine a lane: %s", who, what, got)
+			}
+			for _, kept := range []string{`"id":"1"`, `"name":"One"`, `"durationMs":181500`, `"id":"2"`, `"id":"3"`, `"id":"4"`} {
+				if !strings.Contains(got, kept) {
+					t.Errorf("%s: %s: the engine's tracks lack %s: %s", who, what, kept, got)
+				}
+			}
+		}
+		want(t, exec(t, s, local(c.method, c.path, c.body)), 200, "desktop UI: "+what)
+		if got := eng.lastSent(); !strings.Contains(got, `"lane":"Mercurio"`) || !strings.Contains(got, `"LANE":"Techno"`) {
+			t.Errorf("desktop UI: %s: the engine's tracks: %s", what, got)
+		}
+	}
+	// What is not JSON is still the engine API's to refuse.
+	want(t, exec(t, s, phone(lanPhone, device, "PUT", "/api/queue", `{"tracks":[`)), 400, "device: a broken body")
 }
