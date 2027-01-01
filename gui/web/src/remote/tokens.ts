@@ -3,15 +3,19 @@
  * they run under `node --test` as they are.
  */
 
-export type Scope = 'control' | 'stream';
+export type Scope = 'control' | 'stream' | 'library';
 
 /** What a scope lets an app do, in the words the screen uses. */
 export const scopeNames: Record<Scope, { title: string; note: string }> = {
   control: { title: 'See and control', note: 'See what is playing, play, pause, skip, change the volume and the queue, search' },
   stream: { title: 'Play audio elsewhere', note: 'Fetch the music itself, to play it on a speaker or a cast device' },
+  library: {
+    title: 'Search and browse',
+    note: 'Search, and read your playlists and liked songs, without seeing or changing what is playing. For an app that plays the music itself, such as a DJ app',
+  },
 };
 
-const order: readonly Scope[] = ['control', 'stream'];
+const order: readonly Scope[] = ['control', 'stream', 'library'];
 
 /** The scopes of a connection in plain words, always in the same order. A scope this app does not know is shown as it is. */
 export function scopeWords(scopes: readonly string[] | null | undefined): string[] {
@@ -21,9 +25,10 @@ export function scopeWords(scopes: readonly string[] | null | undefined): string
   return [...known, ...unknown];
 }
 
-/** The scopes to ask for from the two checkboxes. */
-export function pickScopes(control: boolean, stream: boolean): Scope[] {
-  return order.filter((scope) => (scope === 'control' ? control : stream));
+/** The scopes to ask for from the checkboxes. */
+export function pickScopes(control: boolean, stream: boolean, library = false): Scope[] {
+  const picked: Record<Scope, boolean> = { control, stream, library };
+  return order.filter((scope) => picked[scope]);
 }
 
 const loopback = (host: string): boolean => host === 'localhost' || host === '0.0.0.0' || host === '[::1]' || /^127\./.test(host);

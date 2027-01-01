@@ -152,9 +152,10 @@ function CustomForm({ busy, onCreate, onCancel }: { busy: boolean; onCreate: (la
   const [label, setLabel] = useState('');
   const [control, setControl] = useState(true);
   const [stream, setStream] = useState(false);
+  const [library, setLibrary] = useState(false);
   const name = useRef<HTMLInputElement>(null);
   useEffect(() => name.current?.focus(), []);
-  const scopes = pickScopes(control, stream);
+  const scopes = pickScopes(control, stream, library);
   const ready = cleanLabel(label) !== '' && scopes.length > 0;
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -177,6 +178,7 @@ function CustomForm({ busy, onCreate, onCancel }: { busy: boolean; onCreate: (la
         <legend>What it may do</legend>
         <ScopeBox scope="control" on={control} onChange={setControl} />
         <ScopeBox scope="stream" on={stream} onChange={setStream} />
+        <ScopeBox scope="library" on={library} onChange={setLibrary} />
       </fieldset>
       {scopes.length === 0 && <p className="pp-fine">Pick at least one.</p>}
       <div className="actions">

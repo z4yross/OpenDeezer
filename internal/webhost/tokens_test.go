@@ -656,6 +656,25 @@ var apiRoutes = []struct {
 	{"GET", "/api/now-playing", true, true},
 }
 
+// libraryReach is every route the library scope is meant to reach, written
+// out like apiRoutes: read only, the music alone.
+var libraryReach = map[string]bool{
+	"GET /api/session":           true,
+	"GET /api/auth/status":       true,
+	"GET /api/version":           true,
+	"GET /api/search?q=x":        true,
+	"GET /api/charts":            true,
+	"GET /api/album/1":           true,
+	"GET /api/playlist/1":        true,
+	"GET /api/artist/1":          true,
+	"GET /api/artist/1/top":      true,
+	"GET /api/track/1":           true,
+	"GET /api/album/1/header":    true,
+	"GET /api/playlist/1/header": true,
+	"GET /api/library/tracks":    true,
+	"GET /api/library/playlists": true,
+}
+
 // outcome sends one request from the LAN and reports what became of it. The
 // fake engine panics on every method it does not implement, so a panic means
 // the request got past every gate, which is what "reached" says.
@@ -707,6 +726,8 @@ func TestTokenScopesRouteByRoute(t *testing.T) {
 	_, control := mintToken(t, s, "control", ScopeControl)
 	_, stream := mintToken(t, s, "stream", ScopeStream)
 	_, both := mintToken(t, s, "both", ScopeStream, ScopeControl)
+	_, library := mintToken(t, s, "library", ScopeLibrary)
+	_, source := mintToken(t, s, "source", ScopeLibrary, ScopeStream)
 
 	// A signed URL for track 1, minted by the stream token.
 	r := exec(t, s, phone(lanPhone, stream, "POST", "/api/stream-url", `{"trackId":"1"}`))
@@ -730,6 +751,12 @@ func TestTokenScopesRouteByRoute(t *testing.T) {
 		check("control token", rt.method, rt.path, control, rt.control)
 		check("stream token", rt.method, rt.path, stream, rt.stream)
 		check("control+stream token", rt.method, rt.path, both, rt.control || rt.stream)
+		lib := libraryReach[rt.method+" "+rt.path]
+		check("library token", rt.method, rt.path, library, lib)
+		check("library+stream token", rt.method, rt.path, source, lib || rt.stream)
+		if lib && (rt.method != "GET" || !rt.control) {
+			t.Errorf("library scope lists %s %s: it is read only and never wider than control", rt.method, rt.path)
+		}
 
 		// A signature adds exactly one thing: GET/HEAD of its own track. On
 		// every other route it changes nothing about an anonymous request.
@@ -760,7 +787,15 @@ func TestTokenScopesRouteByRoute(t *testing.T) {
 
 	// Every route a scope lists is in the table above, so nothing can be
 	// opened to tokens without this test saying what it is.
-	for _, m := range []*websession.Matcher{controlRoutes, streamScopeRoutes} {
+	for key := range libraryReach {
+		if !seen[key] {
+			t.Errorf("libraryReach names %s, which is not in apiRoutes", key)
+		}
+	}
+	if got := libraryRoutes.Len(); got != len(libraryReach) {
+		t.Errorf("the library scope lists %d routes, libraryReach %d", got, len(libraryReach))
+	}
+	for _, m := range []*websession.Matcher{controlRoutes, streamScopeRoutes, libraryRoutes} {
 		n := 0
 		for _, rt := range apiRoutes {
 			path, _, _ := strings.Cut(rt.path, "?")
@@ -942,4 +977,108 @@ func TestTokenEventStream(t *testing.T) {
 		}
 	}
 	want(t, exec(t, s, phone(lanPhone, "", "GET", "/api/events?ticket="+pending, "")), 401, "ticket of a revoked token")
+}
+
+// A program on the same computer that uses this player as its source of music
+// (a DJ app) holds a library+stream token: it browses and fetches audio over
+// loopback, without the client header, and reaches nothing of the player.
+func TestLibraryTokenIsASourceAndNothingElse(t *testing.T) {
+	s, eng := newStreamServer(t, func(_ *Config, e *streamEngine) {
+		e.lists = map[string]any{
+			"album/302127": map[string]any{"tracks": []any{map[string]any{"id": "3135556", "name": "Harder, Better, Faster, Stronger"}}},
+			"library":      map[string]any{"playlists": []any{map[string]any{"id": "908622995", "name": "Set"}}},
+		}
+	})
+	body := `{"label":"DJ app","scopes":["stream","library"]}`
+	r := exec(t, s, local("POST", "/api/remote/tokens", body))
+	want(t, r, 200, "mint a library+stream token")
+	if fmt.Sprint(r.body["scopes"]) != "[library stream]" {
+		t.Fatalf("scopes: %s", r.raw)
+	}
+	token := r.str("token")
+
+	r = exec(t, s, call{method: "GET", path: "/api/session", token: token})
+	want(t, r, 200, "whoami over loopback")
+	if r.body["role"] != "integration" || r.body["local"] != false || fmt.Sprint(r.body["scopes"]) != "[library stream]" {
+		t.Fatalf("whoami: %s", r.raw)
+	}
+	r = exec(t, s, call{method: "GET", path: "/api/album/302127", token: token})
+	want(t, r, 200, "album tracks")
+	if !strings.Contains(r.raw, `"3135556"`) {
+		t.Fatalf("album tracks: %s", r.raw)
+	}
+	r = exec(t, s, call{method: "GET", path: "/api/library/playlists", token: token})
+	want(t, r, 200, "the account's playlists")
+	if !strings.Contains(r.raw, `"908622995"`) {
+		t.Fatalf("playlists: %s", r.raw)
+	}
+	want(t, exec(t, s, call{method: "GET", path: "/api/auth/status", token: token}), 200, "auth status")
+
+	rr := fetch(s, "GET", "/api/stream/3135556?q=mp3_320", "", withToken(token, "Range", "bytes=0-99"))
+	if rr.Code != 206 || rr.Body.Len() != 100 || rr.Header().Get("X-OpenDeezer-Format") != "MP3_320" {
+		t.Fatalf("ranged stream over loopback: %d, %d bytes, format %q", rr.Code, rr.Body.Len(), rr.Header().Get("X-OpenDeezer-Format"))
+	}
+
+	// Nothing of the player, nothing that writes, nothing of the host's.
+	for _, rt := range []struct{ method, path, body string }{
+		{"GET", "/api/player", ""},
+		{"GET", "/api/queue", ""},
+		{"GET", "/api/state", ""},
+		{"GET", "/api/now-playing", ""}, // the one the stream scope adds
+		{"GET", "/api/settings", ""},
+		{"POST", "/api/sse-ticket", ""},
+		{"POST", "/api/player/play", `{"trackId":"3135556"}`},
+		{"POST", "/api/player/pause", ""},
+		{"POST", "/api/player/volume", `{"volume":1}`},
+		{"PUT", "/api/queue", `{"tracks":[]}`},
+		{"POST", "/api/queue/add", `{"trackId":"3135556"}`},
+		{"PUT", "/api/library/tracks/3135556", ""},
+		{"DELETE", "/api/library/tracks/3135556", ""},
+		{"POST", "/api/playlists", `{"title":"x"}`},
+		{"PUT", "/api/playlists/1/tracks/3135556", ""},
+		{"PATCH", "/api/settings", `{"quality":2}`},
+		{"POST", "/api/auth/login", `{"arl":"x"}`},
+		{"POST", "/api/auth/logout", ""},
+		{"GET", "/api/history", ""},
+		{"POST", "/api/downloads/track/3135556", ""},
+		{"GET", "/api/remote/tokens", ""},
+		{"POST", "/api/remote/tokens", `{"scopes":["control"]}`},
+	} {
+		r := exec(t, s, call{method: rt.method, path: rt.path, body: rt.body, token: token})
+		if rt.path == "/api/now-playing" {
+			want(t, r, 200, "now-playing with the stream scope")
+			continue
+		}
+		if r.code != 403 || r.str("error") != "forbidden_scope" {
+			t.Errorf("%s %s: %d %s, want 403 forbidden_scope", rt.method, rt.path, r.code, r.raw)
+		}
+	}
+
+	// The library scope alone fetches no audio and signs no URL.
+	_, library := mintToken(t, s, "browse only", ScopeLibrary)
+	if rr := fetch(s, "GET", "/api/stream/3135556", "", withToken(library)); rr.Code != 403 {
+		t.Fatalf("stream with the library scope alone: %d", rr.Code)
+	}
+	r = exec(t, s, call{method: "POST", path: "/api/stream-url", body: `{"trackId":"3135556"}`, token: library})
+	if r.code != 403 || r.str("error") != "forbidden_scope" {
+		t.Fatalf("stream-url with the library scope alone: %d %s", r.code, r.raw)
+	}
+	r = exec(t, s, call{method: "GET", path: "/api/now-playing", token: library})
+	if r.code != 403 || r.str("error") != "forbidden_scope" {
+		t.Fatalf("now-playing with the library scope alone: %d %s", r.code, r.raw)
+	}
+
+	// Signed out of Deezer: the token is still good, the engine says so.
+	eng.loggedOut = true
+	r = exec(t, s, call{method: "GET", path: "/api/album/1", token: token})
+	if r.code != 401 || r.str("error") != "not logged in" {
+		t.Fatalf("album while signed out: %d %s", r.code, r.raw)
+	}
+	r = exec(t, s, call{method: "GET", path: "/api/auth/status", token: token})
+	if r.code != 200 || r.body["loggedIn"] != false {
+		t.Fatalf("auth status while signed out: %d %s", r.code, r.raw)
+	}
+	if rr := fetch(s, "GET", "/api/stream/99", "", withToken(token)); rr.Code != 401 {
+		t.Fatalf("stream while signed out: %d", rr.Code)
+	}
 }

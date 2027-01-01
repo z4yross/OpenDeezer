@@ -42,8 +42,13 @@ const (
 
 	// ScopeControl reads the player state and controls playback and the queue,
 	// searches and reads the library. ScopeStream fetches audio.
+	// ScopeLibrary only reads: it searches the catalogue and reads the
+	// account's playlists and liked tracks. It sees nothing of the player and
+	// changes nothing. With ScopeStream it is what another player (a DJ app)
+	// needs to use this one as its source of music.
 	ScopeControl = "control"
 	ScopeStream  = "stream"
+	ScopeLibrary = "library"
 	// scopeSignedURL is the grant of a signed stream URL: one track's audio.
 	// It is never stored in a token.
 	scopeSignedURL = "signed-url"
@@ -186,7 +191,7 @@ func cleanScopes(in []string) ([]string, error) {
 	set := map[string]bool{}
 	for _, s := range in {
 		switch s {
-		case ScopeControl, ScopeStream:
+		case ScopeControl, ScopeStream, ScopeLibrary:
 			set[s] = true
 		default:
 			return nil, badRequest("unknown scope")
@@ -701,6 +706,27 @@ var (
 		"POST /api/stream-url",
 		"GET /api/track/{id}",
 	)
+	// libraryRoutes is read only, and about the music alone: nothing here
+	// shows or moves the player, the queue or the settings, and nothing
+	// writes. Every route is also one ScopeControl reaches.
+	libraryRoutes = websession.NewMatcher(
+		"GET /api/session",
+		"GET /api/auth/status",
+		"GET /api/version",
+		// search and browse
+		"GET /api/search",
+		"GET /api/charts",
+		"GET /api/album/{id}",
+		"GET /api/playlist/{id}",
+		"GET /api/artist/{id}",
+		"GET /api/artist/{id}/top",
+		"GET /api/track/{id}",
+		"GET /api/album/{id}/header",
+		"GET /api/playlist/{id}/header",
+		// the account's liked tracks and playlists
+		"GET /api/library/tracks",
+		"GET /api/library/playlists",
+	)
 	// streamRoutes is the audio endpoint (GET and HEAD): the one route a
 	// signed URL opens, and one whose responses outlive the LAN deadlines.
 	streamRoutes = websession.NewMatcher("GET /api/stream/{id}")
@@ -764,6 +790,10 @@ func tokenAllowed(id websession.Identity, r *http.Request) bool {
 			}
 		case ScopeStream:
 			if streamScopeRoutes.MatchRequest(r) {
+				return true
+			}
+		case ScopeLibrary:
+			if libraryRoutes.MatchRequest(r) {
 				return true
 			}
 		case scopeSignedURL:

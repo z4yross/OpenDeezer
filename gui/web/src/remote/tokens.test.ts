@@ -6,6 +6,7 @@ test('scopeWords: plain words in a fixed order', () => {
   assert.deepEqual(scopeWords(['stream', 'control']), ['See and control', 'Play audio elsewhere']);
   assert.deepEqual(scopeWords(['control']), ['See and control']);
   assert.deepEqual(scopeWords(['stream']), ['Play audio elsewhere']);
+  assert.deepEqual(scopeWords(['library', 'stream']), ['Play audio elsewhere', 'Search and browse']);
 });
 
 test('scopeWords: nothing, and a scope this app does not know', () => {
@@ -19,6 +20,9 @@ test('pickScopes: the two checkboxes', () => {
   assert.deepEqual(pickScopes(true, false), ['control']);
   assert.deepEqual(pickScopes(false, true), ['stream']);
   assert.deepEqual(pickScopes(false, false), []);
+  assert.deepEqual(pickScopes(false, true, true), ['stream', 'library']);
+  assert.deepEqual(pickScopes(true, true, true), ['control', 'stream', 'library']);
+  assert.deepEqual(pickScopes(false, false, true), ['library']);
 });
 
 test('lanAddress: address and port of the LAN URL', () => {
