@@ -43,7 +43,7 @@ const loginBackdrop: BackdropContent = {
 };
 
 /** Screens of the computer's own window. A joined device has no use for them: the engine refuses what they ask for. */
-const computerOnly = ['history', 'downloads', 'remote', 'tuned-out', 'mixes'];
+const computerOnly = ['history', 'downloads', 'remote', 'tuned-out'];
 
 /** The Remote screen, also under the address it had as "Phone & party". */
 const isRemoteRoute = (route: Route): boolean => route.segments[0] === 'remote' || route.segments[0] === 'party';

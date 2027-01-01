@@ -219,7 +219,8 @@ export function laneLine(l: ApiMixLane, profiles: ApiMixProfile[]): string {
 
 /** The line under a saved mix: its lanes, that it plays Comfy, and that it does not learn. */
 export function mixLine(m: ApiMix): string {
-  let line = m.lanes.map((l) => l.label).join(' · ');
+  // A joined device gets no label where it would name a Family member: such a lane is just a profile.
+  let line = m.lanes.map((l) => l.label || (l.kind === 'profile' ? 'Profile' : '')).filter(Boolean).join(' · ');
   if (mixMode(m) === 'comfy') line += ' · Comfy';
   return m.learn ? line : `${line} · not learned from`;
 }

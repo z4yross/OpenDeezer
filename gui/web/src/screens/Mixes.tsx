@@ -2,7 +2,8 @@
  * Mixes: the listener's own varied Flows. A mix plays lanes in turns (their
  * own Flow, the Flow of a Family profile, radios from artists they pick), and
  * the engine keeps it going like Flow. `/mixes` lists them, `/mixes/new` and
- * `/mixes/<id>` edit one. The computer's only: a joined device never gets here.
+ * `/mixes/<id>` edit one. A joined device gets the list only, to start a mix: making, editing and deleting one,
+ * the Family profiles and private mode are the computer's, and the engine refuses them to a device.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, isAbort } from '../api/client';
@@ -40,16 +41,20 @@ import { startMix } from '../components/shell';
 import { Empty, ErrorState, Loading } from '../components/states';
 import { Link, goBack, navigate } from '../router';
 import { mixes, useMixes } from '../state/mixes';
+import { useIsDevice } from '../state/session';
 import '../styles/blocklist.css';
 
 export function Mixes({ id, fromSuggestion = false }: { id?: string; fromSuggestion?: boolean }) {
   const status = useMixes((s) => s.status);
   const error = useMixes((s) => s.error);
+  const device = useIsDevice();
   useEffect(() => {
     mixes.ensure();
   }, []);
   if (status === 'error') return <ErrorState message={error || 'The mixes could not be loaded.'} onRetry={mixes.reload} />;
-  if (status !== 'ready') return <Loading label="Loading your mixes" rows={4} />;
+  if (status !== 'ready') return <Loading label={device ? 'Loading the mixes' : 'Loading your mixes'} rows={4} />;
+  // The editor is the computer's: `/mixes/new` or `/mixes/<id>` on a joined device shows the list.
+  if (device) return <DeviceMixList />;
   if (id) return <MixEditor key={id} id={id === 'new' ? '' : id} fromSuggestion={fromSuggestion} />;
   return <MixList />;
 }
@@ -70,7 +75,7 @@ function PrivateSetting() {
   );
 }
 
-function MixRow({ mix, suggested }: { mix: ApiMix; suggested?: boolean }) {
+function MixRow({ mix, suggested, playOnly }: { mix: ApiMix; suggested?: boolean; playOnly?: boolean }) {
   const [busy, setBusy] = useState(false);
   const keep = async (play: boolean) => {
     setBusy(true);
@@ -104,9 +109,11 @@ function MixRow({ mix, suggested }: { mix: ApiMix; suggested?: boolean }) {
             <Icon name="play" size={16} />
             Play
           </button>
-          <Link className="pill" to={`/mixes/${encodeURIComponent(mix.id)}`}>
-            Edit
-          </Link>
+          {!playOnly && (
+            <Link className="pill" to={`/mixes/${encodeURIComponent(mix.id)}`}>
+              Edit
+            </Link>
+          )}
         </>
       )}
     </li>
@@ -146,6 +153,33 @@ function MixList() {
           <ul className="tuned-list">
             {saved.map((m) => (
               <MixRow key={m.id} mix={m} />
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** The list on a joined device: the mixes saved on the computer, to start one. */
+function DeviceMixList() {
+  const saved = useMixes((s) => s.data.mixes) ?? [];
+  return (
+    <div className="tuned-screen mixes-screen">
+      <div className="tuned-top">
+        <h1>Mixes</h1>
+      </div>
+      <p className="tuned-lead">
+        The Flow mixes saved on the computer. Start one here; while it plays, Flow has the switch between Comfy and Discover. Mixes are made and
+        changed on the computer.
+      </p>
+      <section className="tuned-group" aria-label="Mixes">
+        {saved.length === 0 ? (
+          <Empty title="No mixes yet">Mixes are made on the computer.</Empty>
+        ) : (
+          <ul className="tuned-list">
+            {saved.map((m) => (
+              <MixRow key={m.id} mix={m} playOnly />
             ))}
           </ul>
         )}

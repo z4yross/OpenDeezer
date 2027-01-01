@@ -273,6 +273,31 @@ func (s *Store) Update(id string, m Mix) (Mix, error) {
 	return cloneMix(m), nil
 }
 
+// SetMode changes the mode of the mix with that id and nothing else. before
+// is the mode it had.
+func (s *Store) SetMode(id string, mode Mode) (saved Mix, before Mode, err error) {
+	mode, ok := ParseMode(string(mode))
+	if !ok {
+		return Mix{}, "", fmt.Errorf("%w: mode is comfy or discover", ErrInvalid)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.find(id)
+	if i < 0 {
+		return Mix{}, "", ErrNotFound
+	}
+	next := cloneMixes(s.st.Mixes)
+	before = next[i].EffectiveMode()
+	if before == mode {
+		return cloneMix(next[i]), before, nil
+	}
+	next[i].Mode, next[i].UpdatedAt = mode.stored(), s.now().UTC()
+	if err := s.commit(func(st *fileState) { st.Mixes = next }); err != nil {
+		return Mix{}, "", err
+	}
+	return cloneMix(next[i]), before, nil
+}
+
 // Delete removes the mix with that id.
 func (s *Store) Delete(id string) error {
 	s.mu.Lock()

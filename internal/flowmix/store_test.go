@@ -76,6 +76,51 @@ func TestStoreCRUDPersists(t *testing.T) {
 	}
 }
 
+func TestStoreSetModeChangesOnlyTheMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "flowmixes-42.json")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.Create(validMix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := s.Version()
+	saved, before, err := s.SetMode(m.ID, ModeComfy)
+	if err != nil || before != ModeDiscover || saved.EffectiveMode() != ModeComfy {
+		t.Fatalf("set comfy: %+v before %q err %v", saved, before, err)
+	}
+	if saved.Name != m.Name || saved.Learn != m.Learn || len(saved.Lanes) != len(m.Lanes) || !saved.CreatedAt.Equal(m.CreatedAt) {
+		t.Fatalf("more than the mode changed: %+v, was %+v", saved, m)
+	}
+	if s.Version() == v {
+		t.Fatal("version did not change")
+	}
+	// The same mode again saves nothing.
+	v = s.Version()
+	if _, before, err := s.SetMode(m.ID, ModeComfy); err != nil || before != ModeComfy || s.Version() != v {
+		t.Fatalf("same mode: before %q err %v version moved %v", before, err, s.Version() != v)
+	}
+	if _, _, err := s.SetMode(m.ID, "loud"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown mode: %v", err)
+	}
+	if _, _, err := s.SetMode("nope", ModeComfy); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown mix: %v", err)
+	}
+	// It is on disk.
+	again, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := again.Get(m.ID); !ok || got.EffectiveMode() != ModeComfy || len(got.Lanes) != len(m.Lanes) {
+		t.Fatalf("reopened: %+v", got)
+	}
+	if back, before, err := s.SetMode(m.ID, ModeDiscover); err != nil || before != ModeComfy || back.Mode != "" {
+		t.Fatalf("back to discover: %+v before %q err %v", back, before, err)
+	}
+}
+
 func TestValidateRejects(t *testing.T) {
 	cases := map[string]Mix{
 		"no name":        {Lanes: []Lane{{Kind: KindFlow}}},

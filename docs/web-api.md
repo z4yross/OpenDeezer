@@ -996,19 +996,51 @@ A mix is a saved, named Flow made of **lanes** that play interleaved as one
 endless queue. Mixes are OpenDeezer's own: they are stored on this computer,
 per Deezer user (`<config dir>/flowmixes-<user id>.json`, written
 atomically), and nothing is written to the Deezer account. The routes are for
-the desktop UI only: a joined device and an integration token get `403`, and
+the desktop UI: an integration token gets `403` on all of them, a joined
+device on all but the two described under "From a joined device" below, and
 an engine without the feature answers `501`. Every route needs a session.
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| GET | `/api/mixes` | | `Mixes` |
+| GET | `/api/mixes` | | `Mixes` (reduced for a joined device) |
 | POST | `/api/mixes` | `Mix` (no `id`) | the saved `Mix` |
 | PUT | `/api/mixes/{id}` | `Mix` | the saved `Mix` |
+| PUT | `/api/mixes/{id}/mode` | `{"mode":"comfy"\|"discover"}` | `{"id":"…","mode":"…"}` |
 | DELETE | `/api/mixes/{id}` | | `{"ok":true}` |
 | PATCH | `/api/mixes/profiles/{id}` | `{"label":"…","hidden":bool}` (at least one) | `Mixes` |
 
 Play one with `POST /api/player/play {"mixId":"…"}`: the queue's source is
 then `{"kind":"flow_lanes","id":"<mix id>"}`.
+
+`PUT /api/mixes/{id}/mode` changes the mode of a saved mix and nothing else
+of it (any other field of the body is ignored); `400` for another mode, `404`
+for an unknown mix. A mix that plays is refilled in the new mode, as after a
+`PUT /api/mixes/{id}` that changed it.
+
+**From a joined device.** A device that joined with the link (a phone used as
+a remote, a party guest) gets playback control over the mixes and no more:
+
+- `GET /api/mixes` answers with the saved mixes reduced to what picking one
+  needs: `id`, `name`, `mode`, `learn` and, per lane, `id`, `kind`, `label`
+  and `weight`. `profileId`, the seed `artists` and `tracks` and the dates are
+  left out (and labels are cleared of profile names, below); `profiles` is `[]`, `suggestion` and `import` are `null`, and
+  `playing` carries `mixId` and `mode` with `lanes: []` (no lane diagnostics).
+- `POST /api/player/play {"mixId":"…"}` starts one, like any other source.
+- `PUT /api/mixes/{id}/mode` is allowed for the mix the queue plays (the
+  queue's source is `flow_lanes` with that id); for any other mix, or while no
+  mix plays, it is `409 {"error":"mix_not_playing"}`. This is not a lock on
+  the other mixes: a device can start any saved mix and then set its mode, so
+  it can change the mode of every mix. The condition only keeps the switch on
+  what is being heard.
+- No Family member's name is sent. A profile lane's label is sent only when it
+  is the style label the owner wrote for that profile; otherwise (the label is
+  the profile's name, which is what the editor and the suggested mix use until
+  a style is written, or anything else) the device gets `"Profile"`. A profile
+  name that appears as a word in another lane's label or in the name of a mix
+  is replaced with `Profile` as well.
+- Creating, editing (name, lanes, weights, learn) and deleting a mix and the
+  profile labels are `403 forbidden_for_devices`, as are private mode and the
+  Spotify import.
 
 ```jsonc
 Mix {
@@ -1682,12 +1714,13 @@ walks every registered route and checks both columns.
 | Allowed: transport | every `POST /api/player/*` (play, pause, resume, toggle, stop, next, prev, seek, volume, shuffle, repeat, sleep), `DELETE /api/player/sleep` |
 | Allowed: queue | `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more` |
 | Allowed: search and browse | `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/podcasts/popular`, `latest`, `progress`, `marks`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`, `/api/tracks/{id}/album-facts` |
+| Allowed: saved mixes | `GET /api/mixes` (reduced: names, modes and lane labels; no profiles, seeds, suggestion or import), `PUT /api/mixes/{id}/mode` for the mix that plays (`409 mix_not_playing` otherwise; a device can start any mix, so this reaches the mode of every mix); see "Varied Flow (mixes)" |
 | Allowed: library | `GET /api/library/tracks`, `track-ids`, `playlists`, `podcasts`; like and unlike (`PUT`/`DELETE /api/library/tracks/{id}`); follow and unfollow a show (`PUT`/`DELETE /api/library/podcasts/{id}`); add a track to a playlist (`PUT /api/playlists/{id}/tracks/{trackId}`) |
 | Allowed: play on this phone | `GET`/`HEAD /api/stream/{trackId}`, `POST /api/stream-url` |
 | Denied: account | `POST /api/auth/login`, `logout`, the sign-in window (`/api/auth/web-login`), Family profiles (`/api/auth/profiles`, `/api/auth/profile`) |
 | Denied: settings | `PATCH /api/settings` (quality, download folder, audio device, ...), `GET`/`PATCH /api/eq`, `GET /api/audio/devices` |
 | Denied: the computer | every `POST /api/downloads/*`, `GET /api/history`, `/api/history/stats` (the owner's listening log), `GET /api/update` |
-| Denied: lasting library changes | create, rename, delete a playlist (`POST /api/playlists`, `PATCH`/`DELETE /api/playlists/{id}`), remove a track from one (`DELETE /api/playlists/{id}/tracks/{trackId}`), the "not for me" list (`/api/blocklist`, every method), the versions preferences (`/api/versions`, `GET /api/tracks/{id}/versions`), marking a podcast episode played or unplayed (`PUT`/`DELETE /api/podcasts/episodes/{id}/played`) |
+| Denied: lasting library changes | create, rename, delete a playlist (`POST /api/playlists`, `PATCH`/`DELETE /api/playlists/{id}`), remove a track from one (`DELETE /api/playlists/{id}/tracks/{trackId}`), the "not for me" list (`/api/blocklist`, every method), the versions preferences (`/api/versions`, `GET /api/tracks/{id}/versions`), making, editing or deleting a saved mix and the profile labels (`POST /api/mixes`, `PUT`/`DELETE /api/mixes/{id}`, `PATCH /api/mixes/profiles/{id}`), private mode and the Spotify import (`/api/private`, `/api/spotify/import`), marking a podcast episode played or unplayed (`PUT`/`DELETE /api/podcasts/episodes/{id}/played`) |
 | Denied: the door | everything under `/api/remote`: the link (its key), switching it on or off, a new link, the device list, LAN access, integration tokens |
 
 The borderline choices: likes, podcast follows and playlist additions are
@@ -1695,7 +1728,9 @@ allowed because they are part of using the music and each is undone with one
 tap; deleting or renaming playlists, removing tracks from them and editing
 the "not for me" list are refused because a guest could lose the owner
 something that cannot be brought back, or change what Flow plays from then
-on. Nothing a device can read contains the ARL or another account secret:
+on. Saved mixes follow the same line: a device starts one and flips the
+playing one between Comfy and Discover (one tap undoes it, and it changes
+what plays now), but does not make, edit or delete one. Nothing a device can read contains the ARL or another account secret:
 `GET /api/auth/status` carries the account's name and plan, as it does for a
 `control` token.
 

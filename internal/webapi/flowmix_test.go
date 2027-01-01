@@ -21,6 +21,7 @@ func getHTML(t *testing.T, h http.Handler, path string) (int, string) {
 type mixEngine struct {
 	*fakeEngine
 	created  []Mix
+	modes    []string
 	private  bool
 	callback []string
 	cbErr    error
@@ -34,6 +35,10 @@ func (m *mixEngine) MixCreate(x Mix) (Mix, error) {
 }
 func (m *mixEngine) MixUpdate(id string, x Mix) (Mix, error) { x.ID = id; return x, nil }
 func (m *mixEngine) MixDelete(string) error                  { return nil }
+func (m *mixEngine) MixSetMode(id, mode string) (Mix, error) {
+	m.modes = append(m.modes, id+"="+mode)
+	return Mix{ID: id, Name: "x", Mode: mode, Lanes: []MixLane{{Kind: "profile", ProfileID: "5"}}}, nil
+}
 func (m *mixEngine) MixProfileSet(string, MixProfilePatch) (Mixes, error) {
 	return Mixes{}, nil
 }
@@ -100,6 +105,30 @@ func TestMixRoutes(t *testing.T) {
 		if code, _, raw := doWith(t, plain, r[0], r[1], "", nil); code != 501 {
 			t.Errorf("%s %s without the feature: %d %s", r[0], r[1], code, raw)
 		}
+	}
+}
+
+// The mode route changes the mode and answers with the id and the mode only.
+func TestMixModeRoute(t *testing.T) {
+	m := &mixEngine{fakeEngine: &fakeEngine{}}
+	h := New(m, Options{})
+	code, _, raw := doWith(t, h, "PUT", "/api/mixes/m1/mode", `{"mode":"comfy"}`, nil)
+	if code != 200 || strings.TrimSpace(raw) != `{"id":"m1","mode":"comfy"}` || len(m.modes) != 1 || m.modes[0] != "m1=comfy" {
+		t.Fatalf("set mode: %d %q %v", code, raw, m.modes)
+	}
+	for _, body := range []string{`{}`, `{"mode":""}`, `{"mode":"loud"}`, `{"mode":"Comfy"}`, `nope`} {
+		if code, _, raw := doWith(t, h, "PUT", "/api/mixes/m1/mode", body, nil); code != 400 {
+			t.Errorf("mode %s: %d %s, want 400", body, code, raw)
+		}
+	}
+	if code, _, raw := doWith(t, h, "PUT", "/api/mixes/..%2Fm1/mode", `{"mode":"comfy"}`, nil); code != 400 {
+		t.Errorf("bad id: %d %s, want 400", code, raw)
+	}
+	if len(m.modes) != 1 {
+		t.Fatalf("a bad request reached the engine: %v", m.modes)
+	}
+	if code, _, raw := doWith(t, New(&fakeEngine{}, Options{}), "PUT", "/api/mixes/m1/mode", `{"mode":"comfy"}`, nil); code != 501 {
+		t.Errorf("without the feature: %d %s", code, raw)
 	}
 }
 
