@@ -35,7 +35,7 @@ type fakeEngine struct {
 	searches int
 }
 
-func newFakeEngine() *fakeEngine { return &fakeEngine{idx: -1} }
+func newFakeEngine() *fakeEngine { return &fakeEngine{Engine: reachedEngine{}, idx: -1} }
 
 func (f *fakeEngine) AuthStatus() webapi.AuthStatus { return webapi.AuthStatus{} }
 

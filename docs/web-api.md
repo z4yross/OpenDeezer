@@ -89,9 +89,17 @@ request, on both listeners:
   shared one.
 - **Integration tokens are scoped, not hosts.** A token never expires and
   survives restarts, so it is scoped: `control` drives
-  the player and reads the library, `stream` fetches audio, and neither can
+  the player and reads the library, `stream` fetches audio, `library` only
+  searches and reads the library (no player, no queue, no writes), and none can
   sign the Deezer account in or out, change the stored settings, start
   downloads, manage the join link or the devices, or mint, list or revoke tokens.
+  A scope limits what the token grants. It is enforced for every caller
+  that presents the token, and it is what stands between a LAN caller and
+  the rest of the API. It does not contain a program running on the
+  owner's own computer: there, any program that sends the client header
+  over loopback is the desktop UI (first row of the table above), token or
+  no token, so on the same machine a scope holds only for an app that
+  sticks to its token.
   `control` is still real control of what the owner hears: it starts and
   stops playback, replaces the queue, and sets the volume, shuffle, repeat
   and the sleep timer (`POST /api/player/volume`, `shuffle`, `repeat`,
@@ -1805,13 +1813,14 @@ stream URL.
 ### Integration tokens
 
 A long-lived credential for a program acting for the owner, such as a Home
-Assistant integration. Managed by the desktop UI only (the implicit local
+Assistant integration. A program that plays the music itself (a DJ app) takes
+`library` and `stream`: see [integrations/dj-apps.md](integrations/dj-apps.md). Managed by the desktop UI only (the implicit local
 host): a joined device gets `403 forbidden_for_devices`, a token `403 forbidden_scope`.
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | GET | `/api/remote/tokens` | | `{"tokens":[Token]}` |
-| POST | `/api/remote/tokens` | `{"label":"Home Assistant","scopes":["control","stream"]}` (both optional) | `Token` plus `"token":"odt_..."`; `400` unknown scope, `409 too_many_tokens` (16) |
+| POST | `/api/remote/tokens` | `{"label":"Home Assistant","scopes":["control","stream"]}` (`label` optional; `scopes` required, at least one of `control`, `stream`, `library`) | `Token` plus `"token":"odt_..."`; `400` missing, empty or unknown scope, unknown field or no body, `409 too_many_tokens` (16) |
 | DELETE | `/api/remote/tokens/{id}` | | `{"ok":true}`; `404 no_such_token` |
 
 ```jsonc
@@ -1823,7 +1832,9 @@ Token {"id":"9f2c41d07ab35e18","label":"Home Assistant","scopes":["control","str
 - **The secret** is `odt_` followed by 43 base64url characters (256 random
   bits). It is in the answer to `POST` and nowhere else, ever: the file keeps
   its SHA-256. `label` is cleaned like a device label (40 characters).
-  `scopes` defaults to `["control"]`.
+  `scopes` has no default: a body without it, with an empty list, or with a
+  field the route does not know (a mistyped `scope`) is `400`, so a token
+  never gets more than was asked for by name.
 - **Sending it.** `X-OpenDeezer-Session: odt_...` (or
   `Authorization: Bearer odt_...`), over the LAN or loopback. No
   `X-OpenDeezer-Client` header is needed. An unknown or revoked token is
@@ -1851,7 +1862,8 @@ Token {"id":"9f2c41d07ab35e18","label":"Home Assistant","scopes":["control","str
 | --- | --- |
 | `control` | `GET /api/session`, `POST /api/sse-ticket`, `GET /api/events`, `GET /api/state`, `/api/player`, `/api/queue`, `/api/now-playing`, `/api/auth/status`, `/api/settings`, `/api/version`, `/api/ambient`; `PATCH /api/ambient`; every `POST /api/player/*` and `DELETE /api/player/sleep`; `PUT`/`DELETE /api/queue`, `POST /api/queue/add`, `remove`, `move`, `jump`, `more`; `GET /api/search`, `/api/search/podcasts`, `/api/home`, `/api/flow`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/mix/track/{id}`, `/api/mix/artist/{id}`, `/api/podcast/{id}`, `/api/podcast/{id}/episodes`, `/api/lyrics/{id}`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`, `/api/tracks/{id}/album-facts`; `GET /api/library/tracks`, `/api/library/track-ids`, `/api/library/playlists`, `/api/library/podcasts`; `GET /api/podcasts/popular`, `/api/podcasts/latest`, `/api/podcasts/progress`, `/api/podcasts/marks`, `/api/podcasts/next-up` |
 | `stream` | `GET /api/session`, `GET /api/now-playing`, `GET`/`HEAD /api/stream/{trackId}`, `POST /api/stream-url`, `GET /api/track/{id}` |
-| neither, ever | `POST /api/auth/login`, `logout`, the sign-in window, `GET /api/auth/profiles`, `POST /api/auth/profile`; `PATCH /api/settings`, `/api/eq`, `/api/audio/devices`; library writes (likes, playlists); the "not for me" list (`/api/blocklist`, every route and method); history; downloads; `/api/update`; everything under `/api/remote`; `DELETE /api/session`; `POST /api/sync/join` (public, a token is not needed there) |
+| `library` | read only, nothing of the player: `GET /api/session`, `/api/auth/status`, `/api/version`; `GET /api/search`, `/api/charts`, `/api/album/{id}`, `/api/playlist/{id}`, `/api/artist/{id}`, `/api/artist/{id}/top`, `/api/track/{id}`, `/api/album/{id}/header`, `/api/playlist/{id}/header`; `GET /api/library/tracks`, `/api/library/playlists`. Every one is also in `control` |
+| none, ever | `POST /api/auth/login`, `logout`, the sign-in window, `GET /api/auth/profiles`, `POST /api/auth/profile`; `PATCH /api/settings`, `/api/eq`, `/api/audio/devices`; library writes (likes, playlists); the "not for me" list (`/api/blocklist`, every route and method); history; downloads; `/api/update`; everything under `/api/remote`; `DELETE /api/session`; `POST /api/sync/join` (public, a token is not needed there) |
 
 The lists are an allowlist: a route that is not named is closed to tokens,
 including any route added later.

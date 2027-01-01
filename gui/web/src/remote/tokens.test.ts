@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanLabel, deviceText, lanAddress, lanTarget, pickScopes, restoreText, scopeWords } from './tokens.ts';
+import { cleanLabel, deviceText, lanAddress, lanTarget, localBase, pickScopes, restoreText, scopeWords } from './tokens.ts';
 
 test('scopeWords: plain words in a fixed order', () => {
   assert.deepEqual(scopeWords(['stream', 'control']), ['See and control', 'Play audio elsewhere']);
   assert.deepEqual(scopeWords(['control']), ['See and control']);
   assert.deepEqual(scopeWords(['stream']), ['Play audio elsewhere']);
+  assert.deepEqual(scopeWords(['library', 'stream']), ['Play audio elsewhere', 'Search and browse']);
 });
 
 test('scopeWords: nothing, and a scope this app does not know', () => {
@@ -14,11 +15,25 @@ test('scopeWords: nothing, and a scope this app does not know', () => {
   assert.deepEqual(scopeWords(['control', 'later']), ['See and control', 'later']);
 });
 
+test('localBase: the loopback address with the port the page came from', () => {
+  assert.equal(localBase('http://127.0.0.1:7655'), 'http://127.0.0.1:7655');
+  assert.equal(localBase('http://127.0.0.1:51234'), 'http://127.0.0.1:51234');
+  assert.equal(localBase('http://localhost:7655'), 'http://127.0.0.1:7655');
+  assert.equal(localBase('http://192.168.1.20:7655'), null);
+  assert.equal(localBase('http://127.0.0.1'), null);
+  assert.equal(localBase('wails://wails'), null);
+  assert.equal(localBase(''), null);
+  assert.equal(localBase(null), null);
+});
+
 test('pickScopes: the two checkboxes', () => {
   assert.deepEqual(pickScopes(true, true), ['control', 'stream']);
   assert.deepEqual(pickScopes(true, false), ['control']);
   assert.deepEqual(pickScopes(false, true), ['stream']);
   assert.deepEqual(pickScopes(false, false), []);
+  assert.deepEqual(pickScopes(false, true, true), ['stream', 'library']);
+  assert.deepEqual(pickScopes(true, true, true), ['control', 'stream', 'library']);
+  assert.deepEqual(pickScopes(false, false, true), ['library']);
 });
 
 test('lanAddress: address and port of the LAN URL', () => {

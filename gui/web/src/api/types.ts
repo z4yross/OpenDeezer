@@ -571,7 +571,7 @@ export interface RemoteInfo {
 }
 
 /** What an integration token may do: `control` sees and drives the player, `stream` fetches audio. */
-export type TokenScope = 'control' | 'stream';
+export type TokenScope = 'control' | 'stream' | 'library';
 
 /** A long-lived credential of another program (Home Assistant). The secret is not part of it. */
 export interface IntegrationToken {

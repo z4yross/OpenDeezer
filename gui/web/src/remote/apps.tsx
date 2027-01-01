@@ -11,13 +11,13 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError, isAbort } from '../api/client';
-import { isMock } from '../api/config';
+import { apiBase, isMock } from '../api/config';
 import type { CreatedToken, IntegrationToken, LanInfo, TokenScope } from '../api/types';
 import { Toggle } from '../components/bits';
 import { Icon } from '../components/Icon';
 import { Empty, ErrorState, Loading } from '../components/states';
 import { remoteHost } from './backend';
-import { MAX_TOKENS, cleanLabel, lanTarget, pickScopes, scopeNames, scopeWords } from './tokens';
+import { MAX_TOKENS, cleanLabel, lanTarget, localBase, pickScopes, scopeNames, scopeWords } from './tokens';
 import { attempt, explain, when } from './ui';
 
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), [tabindex="0"]';
@@ -108,6 +108,8 @@ export function CopyField({ label, value, secret = false, autoFocus = false }: {
 /** Shown once, right after a connection is made: the token, and where the other app finds this computer. */
 function SecretDialog({ created, lan, onClose, fallback }: { created: CreatedToken; lan: LanInfo; onClose: () => void; fallback: () => HTMLElement | null }) {
   const address = lanTarget(lan);
+  // The dev server's own port is not the engine's: nothing to show there unless the engine's address was configured.
+  const local = address ? null : localBase(apiBase || (import.meta.env.DEV || isMock ? '' : window.location.origin));
   return (
     <Dialog title={`Connect ${created.label || 'the app'}`} onClose={onClose} fallback={fallback}>
       <p>
@@ -119,6 +121,14 @@ function SecretDialog({ created, lan, onClose, fallback }: { created: CreatedTok
         <>
           <CopyField label="IP address" value={address.host} />
           <CopyField label="Port" value={address.port} />
+        </>
+      ) : local ? (
+        <>
+          <CopyField label="Address" value={local} />
+          <p className="pp-fine">
+            Network access is off, so this token works only from this computer. Switch network access on to use it from another
+            device.
+          </p>
         </>
       ) : (
         <p className="pp-fine">Network access is off. Switch it on to see the address the app has to use.</p>
@@ -150,11 +160,13 @@ function ScopeBox({ scope, on, onChange }: { scope: TokenScope; on: boolean; onC
 
 function CustomForm({ busy, onCreate, onCancel }: { busy: boolean; onCreate: (label: string, scopes: TokenScope[]) => void; onCancel: () => void }) {
   const [label, setLabel] = useState('');
-  const [control, setControl] = useState(true);
+  // Nothing is ticked to begin with: the owner says what the app may do.
+  const [control, setControl] = useState(false);
   const [stream, setStream] = useState(false);
+  const [library, setLibrary] = useState(false);
   const name = useRef<HTMLInputElement>(null);
   useEffect(() => name.current?.focus(), []);
-  const scopes = pickScopes(control, stream);
+  const scopes = pickScopes(control, stream, library);
   const ready = cleanLabel(label) !== '' && scopes.length > 0;
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -177,6 +189,7 @@ function CustomForm({ busy, onCreate, onCancel }: { busy: boolean; onCreate: (la
         <legend>What it may do</legend>
         <ScopeBox scope="control" on={control} onChange={setControl} />
         <ScopeBox scope="stream" on={stream} onChange={setStream} />
+        <ScopeBox scope="library" on={library} onChange={setLibrary} />
       </fieldset>
       {scopes.length === 0 && <p className="pp-fine">Pick at least one.</p>}
       <div className="actions">
@@ -248,7 +261,7 @@ interface OtherAppsProps {
 function keepLine(lan: LanInfo): string {
   if (lan.keep === true) return 'On. Other apps reach this computer whenever OpenDeezer is running, also while Remote is off and after a restart.';
   if (lan.enabled) return 'Off. Other apps only reach this computer while Remote is on, and not after a restart. Home Assistant needs this on.';
-  return 'Off. Other apps cannot reach this computer. Home Assistant needs this on.';
+  return 'Off. Only apps on this computer reach it. Home Assistant needs this on.';
 }
 
 export function OtherApps({ lan, onKeep }: OtherAppsProps) {
@@ -338,23 +351,26 @@ export function OtherApps({ lan, onKeep }: OtherAppsProps) {
           <Toggle label="Keep network access on for other apps" on={lan.keep === true} onChange={(on) => void keep(on)} />
         </div>
       </div>
-      {!lan.enabled ? null : full ? (
+      {full ? (
         <p className="pp-note">This computer keeps {MAX_TOKENS} connections at most. Remove one you no longer use to add another.</p>
       ) : custom ? (
         <CustomForm busy={busy} onCreate={(label, scopes) => void create(label, scopes)} onCancel={() => setCustom(false)} />
       ) : (
         <div className="actions pp-apps-actions">
-          <button
-            ref={connect}
-            type="button"
-            className="pill is-primary pp-tap"
-            disabled={busy}
-            onClick={() => void create('Home Assistant', ['control', 'stream'])}
-          >
-            <Icon name="plus" size={16} />
-            Connect Home Assistant
-          </button>
-          <button type="button" className="pill pp-tap" disabled={busy} onClick={() => setCustom(true)}>
+          {/* Home Assistant runs on another machine: it is only offered while the network reaches this one. */}
+          {lan.enabled && (
+            <button
+              ref={connect}
+              type="button"
+              className="pill is-primary pp-tap"
+              disabled={busy}
+              onClick={() => void create('Home Assistant', ['control', 'stream'])}
+            >
+              <Icon name="plus" size={16} />
+              Connect Home Assistant
+            </button>
+          )}
+          <button ref={lan.enabled ? undefined : connect} type="button" className="pill pp-tap" disabled={busy} onClick={() => setCustom(true)}>
             Another app
           </button>
         </div>
