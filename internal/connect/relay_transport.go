@@ -471,7 +471,7 @@ func (r *RelayTransport) session(u string) string {
 		r.logf("connect: relay: could not connect: %v", redactDialErr(err))
 		return "dial"
 	}
-	defer ws.Close()
+	defer func() { _ = ws.Close() }()
 	stopWatch := context.AfterFunc(r.ctx, func() { _ = ws.Close() })
 	defer stopWatch()
 

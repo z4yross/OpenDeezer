@@ -248,7 +248,7 @@ func TestRelayKeyAndURL(t *testing.T) {
 	for in, want := range map[string]string{
 		"":                           "",
 		"connect.z4yross.com":        "wss://connect.z4yross.com/v1",
-		" https://relay.example/ ":   "wss://relay.example/v1",
+		" https://relay.example/ ":   "wss://relay.example/v1", //nolint:gocritic // the padding is the case under test
 		"http://127.0.0.1:8790":      "ws://127.0.0.1:8790/v1",
 		"wss://relay.example/x/v1":   "wss://relay.example/x/v1",
 		"WSS://relay.example:443/v1": "wss://relay.example:443/v1",
