@@ -114,7 +114,7 @@ func (j Judge) Familiarity(t deezer.Track) float64 {
 	return math.Max(tv.ArtistAffinity(ArtistKey(t)), tv.TrackAffinity(t.ID)) + j.artistAdjust(t)
 }
 
-// Passthrough: Comfy without any taste cannot tell familiar from unknown;
+// Passthrough reports whether lanes play as sent: Comfy without any taste cannot tell familiar from unknown;
 // its flow/profile lanes then play as sent (minus Out).
 func (j Judge) Passthrough() bool { return j.taste().Empty() }
 

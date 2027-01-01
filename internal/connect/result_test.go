@@ -24,7 +24,7 @@ func (r *resultPlayer) CommandResult(from PeerInfo, c Command) (json.RawMessage,
 	case CmdInviteClose:
 		return json.Marshal(Invite{})
 	}
-	return nil, r.fakePlayer.Command(from, c)
+	return nil, r.Command(from, c)
 }
 
 func newResultDevice(t *testing.T, uid, name string, tr func([RoomSize]byte, DeviceID) Transport) (*testDevice, *resultPlayer) {

@@ -64,16 +64,16 @@ func stubSpotify(t *testing.T, withISRC bool) *httptest.Server {
 		if !withISRC {
 			ext = ""
 		}
-		switch {
-		case r.URL.Path == "/v1/me/top/artists":
+		switch r.URL.Path {
+		case "/v1/me/top/artists":
 			if r.URL.Query().Get("time_range") == "long_term" {
 				fmt.Fprint(w, `{"items":[{"name":"Metallica"},{"name":"Daft Punk"}]}`)
 				return
 			}
 			fmt.Fprint(w, `{"items":[{"name":"Metallica"},{"name":"Nobody Known"}]}`)
-		case r.URL.Path == "/v1/me/top/tracks":
+		case "/v1/me/top/tracks":
 			fmt.Fprintf(w, `{"items":[{"name":"One","artists":[{"name":"Metallica"}]%s}]}`, ext)
-		case r.URL.Path == "/v1/me/tracks":
+		case "/v1/me/tracks":
 			fmt.Fprint(w, `{"items":[{"track":{"name":"Around the World","artists":[{"name":"Daft Punk"}]}}]}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)

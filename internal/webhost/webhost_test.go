@@ -718,7 +718,7 @@ func TestStaticTraversalIsRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	h := StaticHandler(root.FS())
 
 	for _, target := range []string{
@@ -738,11 +738,9 @@ func TestStaticTraversalIsRejected(t *testing.T) {
 		"/assets/a.js%00.html",
 	} {
 		// Built by hand: httptest.NewRequest would refuse or clean some of these.
-		req := httptest.NewRequest("GET", "http://127.0.0.1/", nil)
 		raw := "GET " + target + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
-		if parsed, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw))); err == nil {
-			req = parsed
-		} else {
+		req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+		if err != nil {
 			continue // the HTTP parser itself refuses it
 		}
 		rr := httptest.NewRecorder()
@@ -763,14 +761,14 @@ func TestStaticTraversalIsRejected(t *testing.T) {
 
 func TestClip(t *testing.T) {
 	for in, out := range map[string]string{
-		"  a \t b\n": "a b",
-		"x‮y​z":      "xyz",
-		"\xff\xfeok": "ok",
-		"abcdef":     "abcde",
-		"ab   cdef":  "ab cd",
-		"":           "",
-		"\x00\x01":   "",
-		"日本語のタイトル":   "日本語のタ",
+		"  a \t b\n":      "a b",
+		"x\u202ey\u200bz": "xyz",
+		"\xff\xfeok":      "ok",
+		"abcdef":          "abcde",
+		"ab   cdef":       "ab cd",
+		"":                "",
+		"\x00\x01":        "",
+		"日本語のタイトル":        "日本語のタ",
 	} {
 		if got := clip(in, 5); got != out {
 			t.Errorf("clip(%q) = %q, want %q", in, got, out)

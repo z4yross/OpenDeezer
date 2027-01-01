@@ -318,7 +318,11 @@ func deviceRoutePatterns(t *testing.T) []string {
 		t.Fatal("server.go: deviceRoutes is not where this test expects it")
 	}
 	body = body[i:]
-	body = body[:strings.Index(body, "\n\t)\n")]
+	end := strings.Index(body, "\n\t)\n")
+	if end < 0 {
+		t.Fatal("server.go: the end of deviceRoutes is not where this test expects it")
+	}
+	body = body[:end]
 	var out []string
 	for _, m := range routePattern.FindAllStringSubmatch(body, -1) {
 		out = append(out, m[1])

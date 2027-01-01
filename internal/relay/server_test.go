@@ -146,13 +146,11 @@ func (c *client) control(d time.Duration) (Control, error) {
 
 // closed waits for the server to close c and returns its close code.
 func (c *client) closed(d time.Duration) int {
-	for {
-		_, err := c.read(-1, d)
-		if err == errNothing {
-			return -2
-		}
-		return closeCode(err)
+	_, err := c.read(-1, d)
+	if err == errNothing {
+		return -2
 	}
+	return closeCode(err)
 }
 
 func closeCode(err error) int {
@@ -406,11 +404,20 @@ func TestLimits(t *testing.T) {
 
 func TestBudgetsAndCounting(t *testing.T) {
 	t.Run("a broadcast is counted once", func(t *testing.T) {
-		_, url := newTestServer(t, Config{QueueBytes: 200})
+		s, url := newTestServer(t, Config{QueueBytes: 200})
 		k := newKey(t)
 		a, _ := join(t, url, k, devID(1))
 		b, _ := join(t, url, k, devID(2))
 		c, _ := join(t, url, k, devID(3))
+		// The "ready" and "join" notes of the three joins count against the
+		// same budget until the server has written them, which is a moment
+		// after the clients have read them: the frame goes out once they are
+		// off the books, so that it is measured alone.
+		for deadline := time.Now().Add(5 * time.Second); s.Stats().Inflight != 0; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the joins are still queued: %+v", s.Stats())
+			}
+		}
 		// 8 + 120 bytes for two members: 256 counted per member, 128 once.
 		a.send([IDSize]byte{}, bytes.Repeat([]byte{7}, 120))
 		for _, m := range []*client{b, c} {
@@ -461,7 +468,11 @@ func TestBudgetsAndCounting(t *testing.T) {
 		}
 	})
 	t.Run("nothing stays queued after churn", func(t *testing.T) {
-		s, url := newTestServer(t, Config{})
+		// A write to a socket that dropped without reading what it was sent
+		// can block until the write timeout (on macOS the server only learns
+		// of it from a window probe, seconds later), and its frames are
+		// counted until then: the timeout is what bounds the wait below.
+		s, url := newTestServer(t, Config{WriteTimeout: time.Second})
 		k := newKey(t)
 		stay, _ := join(t, url, k, devID(1))
 		for round := 0; round < 5; round++ {

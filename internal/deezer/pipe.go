@@ -252,7 +252,7 @@ func (c *Client) pipeDo(op, query string, vars map[string]any, out any, partial 
 				fieldErrors++
 			}
 		}
-		if len(env.Errors) > 0 && !(partial && hasData && fieldErrors == len(env.Errors)) {
+		if len(env.Errors) > 0 && (!partial || !hasData || fieldErrors != len(env.Errors)) {
 			detail := env.Errors[0].Message
 			if code := env.Errors[0].Extensions.Code; code != "" {
 				detail = code + ": " + detail

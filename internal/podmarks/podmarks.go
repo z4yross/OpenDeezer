@@ -37,7 +37,7 @@ const (
 // writes the file about twice a minute; a pause or a stop flushes the rest.
 const saveStepMS = 30_000
 
-// ErrInvalid: a missing or malformed episode id.
+// ErrInvalid is a missing or malformed episode id.
 var ErrInvalid = errors.New("invalid episode id")
 
 // Mark is one episode.
@@ -69,7 +69,7 @@ func Listened(positionMS, durationMS int64) bool {
 	return durationMS-positionMS <= tail
 }
 
-// ResumeLeadMS: a resumed episode starts this far before where it was left,
+// ResumeLeadMS is the lead of a resume: a resumed episode starts this far before where it was left,
 // to pick up the thread of the sentence.
 const ResumeLeadMS = 5_000
 

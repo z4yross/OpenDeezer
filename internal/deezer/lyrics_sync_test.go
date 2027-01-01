@@ -22,7 +22,9 @@ func TestSyncedLinesTimesTheBreaks(t *testing.T) {
 
 func TestSyncedLinesNeverGoBack(t *testing.T) {
 	var sync []syncLine
-	json.Unmarshal([]byte(`[{"milliseconds":"5000","line":"a"},{"line":""},{"milliseconds":"4000","line":"b"}]`), &sync)
+	if err := json.Unmarshal([]byte(`[{"milliseconds":"5000","line":"a"},{"line":""},{"milliseconds":"4000","line":"b"}]`), &sync); err != nil {
+		t.Fatal(err)
+	}
 	got := syncedLines(sync)
 	if got[1].TimeMS != 5000 || got[2].TimeMS != 5000 {
 		t.Fatalf("got %+v", got)

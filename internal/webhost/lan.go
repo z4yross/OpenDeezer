@@ -30,6 +30,8 @@ type lanState struct {
 	// restore is the state of bringing LAN access back at startup (see
 	// restoreLAN): "" when there is nothing to say.
 	restore string
+	// stop is closed when this listener is stopped (see lanHandler).
+	stop chan struct{}
 
 	qrMu  sync.Mutex
 	qrURL string
@@ -184,13 +186,14 @@ func (s *Server) EnableLAN(addr string) error {
 	// capped and every request but an event stream gets read and write
 	// deadlines (lanHandler).
 	ln = netutil.LimitListener(ln, lanMaxConns)
+	stop := make(chan struct{})
 	srv := &http.Server{
-		Handler:           s.lanHandler(),
+		Handler:           s.lanHandler(stop),
 		ReadHeaderTimeout: lanHeaderTimeout,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    32 << 10,
 	}
-	s.lan.srv, s.lan.ln, s.lan.bind, s.lan.host, s.lan.port, s.lan.err = srv, ln, ln.Addr().String(), advertise, port, ""
+	s.lan.srv, s.lan.ln, s.lan.stop, s.lan.bind, s.lan.host, s.lan.port, s.lan.err = srv, ln, stop, ln.Addr().String(), advertise, port, ""
 	s.lan.restore = ""
 	go func() { _ = srv.Serve(ln) }()
 	return nil
@@ -209,13 +212,30 @@ var (
 // each write themselves, and a read deadline that fires while the response is
 // still being written cancels the request); http.Server's own ReadTimeout and
 // WriteTimeout cannot be used because they would end the streams too.
-func (s *Server) lanHandler() http.Handler {
+//
+// stop is closed when the listener is stopped. The connections get a moment
+// to finish what they were answering (stopLANLocked), and http.Server refuses
+// what arrives once its Shutdown has begun; that begins on another goroutine,
+// so until then it is this check that keeps a request that arrives on a
+// connection accepted earlier from being served by a stopped listener.
+//
+// The deadlines are read once, here, and not by requests that may still be
+// running when a test puts the variables back.
+func (s *Server) lanHandler(stop <-chan struct{}) http.Handler {
+	readTimeout, writeTimeout := lanReadTimeout, lanWriteTimeout
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !(r.Method == http.MethodGet && (sseRoutes.MatchRequest(r) || streamRoutes.MatchRequest(r))) {
+		select {
+		case <-stop:
+			w.Header().Set("Connection", "close")
+			http.Error(w, "LAN access is off", http.StatusServiceUnavailable)
+			return
+		default:
+		}
+		if r.Method != http.MethodGet || (!sseRoutes.MatchRequest(r) && !streamRoutes.MatchRequest(r)) {
 			rc := http.NewResponseController(w)
 			now := time.Now()
-			_ = rc.SetReadDeadline(now.Add(lanReadTimeout))
-			_ = rc.SetWriteDeadline(now.Add(lanWriteTimeout))
+			_ = rc.SetReadDeadline(now.Add(readTimeout))
+			_ = rc.SetWriteDeadline(now.Add(writeTimeout))
 		}
 		s.ServeHTTP(w, r)
 	})
@@ -252,7 +272,8 @@ func (s *Server) stopLANLocked() {
 	if srv == nil {
 		return
 	}
-	s.lan.srv, s.lan.ln, s.lan.bind, s.lan.host, s.lan.port = nil, nil, "", "", 0
+	close(s.lan.stop)
+	s.lan.srv, s.lan.ln, s.lan.stop, s.lan.bind, s.lan.host, s.lan.port = nil, nil, nil, "", "", 0
 	// Closing the listener here frees the address at once, so a caller can
 	// rebind it right away; Shutdown then lets in-flight requests finish.
 	_ = ln.Close()

@@ -997,3 +997,9 @@ func (w *window) cookiesRead(hr uintptr, list *comObject) {
 		}
 	}
 }
+
+func (c Config) logf(format string, args ...any) {
+	if c.Logf != nil {
+		c.Logf(format, args...)
+	}
+}

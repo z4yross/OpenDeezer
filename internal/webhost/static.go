@@ -138,7 +138,7 @@ func serveStaticFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, name st
 	if err != nil {
 		return false
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() {
 		return false

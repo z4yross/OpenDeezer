@@ -275,7 +275,7 @@ func (t trackDTO) track() Track {
 	return out
 }
 
-// ErrUnauthorized: the token was refused (expired, or the account is not one
+// ErrUnauthorized says the token was refused (expired, or the account is not one
 // of the app's allowed users in development mode).
 var ErrUnauthorized = errors.New("spotify: unauthorized")
 

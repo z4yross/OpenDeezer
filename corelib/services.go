@@ -375,24 +375,6 @@ func engineQueueRequest(ts []deezer.Track, stopped bool) (play deezer.Track, sta
 	return play, started
 }
 
-// engineRequestAfterFailedStart is for the request whose start just failed
-// while the caller still holds the claim on startsInFlight: when the player is
-// still the caller's to start (stopped, no other row on its way) and another
-// request waits right behind the failed one, the cursor moves onto it and it
-// is returned to be played instead.
-func engineRequestAfterFailedStart(stopped bool) (play deezer.Track, ok bool) {
-	queueMu.Lock()
-	if stopped && startsInFlight.Load() == 1 { // 1: the caller's own claim
-		play, ok = engineQ.AdvanceToRequest()
-	}
-	queueMu.Unlock()
-	if ok {
-		clearEnginePreload()
-		notifyControlState()
-	}
-	return play, ok
-}
-
 // fetchTrackMeta fills in the full metadata for the current track (title/artist/
 // album), so Discord + remote status show more than an id. Best-effort.
 func fetchTrackMeta(c *deezer.Client, id string) {
@@ -1459,14 +1441,6 @@ func autoAdvanceHold() bool {
 	autoAdvanceRetry.held, autoAdvanceRetry.hasHeld = t, true
 	autoAdvanceRetry.heldSeq = playSeq.Add(1) // the run drops out at its next check
 	return true
-}
-
-// autoAdvanceHasHeld reports whether a pause or the sleep timer holds a track
-// back: the player is stopped, but as a paused one, not an idle one.
-func autoAdvanceHasHeld() bool {
-	autoAdvanceRetry.Lock()
-	defer autoAdvanceRetry.Unlock()
-	return autoAdvanceRetry.hasHeld && !playSuperseded(autoAdvanceRetry.heldSeq)
 }
 
 // autoAdvanceStartNow is a play or a toggle while a run is retrying (the
