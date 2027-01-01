@@ -1,6 +1,7 @@
 package webhost
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -253,6 +254,44 @@ func TestLANListenerLimits(t *testing.T) {
 	held[0].Close()
 	held[1].Close()
 	waitFor(t, "a connection slot to free up", func() bool { return get(time.Second) == nil })
+}
+
+// A connection the listener accepted before it was stopped gets a moment to
+// finish what it was answering, and no more than that: a request that arrives
+// on it afterwards is not served.
+func TestStoppedLANListenerServesNothingNew(t *testing.T) {
+	for name, stop := range map[string]func(*Server){"Close": (*Server).Close, "DisableLAN": (*Server).DisableLAN} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := newTestServer(t, nil)
+			r := exec(t, s, local("POST", "/api/remote/lan", `{"enabled":true}`))
+			want(t, r, 200, "enable LAN")
+			addr := r.body["lan"].(map[string]any)["addr"].(string)
+
+			conn, err := net.Dial("tcp", addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close() }()
+			// A connection that has asked for nothing yet is not idle: the
+			// server keeps it through the moment it gives requests to end.
+			time.Sleep(50 * time.Millisecond) // let the server accept it
+
+			stop(s)
+			// Either the connection is gone already or the request is refused.
+			if _, err := fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: %s\r\n\r\n", addr); err != nil {
+				return
+			}
+			_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				return
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("a request after the listener was stopped was answered %d", resp.StatusCode)
+			}
+		})
+	}
 }
 
 // ---- finding 6 ----
