@@ -148,12 +148,6 @@ type Config struct {
 	Site *Site
 }
 
-func (c Config) logf(format string, args ...any) {
-	if c.Logf != nil {
-		c.Logf(format, args...)
-	}
-}
-
 // Site is a sign-in whose session stays in a web profile that is not the
 // window's own: the main window's, so that its pages are signed in too. No
 // cookie value is ever read: the window only looks at cookie names to know
