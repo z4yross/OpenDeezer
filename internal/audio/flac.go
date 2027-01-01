@@ -17,6 +17,7 @@ type flacStream struct {
 	pcm   []byte // one frame's rendered interleaved PCM, reused across frames
 	off   int    // read offset into pcm (bytes already returned)
 	shift int    // bitsPerSample - 16
+	skip  int    // bytes of the next decoded frame that lie before a seek target
 }
 
 func newFLACStream(r io.ReadSeeker) (*flacStream, error) {
@@ -79,6 +80,13 @@ func (f *flacStream) Read(p []byte) (int, error) {
 			return 0, err // includes io.EOF
 		}
 		f.framePCM(fr)
+		if f.skip > 0 {
+			// First frame after a seek: start at the target, not at the frame.
+			if f.skip > len(f.pcm) {
+				f.skip = len(f.pcm)
+			}
+			f.off, f.skip = f.skip, 0
+		}
 	}
 	n := copy(p, f.pcm[f.off:])
 	f.off += n
@@ -86,15 +94,21 @@ func (f *flacStream) Read(p []byte) (int, error) {
 }
 
 // Seek moves to a PCM byte offset from the start (SeekStart only, like the
-// player uses). Converts the byte offset to a sample number and seeks the FLAC
-// stream to the frame containing it.
+// player uses). Converts the byte offset to a sample number, seeks the FLAC
+// stream to the frame containing it and drops the samples of that frame that
+// come before the target, so the next Read starts exactly on it.
 func (f *flacStream) Seek(off int64, whence int) (int64, error) {
 	if whence != io.SeekStart {
 		return 0, io.ErrUnexpectedEOF
 	}
 	sample := uint64(off) / uint64(channels*2)
-	if _, err := f.s.Seek(sample); err != nil {
+	start, err := f.s.Seek(sample)
+	if err != nil {
 		return 0, err
+	}
+	f.skip = 0
+	if sample > start {
+		f.skip = int(sample-start) * channels * 2
 	}
 	// Mark the scratch buffer empty (off >= len) so the next Read parses a fresh
 	// frame; keep its capacity to avoid a reallocation.

@@ -232,6 +232,13 @@ func (rs *rateStream) Seek(off int64, whence int) (int64, error) {
 	return rs.src.Seek(off, whence)
 }
 
+// seekEstimated reports whether the decoder's last seek landed by estimate
+// (an MP3 still downloading), i.e. the stream position is not sample-exact.
+func (rs *rateStream) seekEstimated() bool {
+	e, ok := rs.src.(interface{ seekEstimated() bool })
+	return ok && e.seekEstimated()
+}
+
 func (rs *rateStream) clear() {
 	rs.sc, rs.pend, rs.in, rs.srcEOF, rs.k = nil, nil, rs.in[:0], false, 0
 }

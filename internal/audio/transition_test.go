@@ -3,8 +3,10 @@ package audio
 import (
 	"bytes"
 	"errors"
+	"io"
 	"math"
 	"math/rand"
+	"sync"
 	"testing"
 	"time"
 
@@ -492,6 +494,12 @@ func TestPlannedTransitionCancelOnStopAndSkip(t *testing.T) {
 
 // legacyReadPCM is readPCM as it was before planned transitions existed,
 // kept verbatim as the reference for the idle-path comparisons.
+//
+// It is a frozen copy: it does not follow readPCM. A change to the ordinary
+// (no-plan) path of readPCM, a new gain stage, a different crossfade curve,
+// will make TestIdlePathBitIdentical fail even though nothing is wrong with
+// the planned path; apply the same change here in that case. What this copy
+// must never pick up is anything from transition.go.
 func legacyReadPCM(p *Player, out []byte) int {
 	for i := range out {
 		out[i] = 0
@@ -1037,5 +1045,349 @@ func BenchmarkPlannedOverlap(b *testing.B) {
 				tp.mixFrames(out, in, 0, 0.8, 0.7)
 			}
 		})
+	}
+}
+
+// ---- review follow-ups ----
+
+// TestFLACSeekIsSampleExact: a FLAC seek lands on the requested sample, not
+// on the start of the block that contains it.
+func TestFLACSeekIsSampleExact(t *testing.T) {
+	data := makeFLAC(20, 4096)
+	ref, err := newFLACStream(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := decodeAll(t, ref)
+	f, err := newFLACStream(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, frame := range []int{0, 1, 4095, 4096, 4097, 10000, 3*4096 + 2048, 20*4096 - 1} {
+		off := int64(frame * frameBytes)
+		if got, err := f.Seek(off, io.SeekStart); err != nil || got != off {
+			t.Fatalf("seek to frame %d: %d, %v", frame, got, err)
+		}
+		if got := decodeAll(t, f); !bytes.Equal(got, want[off:]) {
+			t.Fatalf("seek to frame %d: decoded %d bytes that are not the stream from that frame (want %d)", frame, len(got), len(want)-int(off))
+		}
+	}
+}
+
+// TestRateStageArmsFLACExactly: an episode that starts beyond the
+// decode-from-the-start window relies on the decoder's seek. On FLAC, in the
+// middle of a block, the stage must still start on the armed frame.
+func TestRateStageArmsFLACExactly(t *testing.T) {
+	const blocks, block = 330, 4096 // a little over 30 s
+	data := makeFLAC(blocks, block)
+	ref, err := newFLACStream(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := decodeAll(t, ref)
+	start := int64(rateExactSeekFrames + 5*block + 1234)
+	if start*frameBytes >= int64(len(want)) {
+		t.Fatal("test stream too short")
+	}
+	f, err := newFLACStream(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := newRateSched(start, 1, 0, 0) // unity rate: the output is the source from start
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := newRateStream(f)
+	if err := rs.arm(sc); err != nil {
+		t.Fatal(err)
+	}
+	if got := readAll(t, rs, 4096); !bytes.Equal(got, want[start*frameBytes:]) {
+		t.Fatalf("armed FLAC stream does not start on frame %d (%d bytes, want %d)", start, len(got), int64(len(want))-start*frameBytes)
+	}
+	// And with a rate: the first output frame is the armed source frame.
+	sc, _ = newRateSched(start, 1.03, 2000, 0)
+	if err := rs.arm(sc); err != nil {
+		t.Fatal(err)
+	}
+	got := readAll(t, rs, 4096)
+	if !bytes.Equal(got[:frameBytes], want[start*frameBytes:(start+1)*frameBytes]) {
+		t.Fatal("rate episode on FLAC does not start on the armed frame")
+	}
+}
+
+// TestMP3EstimatedSeekIsFlagged: a seek placed by estimate (download still
+// running) is reported, an exact one is not.
+func TestMP3EstimatedSeekIsFlagged(t *testing.T) {
+	data := testMP3(4000, 0)
+	sb := newStreamBuffer()
+	sb.setContentLength(int64(len(data)))
+	sb.append(data[:len(data)*3/4])
+	m, err := newMP3Stream(sb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Seek(int64(60*sampleRate)*frameBytes, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if m.upgraded || !m.seekEstimated() {
+		t.Fatal("a seek into a downloading MP3 must be flagged as estimated")
+	}
+	if !newRateStream(m).seekEstimated() {
+		t.Fatal("the rate stage does not pass the flag on")
+	}
+	if _, err := m.Seek(400, io.SeekStart); err != nil { // inside the first frame: decoded from the start
+		t.Fatal(err)
+	}
+	if m.seekEstimated() {
+		t.Fatal("a seek decoded from the first frame is exact")
+	}
+	if newRateStream(&memPCM{}).seekEstimated() {
+		t.Fatal("a decoder without the flag counts as exact")
+	}
+}
+
+// TestPlanRefusedOnInexactTimeline: no plan on a track whose position is not
+// known to the sample.
+func TestPlanRefusedOnInexactTimeline(t *testing.T) {
+	good := TransitionPlan{OutStartSample: 3 * sampleRate, LengthSamples: sampleRate, InRate: 1.02}
+	p := newTransitionPlayer(t, counterPCM(6*sampleRate, 0), counterPCM(6*sampleRate, 1000))
+	cur, next := p.cur.Load(), p.next.Load()
+	if !p.TimelineExact() {
+		t.Fatal("a freshly started track is exact")
+	}
+	cur.inexact.Store(true)
+	if err := p.SetTransitionPlan(good); !errors.Is(err, ErrTransitionInexact) || p.TimelineExact() {
+		t.Fatalf("inexact timeline: %v", err)
+	}
+	if p.plan.Load() != nil || next.armReq.Load() != nil {
+		t.Fatal("a refused plan touched the player")
+	}
+	// An exact seek makes the track usable again.
+	p.state.Store(int32(Paused))
+	p.SeekMS(100)
+	waitFor(t, "seek", func() bool { return cur.seekTo.Load() < 0 })
+	if !p.TimelineExact() {
+		t.Fatal("an exact seek must clear the flag")
+	}
+	if err := p.SetTransitionPlan(good); err != nil {
+		t.Fatal(err)
+	}
+	// A track that comes in through the ms-based crossfade is not exact.
+	q := newPlaybackTestPlayer()
+	a, b := filledSource(t, 4000), filledSource(t, 4000)
+	q.cur.Store(a)
+	q.next.Store(b)
+	b.xfadeConsumed.Store(400)
+	if !q.promoteNext(a, b) || !b.inexact.Load() || q.TimelineExact() {
+		t.Fatal("a crossfaded-in track must be marked inexact")
+	}
+	b.kill()
+}
+
+// gatedPCM is a decoder that, once it has been seeked (re-cued for a plan),
+// blocks after serving limit bytes, like a download that stalls, until
+// released.
+type gatedPCM struct {
+	memPCM
+	limit   int
+	seeked  bool
+	release chan struct{}
+}
+
+func (g *gatedPCM) Seek(off int64, whence int) (int64, error) {
+	g.seeked = true
+	return g.memPCM.Seek(off, whence)
+}
+
+func (g *gatedPCM) Read(p []byte) (int, error) {
+	if g.seeked {
+		if g.pos >= g.limit {
+			<-g.release
+		} else if rem := g.limit - g.pos; len(p) > rem {
+			p = p[:rem]
+		}
+	}
+	return g.memPCM.Read(p)
+}
+
+// TestPlanAbandonedWhenIncomingStarves: the incoming track runs dry in the
+// middle of the overlap. The pair is held for a moment, then the plan is
+// given up and the outgoing track plays on alone at full level.
+func TestPlanAbandonedWhenIncomingStarves(t *testing.T) {
+	const outStart, length = 3 * sampleRate, 4 * sampleRate
+	curPCM := counterPCM(12*sampleRate, 0)
+	p := newTransitionPlayer(t, curPCM, nil)
+	cur := p.cur.Load()
+	g := &gatedPCM{memPCM: memPCM{buf: counterPCM(12*sampleRate, 1000)}, limit: sampleRate * frameBytes, release: make(chan struct{})}
+	var once sync.Once
+	t.Cleanup(func() { once.Do(func() { close(g.release) }) })
+	next := newSource(&deezer.StreamPlan{Format: "MP3", Encrypted: true}, 12000)
+	go next.decodeLoop(g)
+	p.next.Store(next)
+	if err := p.SetTransitionPlan(TransitionPlan{OutStartSample: outStart, LengthSamples: length, InRate: 1}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "incoming ring", func() bool { return next.ring.buffered() == sampleRate*frameBytes })
+	// Drive the callback by hand: pull would wait for the stalled source.
+	buf := make([]byte, pullBuf*frameBytes)
+	var silent, curFrames int
+	var tail []byte
+	for i := 0; i < 2000 && len(tail) < 6000*frameBytes; i++ {
+		waitRing(t, cur, len(buf))
+		n := p.readPCM(buf)
+		st := planCancelled
+		if tp := p.plan.Load(); tp != nil {
+			st = tp.state.Load()
+		}
+		if n < len(buf) {
+			silent += pullBuf - n/frameBytes
+		}
+		if st == planCancelled && curFrames > 0 {
+			tail = append(tail, buf[:n]...)
+		}
+		if st == planCancelled && curFrames == 0 {
+			curFrames = int(p.played.Load() / frameBytes)
+			tail = nil
+		}
+	}
+	if len(tail) < 6000*frameBytes {
+		t.Fatal("the plan was never given up")
+	}
+	// The hold is bounded: about planStarveFrames of silence, not the rest of
+	// the overlap.
+	if silent < planStarveFrames/2 || silent > planStarveFrames+2*pullBuf {
+		t.Fatalf("held for %d frames, want about %d", silent, planStarveFrames)
+	}
+	// After the give-up (and the fade-in) the outgoing track is itself again:
+	// full level, contiguous from where the pair stopped.
+	for _, f := range []int{2000, 5999} {
+		if got, want := counterIdx(tail, f, 0), int64(curFrames+f); got != want {
+			t.Fatalf("outgoing track after the give-up: frame %d decodes to %d, want %d", f, got, want)
+		}
+	}
+	if got := curFrames; got < outStart+sampleRate-pullBuf || got > outStart+sampleRate+pullBuf {
+		t.Fatalf("outgoing track stopped at frame %d, want near %d (where the incoming ran dry)", got, outStart+sampleRate)
+	}
+	waitFor(t, "plan clean-up", func() bool { return p.plan.Load() == nil })
+	if next.ep.Load() != nil || p.TransitionPending() {
+		t.Fatal("incoming source not reset after the give-up")
+	}
+	once.Do(func() { close(g.release) })
+}
+
+// TestDroppedPlanAtFrameZeroStaysGapless: a plan whose incoming track starts
+// at its first frame at rate 1.0, dropped because the outgoing track ended
+// before the start (shorter than announced), must not flush the incoming
+// ring: the promote that follows in the same tick stays gapless.
+func TestDroppedPlanAtFrameZeroStaysGapless(t *testing.T) {
+	curPCM, nextPCM := counterPCM(3*sampleRate, 0), counterPCM(8*sampleRate, 1000)
+	p := newTransitionPlayer(t, curPCM, nextPCM)
+	cur, next := p.cur.Load(), p.next.Load()
+	cur.durMS = 6000 // announced longer than it is
+	setPlan(t, p, TransitionPlan{OutStartSample: 4 * sampleRate, LengthSamples: sampleRate, InRate: 1})
+	out := pull(t, p, 3*sampleRate+20000)
+	if !bytes.Equal(out[:len(curPCM)], curPCM) || !bytes.Equal(out[len(curPCM):], nextPCM[:20000*frameBytes]) {
+		t.Fatal("the track change is not the two tracks back to back")
+	}
+	if p.cur.Load() != next || p.plan.Load() != nil || next.ep.Load() != nil {
+		t.Fatal("plan not dropped or track not promoted")
+	}
+	if next.recuedAt.Load() != 0 {
+		t.Fatal("the incoming ring was re-cued although it already sat at frame 0 at rate 1.0")
+	}
+}
+
+// TestHoldPromoteAfterRecue: a source a dropped plan had to re-cue is given a
+// bounded moment to refill before it is promoted.
+func TestHoldPromoteAfterRecue(t *testing.T) {
+	p := newPlaybackTestPlayer()
+	s := newSource(&deezer.StreamPlan{Format: "MP3", Encrypted: true}, 10000)
+	defer s.kill()
+	if p.holdPromote(s) {
+		t.Fatal("a source that was never re-cued must not hold a promote")
+	}
+	sc, _ := newRateSched(5000, 1.03, 1000, 0)
+	s.ep.Store(&episode{sc: sc})
+	p.resetIncoming(s)
+	if s.recuedAt.Load() == 0 || s.seekTo.Load() != 0 || !p.holdPromote(s) {
+		t.Fatal("a re-cued source with its seek pending must hold the promote")
+	}
+	s.seekTo.Store(-1)
+	if !p.holdPromote(s) {
+		t.Fatal("an empty ring just after a re-cue must hold the promote")
+	}
+	if !s.ring.write(make([]byte, planPrimeBytes), s.ring.seq()) {
+		t.Fatal("write failed")
+	}
+	if p.holdPromote(s) {
+		t.Fatal("a refilled ring must release the promote")
+	}
+	s.ring.flush()
+	s.recuedAt.Store(time.Now().Add(-2 * planRefillWait).UnixNano())
+	if p.holdPromote(s) {
+		t.Fatal("the hold must be bounded")
+	}
+}
+
+// TestPlanNotReplacedWhileMixing: once the callback is mixing a plan, a new
+// plan for the same pair is refused and the incoming ring is left alone.
+func TestPlanNotReplacedWhileMixing(t *testing.T) {
+	p, _, next, played := midTransition(t, false)
+	tp := p.plan.Load()
+	buffered := next.ring.buffered()
+	err := p.SetTransitionPlan(TransitionPlan{OutStartSample: int64(played) + 3*sampleRate, LengthSamples: sampleRate, InRate: 1})
+	if !errors.Is(err, ErrTransitionBusy) {
+		t.Fatalf("replacing a mixing plan: %v", err)
+	}
+	if p.plan.Load() != tp || tp.state.Load() != planRunning || next.ep.Load() != tp.ep || next.seekTo.Load() >= 0 || next.ring.buffered() < buffered {
+		t.Fatal("a refused plan disturbed the running transition")
+	}
+}
+
+// TestSeekDroppedWhenTransitionCompletes: a seek that arrives as the overlap
+// completes waits for the promote; the position it carried belonged to the
+// outgoing track, so it must not be applied to the incoming one.
+func TestSeekDroppedWhenTransitionCompletes(t *testing.T) {
+	const outStart, length = 3 * sampleRate, sampleRate
+	p := newTransitionPlayer(t, counterPCM(6*sampleRate, 0), counterPCM(10*sampleRate, 1000))
+	next := p.next.Load()
+	setPlan(t, p, TransitionPlan{OutStartSample: outStart, LengthSamples: length, InStartOffset: 2000, InRate: 1})
+	p.mgrOnce.Do(func() { close(p.stopMgr) }) // keep the plan in "done" until the seek is waiting
+	time.Sleep(60 * time.Millisecond)
+	pull(t, p, outStart+length)
+	tp := p.plan.Load()
+	if tp == nil || tp.state.Load() != planDone {
+		t.Fatal("overlap not complete")
+	}
+	done := make(chan struct{})
+	go func() { p.SeekMS(1000); close(done) }()
+	// The seek fades out, then waits for the promote; do the manage
+	// goroutine's part by hand while it waits.
+	time.Sleep(300 * time.Millisecond)
+	if !p.managePlan() {
+		t.Fatal("promote did not happen")
+	}
+	<-done
+	if p.cur.Load() != next || next.seekTo.Load() >= 0 || next.ep.Load() != tp.ep {
+		t.Fatal("the seek was applied to the promoted track")
+	}
+	if got, want := p.timelinePlayed()/frameBytes, int64(2000+length); got != want {
+		t.Fatalf("position after the dropped seek: frame %d, want %d", got, want)
+	}
+	b := pull(t, p, 3000)
+	if got, want := counterIdx(b, 2999, 1000), int64(2000+length+2999); got != want {
+		t.Fatalf("incoming track at frame %d, want %d", got, want)
+	}
+}
+
+// TestSleepTimerPauseCancelsMixingPlan: the duration sleep timer pauses from
+// the manage goroutine; it follows the same rule as Pause().
+func TestSleepTimerPauseCancelsMixingPlan(t *testing.T) {
+	p, _, next, _ := midTransition(t, false)
+	p.SetSleepTimer(time.Millisecond, false)
+	waitFor(t, "sleep pause", func() bool { return p.State() == Paused })
+	waitFor(t, "plan cancel", func() bool { return p.plan.Load() == nil })
+	if next.ep.Load() != nil {
+		t.Fatal("incoming source still armed after the sleep timer paused mid-transition")
 	}
 }

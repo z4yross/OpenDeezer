@@ -83,6 +83,13 @@ const (
 	planPrimeBytes = bytesPerSec / 4
 	planMaxFrames  = 60 * sampleRate // longest overlap accepted
 	planMixBytes   = 256 * 1024      // scratch for the incoming track, per callback
+	// planStarveFrames: how long the overlap waits for a starved incoming ring
+	// (both tracks held, so they stay aligned) before the plan is given up and
+	// the outgoing track plays on alone.
+	planStarveFrames = sampleRate / 5
+	// planRefillWait bounds how long a promote waits for a source that a
+	// dropped plan just re-cued to its start.
+	planRefillWait = 500 * time.Millisecond
 
 	bassSwapHz = 200.0
 	// bassSwapSpan is the share of the overlap, centered on its middle, over
@@ -96,6 +103,7 @@ var (
 	ErrTransitionLate    = errors.New("transition plan: too close to (or past) its start")
 	ErrTransitionBusy    = errors.New("transition plan: a transition is already under way")
 	ErrTransitionPodcast = errors.New("transition plan: not applied to podcasts or previews")
+	ErrTransitionInexact = errors.New("transition plan: the current track's position is not sample-exact")
 )
 
 // episode ties a source to the rate schedule it was armed with and counts the
@@ -128,6 +136,7 @@ type activePlan struct {
 
 	state   atomic.Int32
 	elapsed atomic.Int64 // frames mixed so far (written by the callback)
+	starved int64        // frames the overlap has waited on the incoming ring (callback only)
 
 	// Bass swap: a 4th-order high-pass per source and channel. Coefficients
 	// are fixed; the memory is touched only by the callback.
@@ -180,10 +189,8 @@ func (p *Player) SetTransitionPlan(plan TransitionPlan) error {
 	if next.durMS > 0 && sc.srcFrame(plan.LengthSamples) >= next.durMS*sampleRate/1000 {
 		return fmt.Errorf("transition plan: overlap runs past the end of the incoming track")
 	}
-	if old := p.plan.Load(); old != nil {
-		if st := old.state.Load(); (st == planRunning || st == planDone) && old.cur == cur && old.next == next {
-			return ErrTransitionBusy
-		}
+	if cur.inexact.Load() || cur.seekTo.Load() >= 0 {
+		return ErrTransitionInexact
 	}
 	// Too late when the start is closer than the incoming source needs to be
 	// re-cued, or the ordinary crossfade already began playing it.
@@ -199,8 +206,14 @@ func (p *Player) SetTransitionPlan(plan TransitionPlan) error {
 		tp.swapInvLen = 1 / bassSwapSpan
 	}
 	tp.mix = make([]byte, planMixBytes)
-	if old := p.plan.Swap(nil); old != nil {
-		old.state.Store(planCancelled)
+	// Retire a plan that has not started. The callback may be moving it to
+	// mixing at this very moment, so take it with a CAS: once it runs, the
+	// incoming ring must not be re-cued under it.
+	if old := p.plan.Load(); old != nil {
+		if !old.state.CompareAndSwap(planArmed, planCancelled) && old.state.Load() != planCancelled {
+			return ErrTransitionBusy
+		}
+		p.plan.CompareAndSwap(old, nil)
 	}
 	next.ep.Store(tp.ep)
 	off := plan.InStartOffset * frameBytes
@@ -252,9 +265,36 @@ func (p *Player) planMixing() bool {
 // resetIncoming re-cues a source that was armed for a plan back to its first
 // frame at rate 1.0. Caller holds planMu.
 func (p *Player) resetIncoming(s *source) {
-	s.ep.Store(nil)
+	ep := s.ep.Swap(nil)
+	if ep != nil && ep.sc.start == 0 && ep.sc.total == 0 && ep.consumed.Load() == 0 && !ep.failed.Load() {
+		// Armed at its first frame at rate 1.0 and never played: the ring
+		// already holds what an unarmed source would. Leave it alone, so a
+		// promote that follows at once stays gapless.
+		return
+	}
 	s.armReq.Store(&armRequest{off: 0})
+	s.recuedAt.Store(time.Now().UnixNano())
 	s.recue(0)
+}
+
+// holdPromote reports whether promoting next should wait a little: a dropped
+// plan re-cued it moments ago and its ring has not refilled, so promoting now
+// would start the track on an underrun. Bounded by planRefillWait.
+func (p *Player) holdPromote(next *source) bool {
+	at := next.recuedAt.Load()
+	if at == 0 || time.Now().UnixNano()-at > int64(planRefillWait) {
+		return false
+	}
+	return next.seekTo.Load() >= 0 || (next.ring.buffered() < planPrimeBytes && !next.eof.Load())
+}
+
+// TimelineExact reports whether the current track's position is known to the
+// sample, which a planned transition needs. It is not after a seek that had
+// to estimate (an MP3 still downloading), while a seek is pending, or on a
+// track that came in through the ms-based crossfade.
+func (p *Player) TimelineExact() bool {
+	cur := p.cur.Load()
+	return cur != nil && !cur.inexact.Load() && cur.seekTo.Load() < 0
 }
 
 // recue seeks a source nobody is listening to yet and empties its ring. The
@@ -542,7 +582,25 @@ func (p *Player) mixPlanned(tp *activePlan, out []byte) int {
 	curAvail := int64(cur.ring.buffered() / frameBytes)
 	curSilent := curEOF && curAvail == 0
 	if a := int64(next.ring.buffered() / frameBytes); k > a {
+		// The incoming ring is short. Hold both tracks for a moment (they stay
+		// aligned if it recovers), but not for long while the outgoing track
+		// still has audio: then give the plan up and let that track play on
+		// alone, faded back in, as if no plan had been set.
+		if !curSilent && curAvail > a {
+			if tp.starved += k - a; tp.starved > planStarveFrames && tp.state.CompareAndSwap(planRunning, planCancelled) {
+				p.fadeLeft.Store(fadeInFrames)
+				n := readFrames(cur.ring, out)
+				ce := cur.ep.Load()
+				if ce != nil {
+					ce.consumed.Add(int64(n))
+				}
+				applyGain(out[:n], p.curGain(cur, ce))
+				return n
+			}
+		}
 		k = a
+	} else {
+		tp.starved = 0
 	}
 	if !curSilent && k > curAvail {
 		k = curAvail

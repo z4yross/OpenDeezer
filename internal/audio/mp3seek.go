@@ -307,6 +307,7 @@ func (m *mp3Stream) seekPartial(pcmOff int64) (int64, bool) {
 		drop = pcmOff - pcmOff%outFrameBytes
 	} else {
 		drop = warm * int64(lay.frame.samples) * outFrameBytes
+		m.estimated = true
 	}
 	if _, err := io.CopyN(io.Discard, dec, drop); err != nil {
 		return 0, false
