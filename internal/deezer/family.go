@@ -74,7 +74,7 @@ func profilePictureURL(md5 string) string {
 		return ""
 	}
 	for _, r := range md5 { // only ever a hex digest; never build a URL from anything else
-		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F') {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
 			return ""
 		}
 	}
