@@ -55,7 +55,7 @@ func TestListenLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer first.Close()
+	defer func() { _ = first.Close() }()
 	addr := first.Addr().(*net.TCPAddr)
 	if !addr.IP.IsLoopback() {
 		t.Fatalf("bound %v, want loopback", addr)
@@ -65,7 +65,7 @@ func TestListenLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer second.Close()
+	defer func() { _ = second.Close() }()
 	got := second.Addr().(*net.TCPAddr)
 	if !got.IP.IsLoopback() || got.Port == addr.Port {
 		t.Fatalf("fallback bound %v (first was %v)", got, addr)
