@@ -34,6 +34,11 @@ package main
 // off, pause and stop, the sleep timer's end-of-track mode, the crossfade or
 // gapless settings changing, a remote device taking over and a track change.
 //
+// Once the overlap is audible the rules narrow (automixMixing): it is cut by
+// the setting being switched off and by whatever takes the incoming track
+// away (stop, a track change, a queue edit), not by a setting that only makes
+// a new plan unwanted.
+//
 // Precedence against the other transition settings:
 //
 //   - Crossfade on (crossfadeMs > 0): the crossfade wins and Automix stays
@@ -74,7 +79,10 @@ const (
 	// automixReinstallLeadMS: a plan the player dropped (a seek back) is set
 	// again only while its start is at least this far ahead.
 	automixReinstallLeadMS = 4_000
-	// automixMaxInstalls bounds how often one pair's plan is set again.
+	// automixMaxInstalls bounds how often a plan is set for one pair of
+	// sources. Every install re-cues the preloaded source, and a seek, a pause
+	// or scrubbing near the end of the track each lead to another one; past
+	// this many the pair gets the ordinary transition.
 	automixMaxInstalls = 4
 	// automixPoll is how often the loop looks again while a track is loaded.
 	automixPoll = time.Second
@@ -97,12 +105,17 @@ type automixPlayer interface {
 	SleepEndOfTrack() bool
 	TimelineExact() bool
 	TransitionPending() bool
+	// TransitionMixing: the overlap has started and the incoming track is
+	// audible.
+	TransitionMixing() bool
 	ClearTransitionPlan() bool
 	// Pair is the current track and the preloaded next one.
 	Pair() (automixPair, bool)
 }
 
-// automixPair is the two tracks of one upcoming transition.
+// automixPair is the two tracks of one upcoming transition. Implementations
+// are comparable: two values are equal exactly when they name the same two
+// sources.
 type automixPair interface {
 	// Current reports whether the player still holds exactly these two.
 	Current() bool
@@ -166,11 +179,13 @@ const (
 
 // automixJob is the work for one pair of tracks.
 type automixJob struct {
-	pair     automixPair
-	cancel   context.CancelFunc
-	state    int
-	plan     audio.TransitionPlan
-	installs int
+	pair   automixPair
+	cancel context.CancelFunc
+	state  int
+	plan   audio.TransitionPlan
+	// curID and nextID are the now-playing track and the armed preload the
+	// job was started for.
+	curID, nextID string
 }
 
 var (
@@ -178,10 +193,27 @@ var (
 	automixKick = make(chan struct{}, 1)
 	automixOnce sync.Once
 
-	// automixMu guards automixCur and the fields of the job it points to.
+	// automixMu guards automixCur, the fields of the job it points to, and
+	// automixInstalls.
 	automixMu  sync.Mutex
 	automixCur *automixJob
+	// automixInstalls counts the plans set for one pair of sources. It
+	// outlives the job: a seek drops the job and the next pass starts a new
+	// one for the same pair, which must not start counting again.
+	automixInstalls struct {
+		pair automixPair
+		n    int
+	}
 )
+
+// automixInstallsFor is the number of plans already set for pair. Caller
+// holds automixMu.
+func automixInstallsFor(pair automixPair) int {
+	if automixInstalls.pair != pair {
+		automixInstalls.pair, automixInstalls.n = pair, 0
+	}
+	return automixInstalls.n
+}
 
 // startAutomix loads the setting and starts the loop. Called once per web
 // server; the loop is started only the first time.
@@ -200,7 +232,12 @@ func setAutomix(on bool) {
 	on = on && automixSupported()
 	automixOn.Store(on)
 	if !on {
-		automixDrop(automixPlayerFor())
+		automixMu.Lock()
+		automixDropLocked(automixPlayerFor())
+		automixInstalls.pair, automixInstalls.n = nil, 0
+		automixMu.Unlock()
+		// Nothing of Automix stays in memory while it is off.
+		automixSegments.Purge()
 		return
 	}
 	kickAutomix()
@@ -310,6 +347,16 @@ func automixStep() (again bool) {
 		automixDropLocked(pl)
 		return false
 	}
+	if automixMixing(pl) {
+		// The overlap is playing. From here only what takes the incoming
+		// track away ends it, and those paths (a queue edit, a skip, a new
+		// play, stop) drop the preload and with it the player's plan, so this
+		// is no longer reached. A setting that merely makes a new plan
+		// unwanted (the end-of-track sleep timer, crossfade) does not cut a
+		// transition that is already audible; the player handles the sleep
+		// timer in the middle of an overlap itself.
+		return again
+	}
 	pair, ok := automixEligible(pl)
 	if !ok {
 		automixDropLocked(pl)
@@ -326,8 +373,11 @@ func automixStep() (again bool) {
 		if pl.TransitionPending() {
 			return again // never decode or analyse next to a running transition
 		}
+		if automixInstallsFor(pair) >= automixMaxInstalls {
+			return again // this pair had its share of re-cues
+		}
 		ctx, cancel := context.WithCancel(context.Background())
-		j = &automixJob{pair: pair, cancel: cancel}
+		j = &automixJob{pair: pair, cancel: cancel, curID: currentTrack().ID, nextID: armedPreload().ID}
 		automixCur = j
 		go j.prepare(ctx)
 		return again
@@ -338,12 +388,22 @@ func automixStep() (again bool) {
 	case automixInstalled:
 		// The player dropped the plan without a track change: a seek. Set it
 		// again while its start is still comfortably ahead.
-		if !pl.TransitionPending() && j.installs < automixMaxInstalls &&
+		if !pl.TransitionPending() &&
 			j.plan.OutStartSample*1000/44100-pl.PositionMS() >= automixReinstallLeadMS {
 			j.install()
 		}
 	}
 	return again
+}
+
+// automixMixing reports whether the plan of the current job is audibly under
+// way for the tracks it was made for: the player is mixing, its two sources
+// are still the job's, and now-playing and the armed preload have not moved.
+// Caller holds automixMu.
+func automixMixing(pl automixPlayer) bool {
+	j := automixCur
+	return j != nil && j.state == automixInstalled && pl.TransitionMixing() && j.pair.Current() &&
+		currentTrack().ID == j.curID && armedPreload().ID == j.nextID
 }
 
 // prepare runs the decode and analysis off every lock and hands the plan to
@@ -370,7 +430,12 @@ func (j *automixJob) prepare(ctx context.Context) {
 // start, a transition already under way, a position that is not exact, the
 // pair gone) leaves the ordinary transition in place. Caller holds automixMu.
 func (j *automixJob) install() {
-	j.installs++
+	if automixInstallsFor(j.pair) >= automixMaxInstalls {
+		j.state = automixGaveUp
+		odlog.Debug("automix: plan set %d times for this pair, ordinary transition", automixMaxInstalls)
+		return
+	}
+	automixInstalls.n++
 	if err := j.pair.Install(j.plan); err != nil {
 		j.state = automixGaveUp
 		odlog.Debug("automix: plan not set, ordinary transition: %v", err)

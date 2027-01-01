@@ -190,7 +190,7 @@ func Plan(tail, head Edge, lim Limits) (audio.TransitionPlan, error) {
 	// Latest beat of the outgoing grid that still leaves room for the overlap.
 	k := math.Floor((float64(end-length-tail.Start) - tail.Analysis.Phase) / pa)
 	outRel := int64(math.Round(tail.Analysis.Phase + k*pa))
-	if k < 0 || outRel < tail.AudibleFrom {
+	if outRel < 0 || outRel < tail.AudibleFrom {
 		return audio.TransitionPlan{}, ErrNoRoom
 	}
 
@@ -203,6 +203,13 @@ func Plan(tail, head Edge, lim Limits) (audio.TransitionPlan, error) {
 		j = 0
 	}
 	in := int64(math.Round(head.Analysis.Phase + j*pb))
+	// beat.Analyze keeps Phase in [0, Period), so the grid has no beat before
+	// the segment. Should an analysis ever carry one, take the first beat
+	// that is inside the track.
+	for in < 0 {
+		j++
+		in = int64(math.Round(head.Analysis.Phase + j*pb))
+	}
 	// What the overlap plays of the incoming track must lie in the part of it
 	// that was analysed, where the grid is known to hold.
 	inEnd := in + int64(math.Ceil(float64(length)*rate)) + 1
@@ -292,6 +299,12 @@ func edge(ctx context.Context, cache *audio.SegmentCache,
 		}
 	}
 	seg, err := decode(ctx, cache, SegmentDur)
+	if keyed {
+		// The decode left the segment's PCM (about 16 MB) in the cache. It is
+		// only wanted for the analysis below, so it goes on every way out of
+		// here, also when the caller was cancelled in between.
+		defer cache.DropPCM(key)
+	}
 	if err != nil {
 		return Edge{}, err
 	}
@@ -301,7 +314,6 @@ func edge(ctx context.Context, cache *audio.SegmentCache,
 	e := analyze(seg)
 	if keyed {
 		cache.SetAnalysis(key, e)
-		cache.DropPCM(key)
 	}
 	return e, nil
 }

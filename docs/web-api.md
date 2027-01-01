@@ -2396,7 +2396,10 @@ adds the two things those calls do:
   `repeat: one`. A pause, a stop, a queue edit, a skip, a track change or
   switching the setting off cancels the work in flight and the planned
   transition; a seek cancels it too, and it is planned again if enough of
-  the track is left. Not offered on Android (`automixAvailable` is false).
+  the track is left (a plan is set at most 4 times for one pair of tracks).
+  Once the overlap is playing it is only cut by switching the setting off,
+  a stop, a pause, a seek, a track change or a queue edit. Not offered on
+  Android (`automixAvailable` is false).
 
 The library build (c-archive / c-shared) is unchanged: there these hooks
 compile to nothing, and the native frontends keep reporting and preloading

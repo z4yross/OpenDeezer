@@ -8,9 +8,9 @@ import (
 // TransitionPair names the current track and the preloaded next one as they
 // were at one moment. It is how code outside this package analyses the two
 // tracks of an upcoming transition (OutgoingTail, IncomingHead) and then sets
-// a plan for exactly those two (SetTransitionPlanFor): a plan computed for a
-// pair that has since been replaced is refused instead of being applied to
-// whatever is playing now.
+// a plan for those two (SetTransitionPlanFor): a plan computed for a pair
+// that has since been replaced is refused, or at worst dropped before it
+// plays, instead of being applied to whatever is playing now.
 //
 // A pair holds no resources of its own. Once either track has been replaced
 // its decodes fail with ErrSegmentSourceClosed.
@@ -35,6 +35,11 @@ func (p *Player) IsCurrent(pair TransitionPair) bool {
 		p.cur.Load() == pair.cur && p.next.Load() == pair.next &&
 		!pair.cur.dead.Load() && !pair.next.dead.Load()
 }
+
+// TransitionMixing reports whether a planned transition has started and the
+// incoming track is audible: the overlap is running, or it has finished and
+// the promote is about to happen. Clearing the plan now would be heard.
+func (p *Player) TransitionMixing() bool { return p.planMixing() }
 
 func sourceTrackID(s *source) string {
 	if s == nil || s.plan == nil {
@@ -119,7 +124,13 @@ func (tp TransitionPair) IncomingHead(ctx context.Context, cache *SegmentCache, 
 
 // SetTransitionPlanFor is SetTransitionPlan for the pair the plan was
 // computed for. It returns ErrNoTransitionPair, and changes nothing, when
-// either track has been replaced since.
+// either track is found to have been replaced since.
+//
+// The check is made under the plan lock, which Play, Stop, Preload and
+// ClearPreload do not take: one of them can replace a track while this call
+// is arming the plan. Such a plan never plays. The callback only follows a
+// plan whose two sources are the ones it is reading, and the manage goroutine
+// drops a plan for sources that are gone on its next tick.
 func (p *Player) SetTransitionPlanFor(pair TransitionPair, plan TransitionPlan) error {
 	p.planMu.Lock()
 	defer p.planMu.Unlock()

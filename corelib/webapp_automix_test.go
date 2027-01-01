@@ -35,6 +35,7 @@ type mixPlayer struct {
 	sleepEOT  bool
 	exact     bool
 	pending   bool // a plan is armed
+	mixing    bool // its overlap is playing
 	pair      *mixPair
 	pairAsks  int
 	clears    int
@@ -52,12 +53,13 @@ func (p *mixPlayer) SleepEndOfTrack() bool {
 }
 func (p *mixPlayer) TimelineExact() bool     { p.mu.Lock(); defer p.mu.Unlock(); return p.exact }
 func (p *mixPlayer) TransitionPending() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.pending }
+func (p *mixPlayer) TransitionMixing() bool  { p.mu.Lock(); defer p.mu.Unlock(); return p.mixing }
 func (p *mixPlayer) ClearTransitionPlan() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.clears++
 	had := p.pending
-	p.pending = false
+	p.pending, p.mixing = false, false
 	return had
 }
 func (p *mixPlayer) Pair() (automixPair, bool) {
@@ -567,6 +569,139 @@ func TestAutomixSetsThePlanAgainAfterASeek(t *testing.T) {
 	}
 	if _, _, installs := pair.counts(); installs != automixMaxInstalls {
 		t.Fatalf("%d installs, want the cap of %d", installs, automixMaxInstalls)
+	}
+}
+
+// Scrubbing near the end of a track: every seek out of the lead drops the
+// job, and every return starts a new one for the same two sources. The count
+// of plans set belongs to the pair, not to the job, so the preloaded source
+// is re-cued a bounded number of times however long this goes on.
+func TestAutomixInstallCapSurvivesNewJobs(t *testing.T) {
+	pl, pair := automixScene(t)
+	setAutomix(true)
+	for i := 0; i < 3*automixMaxInstalls; i++ {
+		pl.set(func(p *mixPlayer) { p.pos = 150_000 }) // inside the lead
+		want := min(i+1, automixMaxInstalls)
+		deadline := time.Now().Add(200 * time.Millisecond)
+		for {
+			automixStep()
+			if _, _, installs := pair.counts(); installs >= want || (i >= automixMaxInstalls && time.Now().After(deadline)) {
+				break
+			}
+			if time.Now().After(deadline.Add(5 * time.Second)) {
+				t.Fatalf("round %d: plan not set", i)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		pl.set(func(p *mixPlayer) { p.pos, p.pending = 10_000, false }) // seek far back: the player drops the plan
+		automixStep()
+		if _, ok := automixJobState(); ok {
+			t.Fatalf("round %d: the job survived the seek out of the lead", i)
+		}
+	}
+	prepares, _, installs := pair.counts()
+	if installs != automixMaxInstalls {
+		t.Fatalf("%d plans set over %d seeks, want the cap of %d", installs, 3*automixMaxInstalls, automixMaxInstalls)
+	}
+	if prepares != automixMaxInstalls {
+		t.Fatalf("%d prepares, want %d: past the cap no new job starts", prepares, automixMaxInstalls)
+	}
+	// New sources (the next track armed again) start a new count.
+	pair.mu.Lock()
+	pair.gone = true
+	pair.mu.Unlock()
+	fresh := &mixPair{pl: pl, plan: mixPlan}
+	pl.set(func(p *mixPlayer) { p.pair, p.pos = fresh, 150_000 })
+	eventually(t, "the new pair's plan", func() bool {
+		automixStep()
+		_, _, installs := fresh.counts()
+		return installs == 1
+	})
+}
+
+// Once the overlap is audible, a setting that only makes a new plan unwanted
+// does not cut it. The player deals with the end-of-track sleep timer in the
+// middle of an overlap on its own.
+func TestAutomixRunningTransitionSurvivesSoftChanges(t *testing.T) {
+	for name, change := range map[string]func(p *mixPlayer){
+		"sleep timer set to end of track": func(p *mixPlayer) { p.sleepEOT = true },
+		"crossfade switched on":           func(p *mixPlayer) { p.crossfade = 3000 },
+		"position no longer exact":        func(p *mixPlayer) { p.exact = false },
+		"gapless flag off":                func(p *mixPlayer) { p.gapless = false },
+	} {
+		t.Run(name, func(t *testing.T) {
+			pl, pair := automixScene(t)
+			planned(t, pl, pair)
+			pl.set(func(p *mixPlayer) { p.mixing, p.pos = true, 190_000 })
+			pl.set(change)
+			_, _, installs, clears := settled(pl, pair)
+			if clears != 0 || installs != 1 || !pl.TransitionPending() {
+				t.Fatalf("running transition touched: %d clears, %d installs, pending %v", clears, installs, pl.TransitionPending())
+			}
+			if st, ok := automixJobState(); !ok || st != automixInstalled {
+				t.Fatalf("job state %d (present %v), want installed", st, ok)
+			}
+			// The same change before the overlap starts does clear the plan.
+			pl.set(func(p *mixPlayer) { p.mixing = false })
+			if _, _, _, clears := settled(pl, pair); clears == 0 || pl.TransitionPending() {
+				t.Fatalf("armed plan kept: %d clears, pending %v", clears, pl.TransitionPending())
+			}
+		})
+	}
+}
+
+// What takes the incoming track away, and the setting itself, still end a
+// transition that is running.
+func TestAutomixRunningTransitionHardCancels(t *testing.T) {
+	for name, do := range map[string]func(pl *mixPlayer){
+		"setting switched off": func(*mixPlayer) { setAutomix(false) },
+		"track change":         func(*mixPlayer) { setCurrentTrack(mixC) },
+		"queue edit":           func(*mixPlayer) { _ = engineQueueRemove(1) },
+		"preload dropped":      func(*mixPlayer) { clearEnginePreload() },
+		"repeat one":           func(*mixPlayer) { engineSetRepeat("one") },
+		// The real player forgets its plan on Stop; the job must go with it.
+		"stop": func(pl *mixPlayer) {
+			pl.set(func(p *mixPlayer) { p.state, p.mixing, p.pending = audio.Stopped, false, false })
+		},
+		"sources replaced": func(pl *mixPlayer) {
+			pl.pair.mu.Lock()
+			pl.pair.gone = true
+			pl.pair.mu.Unlock()
+			pl.set(func(p *mixPlayer) { p.pair = nil })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pl, pair := automixScene(t)
+			planned(t, pl, pair)
+			pl.set(func(p *mixPlayer) { p.mixing, p.pos = true, 190_000 })
+			do(pl)
+			_, _, installs, clears := settled(pl, pair)
+			if _, ok := automixJobState(); ok {
+				t.Fatal("the job survived")
+			}
+			if name != "stop" && clears == 0 {
+				t.Fatal("the running plan was not cleared")
+			}
+			if installs != 1 {
+				t.Fatalf("%d installs, want 1", installs)
+			}
+		})
+	}
+}
+
+// Switching Automix off releases the decoded segments and analyses it cached.
+func TestAutomixOffReleasesTheSegmentCache(t *testing.T) {
+	automixScene(t)
+	setAutomix(true)
+	key := audio.SegmentKey{TrackID: "A", Pos: audio.SegmentTail, Dur: automix.SegmentDur}
+	automixSegments.Put(key, &audio.Segment{PCM: make([]float32, 4096), Channels: 2, SampleRate: 44100})
+	automixSegments.SetAnalysis(key, automix.Edge{})
+	if automixSegments.Len() == 0 || automixSegments.PCMBytes() == 0 {
+		t.Fatal("the cache did not take the segment")
+	}
+	setAutomix(false)
+	if n, b := automixSegments.Len(), automixSegments.PCMBytes(); n != 0 || b != 0 {
+		t.Fatalf("after switching off: %d entries, %d bytes of PCM", n, b)
 	}
 }
 

@@ -187,8 +187,41 @@ func TestAudibleBounds(t *testing.T) {
 	}
 }
 
+// beat.Analyze never returns a phase below zero (see
+// TestPhaseStaysInsideTheFirstBeat there). Plan still must not turn one into
+// a position before the start of a track.
+func TestPlanNegativePhase(t *testing.T) {
+	head := headOf(grid(120, -300)) // beats at -300, 21750, ...
+	plan, err := Plan(tailOf(200*rate, grid(120, 0)), head, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.InStartOffset != 21750 {
+		t.Errorf("incoming offset %d, want the first beat inside the track (21750)", plan.InStartOffset)
+	}
+	// A tail grid whose phase is negative still starts on one of its beats.
+	tail := tailOf(200*rate, grid(120, -300))
+	plan, err = Plan(tail, headOf(grid(120, 0)), Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel := plan.OutStartSample - tail.Start; rel < 0 || (rel+300)%22050 != 0 {
+		t.Errorf("start %d frames into the tail segment: not on its grid", rel)
+	}
+	// With no beat of the grid inside the segment before the overlap there
+	// is no room.
+	short := tailOf(200*rate, grid(120, -300))
+	short.AudibleTo = 8*rate + 100
+	if plan, err := Plan(short, headOf(grid(120, 0)), Limits{}); !errors.Is(err, ErrNoRoom) {
+		t.Errorf("Plan = %+v, %v; want ErrNoRoom", plan, err)
+	}
+}
+
 // fakeSource records what Prepare asks of it.
 type fakeSource struct {
+	// afterTail, when set, runs once the tail has been decoded (and cached).
+	afterTail  func()
+	afterHead  func()
 	plannable  bool
 	calls      []string
 	tailErr    error
@@ -219,6 +252,9 @@ func (f *fakeSource) OutgoingTail(ctx context.Context, c *audio.SegmentCache, d 
 		k, _ := f.OutgoingTailKey(d)
 		c.Put(k, s)
 	}
+	if f.afterTail != nil {
+		f.afterTail()
+	}
 	return s, nil
 }
 func (f *fakeSource) IncomingHead(ctx context.Context, c *audio.SegmentCache, d time.Duration) (*audio.Segment, error) {
@@ -232,6 +268,9 @@ func (f *fakeSource) IncomingHead(ctx context.Context, c *audio.SegmentCache, d 
 	if c != nil {
 		k, _ := f.IncomingHeadKey(d)
 		c.Put(k, s)
+	}
+	if f.afterHead != nil {
+		f.afterHead()
 	}
 	return s, nil
 }
@@ -318,5 +357,35 @@ func TestPrepareStopsOnErrors(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Prepare did not return after its context was cancelled")
+	}
+}
+
+// A cancel that lands between a decode and its analysis must not leave the
+// decoded PCM in the cache: nothing would ever come back for it.
+func TestPrepareDropsPCMWhenCancelled(t *testing.T) {
+	analyses := fakeAnalysis(t)
+	cache := audio.NewSegmentCache(0, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	src := &fakeSource{plannable: true, afterTail: cancel}
+	if _, err := Prepare(ctx, src, cache); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Prepare = %v, want context.Canceled", err)
+	}
+	if *analyses != 0 || len(src.calls) != 1 {
+		t.Errorf("after the cancel: %d analyses, decodes %v", *analyses, src.calls)
+	}
+	if got := cache.PCMBytes(); got != 0 {
+		t.Fatalf("%d bytes of PCM left in the cache after a cancelled Prepare", got)
+	}
+
+	// The same for a head decode that completes after its context ended.
+	cache = audio.NewSegmentCache(0, 0)
+	ctx, cancel = context.WithCancel(context.Background())
+	src = &fakeSource{plannable: true}
+	src.afterHead = cancel
+	if _, err := Prepare(ctx, src, cache); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Prepare = %v, want context.Canceled", err)
+	}
+	if got := cache.PCMBytes(); got != 0 {
+		t.Fatalf("%d bytes of PCM left in the cache after a cancel during the head", got)
 	}
 }

@@ -100,3 +100,47 @@ func TestTransitionPairTailWaitsForDownload(t *testing.T) {
 		t.Errorf("head of a zero pair = %v, want ErrNoTransitionPair", err)
 	}
 }
+
+func TestSegmentCachePurge(t *testing.T) {
+	c := NewSegmentCache(0, 0)
+	for i, id := range []string{"a", "b"} {
+		key := SegmentKey{TrackID: id}
+		c.Put(key, &Segment{PCM: make([]float32, 100*(i+1)), Channels: 2, SampleRate: sampleRate})
+		c.SetAnalysis(key, id)
+	}
+	c.DropPCM(SegmentKey{TrackID: "a"})
+	if c.Len() != 2 || c.PCMBytes() != 800 {
+		t.Fatalf("before: %d entries, %d bytes", c.Len(), c.PCMBytes())
+	}
+	c.Purge()
+	if c.Len() != 0 || c.PCMBytes() != 0 {
+		t.Fatalf("after Purge: %d entries, %d bytes", c.Len(), c.PCMBytes())
+	}
+	if _, _, ok := c.Get(SegmentKey{TrackID: "b"}); ok {
+		t.Fatal("an entry survived Purge")
+	}
+	// The cache is usable afterwards.
+	c.Put(SegmentKey{TrackID: "c"}, &Segment{PCM: make([]float32, 10), Channels: 2, SampleRate: sampleRate})
+	if c.Len() != 1 || c.PCMBytes() != 40 {
+		t.Fatalf("after a Put: %d entries, %d bytes", c.Len(), c.PCMBytes())
+	}
+}
+
+// TransitionMixing is false for an armed plan and true once the overlap runs.
+func TestTransitionMixing(t *testing.T) {
+	cur := clickTrack(6*sampleRate, 22050, 0, 0)
+	next := clickTrack(20*sampleRate, 22050, 0, 1)
+	p := newTransitionPlayer(t, cur, next)
+	if p.TransitionMixing() {
+		t.Fatal("mixing without a plan")
+	}
+	setPlan(t, p, TransitionPlan{OutStartSample: 3 * sampleRate, LengthSamples: 2 * sampleRate, InRate: 1})
+	pull(t, p, sampleRate)
+	if !p.TransitionPending() || p.TransitionMixing() {
+		t.Fatalf("armed: pending %v, mixing %v; want true, false", p.TransitionPending(), p.TransitionMixing())
+	}
+	pull(t, p, 3*sampleRate)
+	if !p.TransitionMixing() {
+		t.Fatal("not mixing one second into the overlap")
+	}
+}
