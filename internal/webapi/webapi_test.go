@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1304,6 +1305,37 @@ func TestVersionsRoutes(t *testing.T) {
 		f := &fakeEngine{err: ErrNotLoggedIn}
 		if code, _, _ := do(t, f, tc.method, tc.path, tc.body); code != 401 {
 			t.Errorf("%s %s logged out: status %d, want 401", tc.method, tc.path, code)
+		}
+	}
+}
+
+// Options.BodyFor has the last word on a body, and a rewrite that fails is a
+// 500 the client can read, never the body it was meant to change.
+func TestBodyForRewritesOrRefuses(t *testing.T) {
+	fail := false
+	h := New(&fakeEngine{}, Options{BodyFor: func(r *http.Request) func([]byte) ([]byte, error) {
+		if r.Header.Get("X-Guest") == "" {
+			return nil
+		}
+		return func(b []byte) ([]byte, error) {
+			if fail {
+				return nil, errors.New("no")
+			}
+			return []byte(`{"rewritten":` + strconv.Itoa(len(b)) + `}`), nil
+		}
+	}})
+	guest := map[string]string{"X-Guest": "1"}
+	for _, path := range []string{"/api/queue", "/api/player", "/api/state"} {
+		if code, m, raw := doWith(t, h, "GET", path, "", nil); code != 200 || m["rewritten"] != nil {
+			t.Errorf("GET %s as it is: %d %s", path, code, raw)
+		}
+		fail = false
+		if code, m, raw := doWith(t, h, "GET", path, "", guest); code != 200 || m["rewritten"] == nil {
+			t.Errorf("GET %s rewritten: %d %s", path, code, raw)
+		}
+		fail = true
+		if code, m, raw := doWith(t, h, "GET", path, "", guest); code != 500 || m["error"] != "could not encode response" {
+			t.Errorf("GET %s with a failing rewrite: %d %s", path, code, raw)
 		}
 	}
 }

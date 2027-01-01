@@ -101,9 +101,18 @@ func (h *Handler) handleEvents(w http.ResponseWriter, r *http.Request) {
 		conn = c
 	}
 	lastQueueVersion, lastQueueIndex, queueSent := uint64(0), 0, false
+	// marshal is the JSON of an event as this caller reads it (Options.BodyFor).
+	rewrite := h.rewriteFor(r)
+	marshal := func(v any) ([]byte, error) {
+		b, err := json.Marshal(v)
+		if err == nil && rewrite != nil {
+			b, err = rewrite(b)
+		}
+		return b, err
+	}
 	// emit sends each event whose payload differs from the last one sent.
 	emit := func() error {
-		if b, err := json.Marshal(h.eng.AuthStatus()); err == nil && string(b) != lastAuth {
+		if b, err := marshal(h.eng.AuthStatus()); err == nil && string(b) != lastAuth {
 			if err := write("event: auth\ndata: " + string(b) + "\n\n"); err != nil {
 				return err
 			}
@@ -112,7 +121,7 @@ func (h *Handler) handleEvents(w http.ResponseWriter, r *http.Request) {
 		st := h.eng.PlayerState()
 		if !queueSent || st.QueueVersion != lastQueueVersion || st.QueueIndex != lastQueueIndex {
 			if q, err := h.eng.Queue(); err == nil {
-				if b, err := json.Marshal(q); err == nil {
+				if b, err := marshal(q); err == nil {
 					if err := write("event: queue\ndata: " + string(b) + "\n\n"); err != nil {
 						return err
 					}
@@ -120,14 +129,14 @@ func (h *Handler) handleEvents(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		if b, err := json.Marshal(st); err == nil && string(b) != lastState {
+		if b, err := marshal(st); err == nil && string(b) != lastState {
 			if err := write("event: state\ndata: " + string(b) + "\n\n"); err != nil {
 				return err
 			}
 			lastState = string(b)
 		}
 		if amb := h.ambientStatus(); amb != nil {
-			if b, err := json.Marshal(amb); err == nil && string(b) != lastAmbient {
+			if b, err := marshal(amb); err == nil && string(b) != lastAmbient {
 				if err := write("event: ambient\ndata: " + string(b) + "\n\n"); err != nil {
 					return err
 				}
@@ -135,7 +144,7 @@ func (h *Handler) handleEvents(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if conn != nil {
-			if b, err := json.Marshal(conn.ConnectStatus()); err == nil && string(b) != lastConnect {
+			if b, err := marshal(conn.ConnectStatus()); err == nil && string(b) != lastConnect {
 				if err := write("event: connect\ndata: " + string(b) + "\n\n"); err != nil {
 					return err
 				}
@@ -217,6 +226,12 @@ func (h *Handler) handleState(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not encode response")
 		return
+	}
+	if rewrite := h.rewriteFor(r); rewrite != nil {
+		if body, err = rewrite(body); err != nil {
+			writeError(w, http.StatusInternalServerError, "could not encode response")
+			return
+		}
 	}
 	sum := sha256.Sum256(body)
 	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
