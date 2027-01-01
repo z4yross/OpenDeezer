@@ -1,6 +1,8 @@
 package audio
 
 import (
+	"context"
+	"errors"
 	"io"
 	"os"
 	"sync"
@@ -315,6 +317,103 @@ func (b *streamBuffer) Seek(off int64, whence int) (int64, error) {
 	}
 	b.pos = abs
 	return abs, nil
+}
+
+// errBufferClosed is returned by readAt once the buffer has been torn down
+// (its source was killed).
+var errBufferClosed = errors.New("audio: stream buffer closed")
+
+// errNotBuffered is returned by a non-waiting readAt for bytes the download
+// has not delivered yet.
+var errNotBuffered = errors.New("audio: bytes not buffered yet")
+
+// readAt copies up to len(p) bytes found at the absolute stream offset off
+// into p. Unlike Read and Seek it never touches b.pos, the cursor that belongs
+// to the playback decoder, so any number of readAt callers can run next to it.
+//
+// With wait set it blocks until at least one byte at off has arrived, the
+// download finished (io.EOF, or the download's error) or ctx is done. ctx
+// only interrupts a wait when the caller has registered b.wake with
+// context.AfterFunc. Without wait it returns errNotBuffered instead of
+// blocking. The lock is held for a single copy (or one ReadAt of the spill
+// file, as Read does), so callers should ask for modest chunks.
+func (b *streamBuffer) readAt(ctx context.Context, p []byte, off int64, wait bool) (int, error) {
+	if off < 0 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for {
+		if b.closed {
+			return 0, errBufferClosed
+		}
+		if off < b.sizeLocked() {
+			break
+		}
+		if b.done {
+			if b.err != nil {
+				return 0, b.err
+			}
+			return 0, io.EOF
+		}
+		if !wait {
+			return 0, errNotBuffered
+		}
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		b.cond.Wait()
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if !b.useDiskSpill {
+		return copy(p, b.buf[off:]), nil
+	}
+	if off >= b.inMemOffset {
+		return copy(p, b.buf[off-b.inMemOffset:]), nil
+	}
+	if b.file == nil {
+		return 0, io.ErrUnexpectedEOF
+	}
+	// Older than the resident window: the spill file holds every byte ever
+	// appended (append uses WriteAt), so this never depends on where the
+	// window currently sits.
+	if want := b.inMemOffset - off; int64(len(p)) > want {
+		p = p[:want]
+	}
+	n, err := b.file.ReadAt(p, off)
+	if n > 0 {
+		return n, nil
+	}
+	if err == nil || err == io.EOF {
+		err = io.ErrUnexpectedEOF
+	}
+	return 0, err
+}
+
+// sizeLocked is the number of bytes appended so far. b.mu must be held.
+func (b *streamBuffer) sizeLocked() int64 {
+	if b.useDiskSpill {
+		return b.writePos
+	}
+	return int64(len(b.buf))
+}
+
+// wake rouses every waiter so it re-checks its condition; readAt callers hook
+// it to their context with context.AfterFunc.
+func (b *streamBuffer) wake() {
+	b.mu.Lock()
+	b.cond.Broadcast()
+	b.mu.Unlock()
+}
+
+// snapshot reports how many bytes have arrived, whether the producer has
+// finished, whether the buffer was torn down, and the producer's error.
+func (b *streamBuffer) snapshot() (size int64, done, closed bool, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.sizeLocked(), b.done, b.closed, b.err
 }
 
 // pcmRing is a fixed-capacity circular FIFO of decoded interleaved s16 PCM. The
