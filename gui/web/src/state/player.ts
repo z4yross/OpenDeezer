@@ -16,7 +16,7 @@ import { enterLocal, leaveLocal, localPlayer } from './playerLocal';
 import type { PlaybackActions } from './playerLocal';
 import { mockPlayer } from './playerMock';
 import { followControlled, remoteActive, remotePlayer, setLocalBackend } from './playerRemote';
-import { requestNotice, somethingOn } from './requests';
+import { asksBeforeReplacing, replaceNotice, requestNotice } from './requests';
 import { isDevice } from './role';
 import type { PlayerActions, PlayerState } from './store';
 import { store } from './store';
@@ -84,8 +84,8 @@ function request(id: string): void {
  * for again first, so one tap never ends what the room is listening to.
  */
 function replacing(what: string, run: () => void): void {
-  if (!guest() || !somethingOn(store.get())) return run();
-  notify(`${what ? `Playing ${what}` : 'This'} replaces the queue for everybody.`, { label: 'Play anyway', run });
+  if (!asksBeforeReplacing(guest(), store.get())) return run();
+  notify(replaceNotice(what), { label: 'Play anyway', run });
 }
 
 setLocalBackend(here);

@@ -18,6 +18,20 @@ export function somethingOn(player: Heard): boolean {
 }
 
 /**
+ * Whether a start that replaces the queue (an album, a playlist, Flow, a saved mix) is asked for again first: only
+ * for a guest, and only while something is on. The computer's own window and a device that plays by itself start
+ * it at once.
+ */
+export function asksBeforeReplacing(guest: boolean, player: Heard): boolean {
+  return guest && somethingOn(player);
+}
+
+/** What the guest is told before such a start; the notice carries the "Play anyway" button. */
+export function replaceNotice(what: string): string {
+  return `${what ? `Playing ${what}` : 'This'} replaces the queue for everybody.`;
+}
+
+/**
  * The line shown after a request, read off the queue the engine answered with. "" when the song is the one that
  * plays now: the player shows that by itself.
  *
