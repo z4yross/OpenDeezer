@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -191,9 +192,13 @@ func TestStoreSaveFailureRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The parent "directory" is a file: MkdirAll fails. Reading below a file
-	// is "not found" on Windows and ENOTDIR elsewhere, which Open reports
-	// next to the empty store it still returns; either is fine here.
-	s, _ := Open(filepath.Join(blocker, "blocklist-1.json"))
+	// is "not found" on Windows, which Open takes for an empty list, and
+	// ENOTDIR elsewhere, which it reports next to the empty store it still
+	// returns. Nothing else is expected.
+	s, err := Open(filepath.Join(blocker, "blocklist-1.json"))
+	if err != nil && !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("open below a file: %v", err)
+	}
 	if s == nil {
 		t.Fatal("Open returned no store")
 	}
