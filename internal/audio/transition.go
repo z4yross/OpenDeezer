@@ -189,7 +189,7 @@ func (p *Player) SetTransitionPlan(plan TransitionPlan) error {
 	if next.durMS > 0 && sc.srcFrame(plan.LengthSamples) >= next.durMS*sampleRate/1000 {
 		return fmt.Errorf("transition plan: overlap runs past the end of the incoming track")
 	}
-	if cur.inexact.Load() || cur.seekTo.Load() >= 0 {
+	if cur.inexact.Load() || cur.seekPending() {
 		return ErrTransitionInexact
 	}
 	// Too late when the start is closer than the incoming source needs to be
@@ -285,7 +285,7 @@ func (p *Player) holdPromote(next *source) bool {
 	if at == 0 || time.Now().UnixNano()-at > int64(planRefillWait) {
 		return false
 	}
-	return next.seekTo.Load() >= 0 || (next.ring.buffered() < planPrimeBytes && !next.eof.Load())
+	return next.seekPending() || (next.ring.buffered() < planPrimeBytes && !next.eof.Load())
 }
 
 // TimelineExact reports whether the current track's position is known to the
@@ -294,19 +294,12 @@ func (p *Player) holdPromote(next *source) bool {
 // track that came in through the ms-based crossfade.
 func (p *Player) TimelineExact() bool {
 	cur := p.cur.Load()
-	return cur != nil && !cur.inexact.Load() && cur.seekTo.Load() < 0
+	return cur != nil && !cur.inexact.Load() && !cur.seekPending()
 }
 
-// recue seeks a source nobody is listening to yet and empties its ring. The
-// flush is what wakes a decoder blocked on a full ring, but it can also land
-// after a quick decoder already served the seek and wrote its first chunks,
-// throwing those away; asking a second time makes the decoder start over in
-// that case, so the ring always ends up holding the stream from off.
-func (s *source) recue(off int64) {
-	s.requestSeek(off)
-	s.ring.flush()
-	s.requestSeek(off)
-}
+// recue seeks a source nobody is listening to yet and empties its ring, so
+// the ring ends up holding the stream from off (see seekFlush).
+func (s *source) recue(off int64) { s.seekFlush(off) }
 
 // dropPlanLocked retires tp: marks it cancelled, unpublishes it and re-cues
 // the incoming source if it is still the preloaded one. Caller holds planMu.
@@ -405,7 +398,7 @@ func (p *Player) managePlan() (fire bool) {
 		// The outgoing track is consumed in lockstep with the incoming one, so
 		// an incoming track that has nothing more to give would stall the pair
 		// forever. Give the plan up; the ordinary finish logic takes over.
-		if next.eof.Load() && next.seekTo.Load() < 0 && next.ring.buffered() == 0 {
+		if next.eof.Load() && !next.seekPending() && next.ring.buffered() == 0 {
 			p.dropPlanLocked(tp)
 		}
 	}
@@ -554,7 +547,7 @@ func (p *Player) planCanStart(tp *activePlan) bool {
 	if p.sleepArmed.Load() && p.sleepEOT.Load() {
 		return false
 	}
-	if tp.ep.failed.Load() || tp.next.ep.Load() != tp.ep || tp.next.seekTo.Load() >= 0 {
+	if tp.ep.failed.Load() || tp.next.ep.Load() != tp.ep || tp.next.seekPending() {
 		return false
 	}
 	b := tp.next.ring.buffered()
@@ -578,7 +571,7 @@ func (p *Player) mixPlanned(tp *activePlan, out []byte) int {
 	// Lockstep: take the same number of frames from both rings, so a short
 	// ring delays the pair instead of sliding the tracks apart. Once the
 	// outgoing track has really ended it just contributes silence.
-	curEOF := cur.eof.Load() && cur.seekTo.Load() < 0
+	curEOF := cur.eof.Load() && !cur.seekPending()
 	curAvail := int64(cur.ring.buffered() / frameBytes)
 	curSilent := curEOF && curAvail == 0
 	if a := int64(next.ring.buffered() / frameBytes); k > a {

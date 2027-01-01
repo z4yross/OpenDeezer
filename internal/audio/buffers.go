@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 )
 
 // streamBuffer is an in-memory, growing, seekable byte buffer fed by a
@@ -407,6 +408,18 @@ func (r *pcmRing) flush() uint64 {
 	r.cond.Broadcast()
 	r.mu.Unlock()
 	return s
+}
+
+// flushPublish empties the ring like flush and stores the new sequence in gen
+// while still holding the ring lock, so a writer whose write fails because
+// of this flush already finds the sequence there.
+func (r *pcmRing) flushPublish(gen *atomic.Uint64) {
+	r.mu.Lock()
+	r.head, r.size = 0, 0
+	r.flushSeq++
+	gen.Store(r.flushSeq)
+	r.cond.Broadcast()
+	r.mu.Unlock()
 }
 
 func (r *pcmRing) seq() uint64 {

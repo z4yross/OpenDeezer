@@ -19,8 +19,12 @@ import (
 // stage, seek handling, ring), with no network or codec involved.
 func trackSource(pcm []byte) *source {
 	frames := int64(len(pcm) / frameBytes)
-	s := newSource(&deezer.StreamPlan{Format: "MP3", TrackID: "t", Encrypted: true}, frames*1000/sampleRate)
-	go s.decodeLoop(&memPCM{buf: pcm})
+	return trackSourceFrom(&memPCM{buf: pcm}, frames*1000/sampleRate)
+}
+
+func trackSourceFrom(dec pcmStream, durMS int64) *source {
+	s := newSource(&deezer.StreamPlan{Format: "MP3", TrackID: "t", Encrypted: true}, durMS)
+	go s.decodeLoop(dec)
 	return s
 }
 
@@ -54,7 +58,7 @@ func waitRing(t *testing.T, s *source, need int) {
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if s.ring.buffered() >= need || (s.eof.Load() && s.seekTo.Load() < 0) || s.dead.Load() {
+		if s.ring.buffered() >= need || (s.eof.Load() && !s.seekPending()) || s.dead.Load() {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -1165,7 +1169,7 @@ func TestPlanRefusedOnInexactTimeline(t *testing.T) {
 	// An exact seek makes the track usable again.
 	p.state.Store(int32(Paused))
 	p.SeekMS(100)
-	waitFor(t, "seek", func() bool { return cur.seekTo.Load() < 0 })
+	waitFor(t, "seek", func() bool { return !cur.seekPending() })
 	if !p.TimelineExact() {
 		t.Fatal("an exact seek must clear the flag")
 	}
@@ -1313,6 +1317,7 @@ func TestHoldPromoteAfterRecue(t *testing.T) {
 		t.Fatal("a re-cued source with its seek pending must hold the promote")
 	}
 	s.seekTo.Store(-1)
+	s.servedSeq.Store(s.flushGen.Load()) // as if the decoder had served it
 	if !p.holdPromote(s) {
 		t.Fatal("an empty ring just after a re-cue must hold the promote")
 	}

@@ -185,14 +185,22 @@ type source struct {
 	rgFac  float64 // ReplayGain amplitude factor (immutable; read from RT callback)
 	// cache is the optional raw-stream cache handed down from the Player
 	// (nil = off). Immutable once download() starts.
-	cache   StreamCache
-	sb      *streamBuffer
-	ring    *pcmRing
-	eof     atomic.Bool  // decoder reached end and ring will not grow
-	seekTo  atomic.Int64 // pending PCM-byte seek target, or -1
-	dead    atomic.Bool
-	errMsg  atomic.Value // string: download/decode error, if any
-	decoded atomic.Int64 // PCM bytes successfully decoded and written to the ring
+	cache  StreamCache
+	sb     *streamBuffer
+	ring   *pcmRing
+	eof    atomic.Bool  // decoder reached end and ring will not grow
+	seekTo atomic.Int64 // pending PCM-byte seek target, or -1
+	// flushGen is the ring sequence of the latest control-side flush that
+	// went with a seek (seekFlush); servedSeq is the ring sequence the decode
+	// goroutine got from its own flush when it last served a seek. A served
+	// seek older than the control flush lost its first PCM to that flush and
+	// must be served again (see seekStale).
+	flushGen  atomic.Uint64
+	servedSeq atomic.Uint64
+	flushing  atomic.Bool // seekFlush is between its request and its flush
+	dead      atomic.Bool
+	errMsg    atomic.Value // string: download/decode error, if any
+	decoded   atomic.Int64 // PCM bytes successfully decoded and written to the ring
 
 	// xfadeConsumed counts bytes of this source's ring drained by the crossfade
 	// path while it is the incoming ("next") track, so the swap can resume it at
@@ -861,7 +869,7 @@ func (p *Player) manage() {
 			// parked decode goroutine only clears eof after it wakes — without
 			// the guard a tick landing in that window would skip the track,
 			// discarding the seek.
-			if cur.eof.Load() && cur.ring.buffered() == 0 && cur.seekTo.Load() < 0 {
+			if cur.eof.Load() && cur.ring.buffered() == 0 && !cur.seekPending() {
 				if p.planHoldsFinish(cur, next) {
 					continue // a planned transition is mixing; it ends on its own
 				}
@@ -992,7 +1000,8 @@ func (p *Player) SeekMS(ms int64) {
 	// post-seek PCM (the real discontinuity), not on stale audio.
 	hadPlan := p.plan.Load() != nil
 	p.fadeOutAndWait()
-	if hadPlan {
+	// Also a plan that was set while the fade played out.
+	if hadPlan || p.plan.Load() != nil {
 		// A seek ends a planned transition (armed or mixing); the incoming
 		// track goes back to its start at rate 1.0.
 		p.settlePlan(true)
@@ -1017,13 +1026,7 @@ func (p *Player) SeekMS(ms int64) {
 	// episode here: the decoder restarts at the target at rate 1.0.
 	cur.ep.Store(nil)
 	cur.armReq.Store(nil)
-	cur.requestSeek(off)
-	cur.ring.flush()
-	// Ask again: a quick decoder (parked at the end of the track) can serve the
-	// first request and write its first chunks before the flush above, which
-	// then threw them away. The second request makes it start over from off;
-	// when the first one is still pending this changes nothing.
-	cur.requestSeek(off)
+	cur.seekFlush(off)
 	p.played.Store(off)
 	p.endFadeOut()
 	p.fadeLeft.Store(fadeInFrames) // anti-click ramp on the first post-seek PCM
@@ -1638,6 +1641,7 @@ func (s *source) decode() {
 		// seek requests until the source is killed. Returning immediately
 		// instead would let a SeekMS on this errored source leave seekTo set
 		// forever, wedging manage() out of ever finishing/advancing.
+		s.servedSeq.Store(math.MaxUint64) // no decoder: a seek can never be stale
 		for s.waitSeekOrDead() {
 			s.seekTo.Store(-1)
 		}
@@ -1653,44 +1657,57 @@ func (s *source) decodeLoop(dec pcmStream) {
 	rate := newRateStream(dec)
 	buf := make([]byte, decodeChunk)
 	seq := s.ring.seq()
+	lastSeek := int64(-1) // target of the seek served last
 	for {
 		if s.dead.Load() {
 			return
 		}
-		if s.seekTo.Load() >= 0 {
+		if s.seekTo.Load() >= 0 || s.seekStale() {
 			// Clear eof BEFORE consuming the seek target: manage()'s finish check
 			// is `eof && ring empty && no pending seek`, so the "not finished"
 			// signal must hand off from seekTo to eof without a gap. Swapping
 			// seekTo first would open a window (seekTo=-1, eof still true) in
 			// which manage() could finish and skip the track.
 			s.eof.Store(false) // seeking back into the track: PCM will grow again
-			if to := s.seekTo.Swap(-1); to >= 0 {
+			to := s.seekTo.Swap(-1)
+			if to < 0 {
+				// No new request, but the control side flushed the ring after we
+				// served the last one: whatever we wrote for it is gone. Serve it
+				// again instead of carrying on past the lost PCM.
+				to = lastSeek
+			}
+			if to < 0 {
+				// Nothing was ever served (cannot happen: every control flush
+				// follows a request). Just catch up with the ring.
+				seq = s.ring.seq()
+				s.servedSeq.Store(s.flushGen.Load())
+			} else {
+				lastSeek = to
 				req := s.armReq.Load()
 				if req != nil && req.off != to {
 					req = nil // belongs to another seek
 				}
+				failed := true // also when the decoder panics
 				func() {
-					defer func() {
-						if recover() != nil && req != nil {
-							s.armFailed(req)
-						}
-					}()
+					defer func() { _ = recover() }()
+					var err error
 					if req != nil && req.sc != nil {
-						if rate.arm(req.sc) != nil {
-							s.armFailed(req)
-						}
-						return
+						err = rate.arm(req.sc)
+					} else {
+						_, err = rate.Seek(to, io.SeekStart)
 					}
-					_, _ = rate.Seek(to, io.SeekStart)
+					failed = err != nil
 				}()
-				// An MP3 still downloading seeks by estimate: fine for listening,
-				// not for sample-accurate transitions.
-				est := rate.seekEstimated()
-				s.inexact.Store(est)
-				if est && req != nil && req.sc != nil {
+				// The position is not exact when the decoder could not be placed
+				// at all, or placed itself by estimate (an MP3 still downloading):
+				// fine for listening, not for sample-accurate transitions.
+				inexact := failed || rate.seekEstimated()
+				s.inexact.Store(inexact)
+				if inexact && req != nil && req.sc != nil {
 					s.armFailed(req)
 				}
 				seq = s.ring.flush()
+				s.servedSeq.Store(seq)
 			}
 		}
 		n, rerr := rate.Read(buf)
@@ -1721,6 +1738,51 @@ func (s *source) decodeLoop(dec pcmStream) {
 	}
 }
 
+// seekStale reports that the control side flushed the ring (seekFlush) after
+// the decode goroutine served the latest seek, so that seek's PCM was thrown
+// away and it has to be served again.
+func (s *source) seekStale() bool {
+	return s.servedSeq.Load() < s.flushGen.Load()
+}
+
+// seekPending reports whether a seek is still on its way: requested and not
+// taken yet, or taken but to be served again (seekStale). Until it is over
+// the ring being empty says nothing about the track having ended.
+func (s *source) seekPending() bool {
+	return s.seekTo.Load() >= 0 || ((s.flushing.Load() || s.seekStale()) && !s.dead.Load())
+}
+
+// seekFlushHook, when set (tests only), runs between the seek request and
+// the ring flush of seekFlush.
+var seekFlushHook func(*source)
+
+// seekFlush requests a seek to off and empties the ring at once, so PCM from
+// before the seek stops playing immediately and a decoder blocked on a full
+// ring wakes up. The request comes first so the decoder does not refill the
+// emptied ring with pre-seek PCM.
+//
+// That order leaves one case to catch: a decoder that is quick (parked at the
+// end of the track, say) can serve the request and write its first chunks
+// before the flush, which then throws them away. The flush's ring sequence is
+// published in flushGen; a seek served with an older sequence is stale and
+// the decode goroutine serves it once more. A seek served after the flush is
+// left alone, so nothing is ever decoded twice into a ring that is playing.
+func (s *source) seekFlush(off int64) {
+	s.requestSeek(off)
+	// From here until flushGen is published the seek counts as pending even
+	// if the decoder already took it: the flush below may be about to discard
+	// what it wrote.
+	s.flushing.Store(true)
+	if seekFlushHook != nil {
+		seekFlushHook(s)
+	}
+	s.ring.flushPublish(&s.flushGen)
+	s.flushing.Store(false)
+	s.mu.Lock()
+	s.cond.Broadcast() // a decoder parked after EOF re-checks seekStale
+	s.mu.Unlock()
+}
+
 // armFailed marks the episode armed by req as unusable (the decoder could not
 // be positioned), so the planned transition falls back instead of mixing a
 // track that sits somewhere else.
@@ -1730,15 +1792,15 @@ func (s *source) armFailed(req *armRequest) {
 	}
 }
 
-// waitSeekOrDead blocks until a seek is requested or the source is killed.
-// Returns true if a seek is pending, false if the source is dead.
+// waitSeekOrDead blocks until a seek is requested (or has to be served again,
+// see seekStale) or the source is killed. Returns false if the source is dead.
 func (s *source) waitSeekOrDead() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for s.seekTo.Load() < 0 && !s.dead.Load() {
+	for s.seekTo.Load() < 0 && !s.dead.Load() && !s.seekStale() {
 		s.cond.Wait()
 	}
-	return s.seekTo.Load() >= 0
+	return !s.dead.Load()
 }
 
 func (s *source) requestSeek(pcmOffset int64) {
