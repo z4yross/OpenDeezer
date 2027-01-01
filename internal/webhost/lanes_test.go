@@ -20,7 +20,7 @@ import (
 // sent it, as the engine does (the "lane" of the track wire shape).
 type laneEngine struct {
 	*mixEngine
-	// single is an account without Family profiles.
+	// single is an account that says it has no Family profiles.
 	single atomic.Bool
 	sentMu sync.Mutex
 	sent   []string // the tracks the engine was handed, as JSON
@@ -293,9 +293,9 @@ func TestDeviceLaneLabels(t *testing.T) {
 	}
 }
 
-// The auth status names the account, which is the active Family profile on an
-// account with profiles. Everybody but the desktop UI reads "Profile" there;
-// the name of an account without profiles is its owner's and stays.
+// The auth status names the account, which can be the active Family profile.
+// Everybody but the desktop UI reads "Profile" there, also when the account
+// says it has no profiles: it says so too when they could not be listed.
 func TestGuestsNeverReadTheActiveProfileName(t *testing.T) {
 	s, eng := newLaneServer(t)
 	device := joinDevice(t, s, lanPhone)
@@ -321,9 +321,14 @@ func TestGuestsNeverReadTheActiveProfileName(t *testing.T) {
 
 	eng.single.Store(true)
 	for who, c := range guests {
-		if r := exec(t, s, c); !strings.Contains(r.raw, `"name":"Mercurio"`) || !strings.Contains(r.raw, `"family":false`) {
+		r := exec(t, s, c)
+		namesAMember(t, who+": GET /api/auth/status without profiles", r.raw)
+		if !strings.Contains(r.raw, `"name":"Profile"`) || !strings.Contains(r.raw, `"family":false`) {
 			t.Errorf("%s: the auth status of an account without profiles: %s", who, r.raw)
 		}
+	}
+	if full := exec(t, s, local("GET", "/api/auth/status", "")); !strings.Contains(full.raw, `"name":"Mercurio"`) {
+		t.Errorf("desktop UI: the auth status of an account without profiles: %s", full.raw)
 	}
 }
 

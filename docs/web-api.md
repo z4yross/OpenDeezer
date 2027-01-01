@@ -1045,11 +1045,11 @@ a remote, a party guest) gets playback control over the mixes and no more:
   applies to every caller but the desktop UI, so to an integration token as
   well. The `lane` such a caller sends with a track (`PUT /api/queue`,
   `POST /api/queue/add`, `POST /api/player/play`) is dropped.
-- On an account with Family profiles, `account.name` of the auth status
-  (`GET /api/auth/status`, `GET /api/state`, the `auth` event) is the active
-  profile's name. Every caller but the desktop UI reads `"Profile"` there;
-  `userId`, the plan and the rest of the account are sent as they are. The
-  name of an account without profiles (`"family": false`) is sent.
+- `account.name` of the auth status (`GET /api/auth/status`,
+  `GET /api/state`, the `auth` event) can be the active Family profile's
+  name. Every caller but the desktop UI always reads `"Profile"` there,
+  whatever `family` says; `userId`, the plan and the rest of the account are
+  sent as they are.
 - Creating, editing (name, lanes, weights, learn) and deleting a mix and the
   profile labels are `403 forbidden_for_devices`, as are private mode and the
   Spotify import.
@@ -1743,9 +1743,9 @@ something that cannot be brought back, or change what Flow plays from then
 on. Saved mixes follow the same line: a device starts one and flips the
 playing one between Comfy and Discover (one tap undoes it, and it changes
 what plays now), but does not make, edit or delete one. Nothing a device can read contains the ARL or another account secret:
-`GET /api/auth/status` carries the account's name and plan, as it does for a
-`control` token (on an account with Family profiles the name reads `Profile`
-for both, see the saved mixes).
+`GET /api/auth/status` carries the account's plan, as it does for a
+`control` token (the account's name reads `Profile` for both, see the saved
+mixes).
 
 **Keep LAN access on.** `lan.keep` is a persisted setting, off by default.
 While it is on, LAN access is turned on again when the app starts (the join

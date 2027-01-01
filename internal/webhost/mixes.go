@@ -174,8 +174,8 @@ var (
 
 // guestBody is webapi.Options.BodyFor: the answers and events of the engine
 // API reach everybody but the desktop UI (a joined device, an integration
-// token, whatever role comes later) without the name of a Family member, in
-// the lane of a track and in the account of the auth status. The desktop UI
+// token, whatever role comes later) without the name of a Family member in
+// the lane of a track, and without the name of the account in the auth status. The desktop UI
 // reads them as they are.
 func (s *Server) guestBody(r *http.Request) func([]byte) ([]byte, error) {
 	if id, _ := websession.FromContext(r.Context()); id.Role == websession.RoleHost {
@@ -225,9 +225,9 @@ func deviceLaneLabels(all webapi.Mixes) map[string]string {
 //     no saved mix has (the mix was edited or deleted while its tracks stayed
 //     queued, or the mixes could not be read) is left out, since it may be the
 //     name the lane had before, and so is a lane that is not a string;
-//   - the name of an "account" (AuthStatus.Account) is the name of the active
-//     Family profile on an account with profiles, and is replaced unless the
-//     account says it has none ("family": false).
+//   - the name of an "account" (AuthStatus.Account) can be the name of the
+//     active Family profile and is always replaced: "family" is false too when
+//     the profiles could not be listed at login.
 func withoutMemberNames(v any, labels map[string]string) {
 	switch t := v.(type) {
 	case map[string]any:
@@ -240,7 +240,7 @@ func withoutMemberNames(v any, labels map[string]string) {
 			}
 		}
 		if account, ok := t["account"].(map[string]any); ok {
-			if _, named := account["name"]; named && account["family"] != false {
+			if _, named := account["name"]; named {
 				account["name"] = profileLaneLabel
 			}
 		}
