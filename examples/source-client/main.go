@@ -60,7 +60,7 @@ func main() {
 		} `json:"tracks"`
 	}
 	err := json.NewDecoder(res.Body).Decode(&found)
-	res.Body.Close()
+	_ = res.Body.Close()
 	if err != nil {
 		log.Fatalf("search: %v", err)
 	}
@@ -86,7 +86,7 @@ func main() {
 		err = cerr
 	}
 	if err != nil {
-		os.Remove(name)
+		_ = os.Remove(name)
 		log.Fatalf("download: %v", err)
 	}
 	note := ""
