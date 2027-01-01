@@ -110,9 +110,22 @@ func (s *Segment) Frames() int {
 //
 // The call returns ctx.Err() soon after ctx is cancelled, and
 // ErrSegmentSourceClosed once the source has been killed.
+//
+// Cost: only one segment decode runs at a time in the process; further calls
+// queue (and give up when their ctx ends). The queue is held for the whole
+// call, so a head decode that is waiting on a slow download keeps later
+// decodes waiting too. Besides the returned PCM (about 16 MB for 45 s of
+// stereo), decoding 45 s of MP3 leaves roughly 100 MB of short-lived garbage
+// behind, because go-mp3 allocates per frame. On memory-constrained targets
+// (Android) schedule decodes well ahead of a transition, never during one.
 func (s *source) DecodeSegment(ctx context.Context, from SegmentPos, dur time.Duration) (*Segment, error) {
-	return decodeSegment(ctx, s.sb, s.format, from, dur)
+	return decodeSegmentHint(ctx, s.sb, s.format, from, dur, time.Duration(s.durMS)*time.Millisecond)
 }
+
+// segmentDecodeSlot lets one segment decode run at a time: decodes are CPU
+// and allocation heavy and only ever serve a transition that is still
+// seconds away, so running them in parallel buys nothing.
+var segmentDecodeSlot = make(chan struct{}, 1)
 
 // WaitDownloaded blocks until the whole stream has been downloaded, then
 // reports the download's error, if any. It returns early with ctx.Err() or
@@ -138,7 +151,13 @@ func isFLACFormat(format string) bool {
 	return strings.Contains(strings.ToUpper(format), "FLAC")
 }
 
-func decodeSegment(ctx context.Context, sb *streamBuffer, format string, from SegmentPos, dur time.Duration) (seg *Segment, err error) {
+func decodeSegment(ctx context.Context, sb *streamBuffer, format string, from SegmentPos, dur time.Duration) (*Segment, error) {
+	return decodeSegmentHint(ctx, sb, format, from, dur, 0)
+}
+
+// decodeSegmentHint is decodeSegment knowing roughly how long the track is
+// (0 when unknown), which only sizes the PCM buffer of an MP3 head.
+func decodeSegmentHint(ctx context.Context, sb *streamBuffer, format string, from SegmentPos, dur, trackDur time.Duration) (seg *Segment, err error) {
 	if dur <= 0 {
 		dur = DefaultSegmentDur
 	}
@@ -165,6 +184,16 @@ func decodeSegment(ctx context.Context, sb *streamBuffer, format string, from Se
 		}
 	}
 
+	select {
+	case segmentDecodeSlot <- struct{}{}:
+		defer func() { <-segmentDecodeSlot }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if _, _, closed, _ := sb.snapshot(); closed {
+		return nil, ErrSegmentSourceClosed // torn down while queued
+	}
+
 	// The decoders are fed by whatever the CDN served; like source.decode,
 	// do not let a malformed stream take the process down.
 	defer func() {
@@ -179,7 +208,7 @@ func decodeSegment(ctx context.Context, sb *streamBuffer, format string, from Se
 	case isFLACFormat(format):
 		seg, err = decodeFLACTail(ctx, sb, dur)
 	case from == SegmentHead:
-		seg, err = decodeMP3Head(ctx, sb, dur)
+		seg, err = decodeMP3Head(ctx, sb, dur, trackDur)
 	default:
 		seg, err = decodeMP3Tail(ctx, sb, dur)
 	}
@@ -238,17 +267,23 @@ func segFrames(dur time.Duration, rate int) int64 {
 	return int64(dur) * int64(rate) / int64(time.Second)
 }
 
+// segUnknownLenSecs is how many seconds of PCM are allocated up front when
+// the length of the track is not known; the buffer grows from there.
+const segUnknownLenSecs = 10
+
 // readMP3PCM drops skip sample frames from dec, then converts up to want
-// sample frames to float. go-mp3 always yields 16-bit stereo. reached is
-// false when the stream ended or failed inside the dropped part.
-func readMP3PCM(ctx context.Context, dec *mp3.Decoder, skip, want int64) (pcm []float32, reached bool, err error) {
+// sample frames to float. go-mp3 always yields 16-bit stereo. expect is how
+// many sample frames the caller thinks will come (it sizes the buffer, so a
+// short track does not cost a full-length allocation). reached is false when
+// the stream ended or failed inside the dropped part.
+func readMP3PCM(ctx context.Context, dec *mp3.Decoder, skip, want, expect int64) (pcm []float32, reached bool, err error) {
 	const outFrameBytes = 4
 	if skip > 0 {
 		if _, err := io.CopyN(io.Discard, dec, skip*outFrameBytes); err != nil {
 			return nil, false, err
 		}
 	}
-	pcm = make([]float32, 0, want*2)
+	pcm = make([]float32, 0, max(0, min(want, expect))*2)
 	buf := make([]byte, decodeChunk)
 	for int64(len(pcm)) < want*2 {
 		if err := ctx.Err(); err != nil {

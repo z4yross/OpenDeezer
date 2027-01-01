@@ -176,10 +176,13 @@ type flacCollector struct {
 	scale float32
 }
 
-func newFLACCollector(info flacInfo, skip, want int64) *flacCollector {
+// newFLACCollector drops skip sample frames, then takes up to want. expect
+// is how many the caller thinks will come; it sizes the buffer, so a short
+// track does not cost a full-length allocation.
+func newFLACCollector(info flacInfo, skip, want, expect int64) *flacCollector {
 	return &flacCollector{
 		info:  info,
-		pcm:   make([]float32, 0, want*int64(info.nch)),
+		pcm:   make([]float32, 0, max(0, min(want, expect))*int64(info.nch)),
 		skip:  skip,
 		want:  want,
 		scale: 1 / float32(int64(1)<<(info.bps-1)),
@@ -227,7 +230,11 @@ func decodeFLACHead(ctx context.Context, sb *streamBuffer, dur time.Duration) (*
 	if err != nil {
 		return nil, err
 	}
-	c := newFLACCollector(info, 0, segFrames(dur, info.rate))
+	expect := info.total
+	if expect == 0 {
+		expect = int64(segUnknownLenSecs * info.rate)
+	}
+	c := newFLACCollector(info, 0, segFrames(dur, info.rate), expect)
 	if err := c.run(ctx, br); err != nil {
 		return nil, err
 	}
@@ -305,7 +312,7 @@ func decodeFLACTail(ctx context.Context, sb *streamBuffer, dur time.Duration) (*
 		off, pos, exact = o, p, e
 	}
 
-	c := newFLACCollector(info, target-pos, want)
+	c := newFLACCollector(info, target-pos, want, total-target)
 	if err := c.run(ctx, newSegBufReader(ctx, sb, off)); err != nil {
 		return nil, err
 	}

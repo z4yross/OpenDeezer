@@ -185,13 +185,19 @@ func walkMP3Frames(r *bufio.Reader, visit func(mp3FrameRec)) (rate int, err erro
 	}
 }
 
-func decodeMP3Head(ctx context.Context, sb *streamBuffer, dur time.Duration) (*Segment, error) {
+func decodeMP3Head(ctx context.Context, sb *streamBuffer, dur, trackDur time.Duration) (*Segment, error) {
 	dec, err := mp3.NewDecoder(&segReader{ctx: ctx, sb: sb})
 	if err != nil {
 		return nil, err
 	}
 	rate := dec.SampleRate()
-	pcm, _, err := readMP3PCM(ctx, dec, 0, segFrames(dur, rate))
+	// An MP3 does not say how long it is up front: size the buffer from the
+	// catalogue duration (plus slack) when there is one.
+	expect := int64(segUnknownLenSecs * rate)
+	if trackDur > 0 {
+		expect = segFrames(trackDur+time.Second, rate)
+	}
+	pcm, _, err := readMP3PCM(ctx, dec, 0, segFrames(dur, rate), expect)
 	if err != nil {
 		return nil, err
 	}
@@ -237,9 +243,9 @@ func decodeMP3Tail(ctx context.Context, sb *streamBuffer, dur time.Duration) (*S
 	var lastErr error
 	for _, j := range starts {
 		f := rec(j)
-		pcm, reached, err := mp3TailFrom(ctx, sb, f.off, target-f.start, want)
+		pcm, reached, err := mp3TailFrom(ctx, sb, f.off, target-f.start, total-target)
 		if err == nil {
-			return &Segment{PCM: pcm, Channels: 2, SampleRate: rate, StartSample: target, Exact: true, TotalSamples: total}, nil
+			return mp3TailSegment(pcm, rate, target, total), nil
 		}
 		if cerr := ctx.Err(); cerr != nil {
 			return nil, cerr
@@ -252,6 +258,22 @@ func decodeMP3Tail(ctx context.Context, sb *streamBuffer, dur time.Duration) (*S
 		}
 	}
 	return nil, lastErr
+}
+
+// mp3TailSegment wraps a decoded tail. The position rests on the frame walk
+// agreeing with go-mp3 about what the stream holds, so it is cross-checked:
+// decoding from target must yield exactly the total-target sample frames the
+// walk counted up to the end of the stream. When it does not, the two
+// disagree somewhere and the position is reported as inexact.
+func mp3TailSegment(pcm []float32, rate int, target, total int64) *Segment {
+	return &Segment{
+		PCM:          pcm,
+		Channels:     2,
+		SampleRate:   rate,
+		StartSample:  target,
+		Exact:        int64(len(pcm)) == (total-target)*2,
+		TotalSamples: total,
+	}
 }
 
 // mp3TailStarts lists the frames a tail decode may start from so that frame
@@ -314,5 +336,5 @@ func mp3TailFrom(ctx context.Context, sb *streamBuffer, off, skip, want int64) (
 	if err != nil {
 		return nil, false, err
 	}
-	return readMP3PCM(ctx, dec, skip, want)
+	return readMP3PCM(ctx, dec, skip, want, want)
 }

@@ -28,7 +28,9 @@ type SegmentKey struct {
 // PCM dominates an entry's size (about 16 MB for 45 s of 44.1 kHz stereo), so
 // the cache is bounded both by entry count and by total PCM bytes. Once an
 // analysis is stored the PCM is usually dead weight: DropPCM frees it and
-// keeps the rest.
+// keeps the rest. An entry without PCM still answers Get (position and
+// analysis), but Load treats it as a miss: Load never returns a segment
+// without samples, it decodes again and keeps the stored analysis.
 //
 // A SegmentCache is safe for concurrent use. Cached Segments are shared and
 // must be treated as read-only.
@@ -113,10 +115,16 @@ func (c *SegmentCache) Put(key SegmentKey, seg *Segment) {
 }
 
 func (c *SegmentCache) putLocked(key SegmentKey, seg *Segment) {
+	c.storeLocked(key, seg, nil)
+}
+
+// storeLocked replaces the entry for key; analysis is attached to the new
+// one.
+func (c *SegmentCache) storeLocked(key SegmentKey, seg *Segment, analysis any) {
 	if el, ok := c.items[key]; ok {
 		c.removeLocked(el)
 	}
-	c.items[key] = c.order.PushFront(&segmentEntry{key: key, seg: seg})
+	c.items[key] = c.order.PushFront(&segmentEntry{key: key, seg: seg, analysis: analysis})
 	c.bytes += segmentPCMBytes(seg)
 	// Evict from the cold end, but never the entry just stored: a single
 	// segment larger than the byte bound is still worth keeping once.
@@ -146,7 +154,8 @@ func (c *SegmentCache) SetAnalysis(key SegmentKey, v any) bool {
 }
 
 // DropPCM releases the PCM of the entry for key while keeping its position
-// metadata and analysis. Segments already handed out keep their PCM.
+// metadata and analysis. Segments already handed out keep their PCM. From
+// then on Get returns a Segment whose PCM is nil, and Load decodes afresh.
 func (c *SegmentCache) DropPCM(key SegmentKey) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -185,18 +194,26 @@ func (c *SegmentCache) PCMBytes() int64 {
 }
 
 // Load returns the segment cached under key, or runs decode to produce and
-// cache it. Concurrent Loads of one key share a single decode; the cache's
-// lock is not held while decode runs. Errors are not cached. A caller whose
-// ctx ends stops waiting, and when the caller that was decoding is cancelled
-// the ones still waiting decode for themselves.
+// cache it. The segment it returns always has its PCM: an entry whose PCM
+// was dropped is decoded again, and the analysis stored with it is kept.
+//
+// Concurrent Loads of one key share a single decode; the cache's lock is not
+// held while decode runs. Errors are not cached. A caller whose ctx ends
+// stops waiting. A key names a track, not a source, and two sources of one
+// track can be alive at once (the current track and a preload of it, a track
+// queued twice). So an outcome that only says something about the decoding
+// caller's own source or context (it was cancelled, its source was closed,
+// its download is not complete) is not handed to the callers waiting on it:
+// they decode for themselves.
 func (c *SegmentCache) Load(ctx context.Context, key SegmentKey, decode func(context.Context) (*Segment, error)) (*Segment, error) {
 	for {
 		c.mu.Lock()
 		if el, ok := c.items[key]; ok {
 			c.order.MoveToFront(el)
-			seg := el.Value.(*segmentEntry).seg
-			c.mu.Unlock()
-			return seg, nil
+			if seg := el.Value.(*segmentEntry).seg; seg.PCM != nil {
+				c.mu.Unlock()
+				return seg, nil
+			}
 		}
 		call, waiting := c.inflight[key]
 		if !waiting {
@@ -217,13 +234,20 @@ func (c *SegmentCache) Load(ctx context.Context, key SegmentKey, decode func(con
 		if call.err == nil {
 			return call.seg, nil
 		}
-		if !errors.Is(call.err, context.Canceled) && !errors.Is(call.err, context.DeadlineExceeded) {
+		if !segmentErrIsCallers(call.err) {
 			return nil, call.err
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 	}
+}
+
+// segmentErrIsCallers reports whether err describes the caller that was
+// decoding (its context, its source) and not the track.
+func segmentErrIsCallers(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, ErrSegmentSourceClosed) || errors.Is(err, ErrSegmentNotReady)
 }
 
 // runLoad decodes for call and publishes the outcome, also when decode
@@ -237,14 +261,18 @@ func (c *SegmentCache) runLoad(ctx context.Context, key SegmentKey, call *segmen
 		c.mu.Lock()
 		delete(c.inflight, key)
 		if call.err == nil && call.seg != nil {
-			c.putLocked(key, call.seg)
+			var analysis any
+			if el, ok := c.items[key]; ok {
+				analysis = el.Value.(*segmentEntry).analysis
+			}
+			c.storeLocked(key, call.seg, analysis)
 		}
 		c.mu.Unlock()
 		close(call.done)
 	}()
 	call.seg, call.err = decode(ctx)
-	if call.err == nil && call.seg == nil {
-		call.err = ErrSegmentUnsupported
+	if call.err == nil && (call.seg == nil || call.seg.PCM == nil) {
+		call.seg, call.err = nil, ErrSegmentUnsupported
 	}
 	finished = true
 }

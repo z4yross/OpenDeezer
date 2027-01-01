@@ -845,6 +845,149 @@ func TestSegmentCache(t *testing.T) {
 	})
 }
 
+// A key names a track, not a source: what ended the decoding caller's own
+// source (closed, still downloading) must not be handed to a caller waiting
+// with a different source of the same track.
+func TestSegmentCacheWaiterIgnoresOtherSourcesFate(t *testing.T) {
+	key := SegmentKey{TrackID: "a", Format: "MP3_320", Pos: SegmentTail, Dur: DefaultSegmentDur}
+	for _, fate := range []error{ErrSegmentSourceClosed, ErrSegmentNotReady} {
+		t.Run(fate.Error(), func(t *testing.T) {
+			c := NewSegmentCache(0, 0)
+			started, release := make(chan struct{}), make(chan struct{})
+			leaderDone := make(chan error, 1)
+			go func() {
+				_, err := c.Load(context.Background(), key, func(context.Context) (*Segment, error) {
+					close(started)
+					<-release
+					return nil, fmt.Errorf("decode: %w", fate)
+				})
+				leaderDone <- err
+			}()
+			<-started
+			type result struct {
+				seg *Segment
+				err error
+			}
+			waiterDone := make(chan result, 1)
+			go func() {
+				seg, err := c.Load(context.Background(), key, func(context.Context) (*Segment, error) {
+					return &Segment{PCM: make([]float32, 4), Channels: 2, SampleRate: 44100}, nil
+				})
+				waiterDone <- result{seg, err}
+			}()
+			time.Sleep(20 * time.Millisecond) // let the waiter park behind the leader
+			close(release)
+			if err := <-leaderDone; !errors.Is(err, fate) {
+				t.Fatalf("leader err = %v, want its own %v", err, fate)
+			}
+			if r := <-waiterDone; r.err != nil || r.seg == nil {
+				t.Fatalf("waiter: seg %v err %v, want its own decode", r.seg != nil, r.err)
+			}
+		})
+	}
+}
+
+// After DropPCM the entry still answers Get with its position and analysis,
+// but Load never hands out a segment without samples: it decodes again and
+// keeps the analysis.
+func TestSegmentCacheLoadAfterDropPCM(t *testing.T) {
+	s := segStreams(t)[0]
+	src := newSource(&deezer.StreamPlan{TrackID: "9", Format: s.format, Encrypted: true}, 2000)
+	t.Cleanup(src.kill)
+	src.sb.append(s.data)
+	src.sb.finish(nil)
+	cache := NewSegmentCache(0, 0)
+	ctx := context.Background()
+	const dur = 500 * time.Millisecond
+
+	first, key, cached, err := src.CachedSegment(ctx, cache, SegmentTail, dur)
+	if err != nil || !cached {
+		t.Fatalf("first load: cached %v err %v", cached, err)
+	}
+	cache.SetAnalysis(key, "beats")
+	cache.DropPCM(key)
+	if got, an, ok := cache.Get(key); !ok || got.PCM != nil || an != "beats" || got.StartSample != first.StartSample {
+		t.Fatalf("Get after DropPCM: %+v analysis %v ok %v", got, an, ok)
+	}
+
+	again, _, _, err := src.CachedSegment(ctx, cache, SegmentTail, dur)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.PCM == nil {
+		t.Fatal("Load returned a segment without PCM")
+	}
+	checkTail(t, s, again, dur)
+	if got, an, ok := cache.Get(key); !ok || got != again || an != "beats" {
+		t.Fatalf("after reload: same segment %v analysis %v ok %v", got == again, an, ok)
+	}
+	if cache.PCMBytes() == 0 || cache.Len() != 1 {
+		t.Fatalf("cache: %d bytes, %d entries", cache.PCMBytes(), cache.Len())
+	}
+}
+
+// Only one segment decode runs at a time; a caller queued behind another
+// gives up when its context ends.
+func TestDecodeSegmentOneAtATime(t *testing.T) {
+	s := segStreams(t)[0]
+	sb := segBuffer(t, s.data, false)
+	segmentDecodeSlot <- struct{}{} // another decode is running
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	_, err := decodeSegment(ctx, sb, s.format, SegmentHead, time.Second)
+	cancel()
+	<-segmentDecodeSlot
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("queued decode: err = %v, want deadline exceeded", err)
+	}
+	seg, err := decodeSegment(context.Background(), sb, s.format, SegmentHead, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkHead(t, s, seg, time.Second)
+}
+
+// A track shorter than the requested segment does not get a buffer sized for
+// the whole request.
+func TestDecodeSegmentSizesBufferToTrack(t *testing.T) {
+	streams := segStreams(t)
+	for _, s := range []segStream{streams[0], streams[4]} {
+		sb := segBuffer(t, s.data, false)
+		limit := (segUnknownLenSecs + 1) * s.rate * s.nch
+		for _, trackDur := range []time.Duration{0, 2 * time.Second} {
+			for _, pos := range []SegmentPos{SegmentHead, SegmentTail} {
+				seg, err := decodeSegmentHint(context.Background(), sb, s.format, pos, MaxSegmentDur, trackDur)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if seg.Frames() != int(s.total()) {
+					t.Fatalf("%s %v: %d frames, want the whole track (%d)", s.name, pos, seg.Frames(), s.total())
+				}
+				if cap(seg.PCM) > limit {
+					t.Fatalf("%s %v: PCM capacity %d for a %d-sample track", s.name, pos, cap(seg.PCM), len(seg.PCM))
+				}
+			}
+		}
+	}
+}
+
+// An MP3 tail is only called exact when the decoder produced exactly the
+// samples the frame walk counted after the target.
+func TestMP3TailSegmentCrossChecksLength(t *testing.T) {
+	const total, target = 100000, 60000
+	if seg := mp3TailSegment(make([]float32, (total-target)*2), 44100, target, total); !seg.Exact {
+		t.Fatal("matching length must be exact")
+	}
+	for _, frames := range []int{total - target - 1152, total - target + 1152, 0} {
+		seg := mp3TailSegment(make([]float32, frames*2), 44100, target, total)
+		if seg.Exact {
+			t.Fatalf("%d frames decoded where the walk counted %d: must not be exact", frames, total-target)
+		}
+		if seg.StartSample != target || seg.TotalSamples != total {
+			t.Fatalf("position lost: %+v", seg)
+		}
+	}
+}
+
 func TestSourceSegmentKey(t *testing.T) {
 	full := newSource(&deezer.StreamPlan{TrackID: "7", Format: "MP3_128", Encrypted: true}, 1000)
 	preview := newSource(&deezer.StreamPlan{TrackID: "7", Format: "MP3_128", Preview: true}, 1000)
@@ -885,7 +1028,8 @@ func BenchmarkDecodeSegment(b *testing.B) {
 				var frames, rate int
 				b.ReportAllocs()
 				for i := 0; i < b.N; i++ {
-					seg, err := decodeSegment(context.Background(), sb, c.format, pos, DefaultSegmentDur)
+					// The track length is known, as it is for a real source.
+					seg, err := decodeSegmentHint(context.Background(), sb, c.format, pos, DefaultSegmentDur, 90*time.Second)
 					if err != nil {
 						b.Fatal(err)
 					}
