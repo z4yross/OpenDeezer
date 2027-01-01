@@ -34,6 +34,13 @@ type Options struct {
 	// The host passes the rule of the /api/connect routes, so that the
 	// stream does not show what those routes would refuse.
 	ConnectEvents func(r *http.Request) bool
+	// BodyFor returns what rewrites the JSON a caller is sent (the answer of
+	// a route, GET /api/state and every event of the stream), or nil to send
+	// it as it is. It is asked once per request, and for an event stream the
+	// rewrite runs on every event. The host uses it to keep from some callers
+	// what the engine has no way to leave out (internal/webhost: the lane
+	// labels of a joined device).
+	BodyFor func(r *http.Request) func(body []byte) []byte
 	// Logf receives server-side diagnostics (the detail of errors answered with
 	// a generic 500). Arguments are already redacted. Defaults to log.Printf.
 	Logf func(format string, args ...any)
@@ -52,6 +59,7 @@ type Handler struct {
 
 	maxSubs       int
 	connectEvents func(r *http.Request) bool
+	bodyFor       func(r *http.Request) func(body []byte) []byte
 	subMu         sync.Mutex
 	subs          map[chan struct{}]struct{}
 }
@@ -59,7 +67,7 @@ type Handler struct {
 // New builds the API handler around eng, wrapped in the Host/Origin guard
 // unless Options.NoGuard is set.
 func New(eng Engine, opts Options) *Handler {
-	h := &Handler{eng: eng, mux: http.NewServeMux(), subs: map[chan struct{}]struct{}{}, logf: opts.Logf, connectEvents: opts.ConnectEvents}
+	h := &Handler{eng: eng, mux: http.NewServeMux(), subs: map[chan struct{}]struct{}{}, logf: opts.Logf, connectEvents: opts.ConnectEvents, bodyFor: opts.BodyFor}
 	if h.logf == nil {
 		h.logf = log.Printf
 	}
@@ -90,8 +98,22 @@ func (h *Handler) handle(pattern string, fn endpoint) {
 		if v == nil {
 			v = map[string]bool{"ok": true}
 		}
+		if rewrite := h.rewriteFor(r); rewrite != nil {
+			if b, err := json.Marshal(v); err == nil {
+				writeBody(w, http.StatusOK, rewrite(b))
+				return
+			}
+		}
 		writeJSON(w, http.StatusOK, v)
 	})
+}
+
+// rewriteFor is Options.BodyFor for r, nil when the body goes out as it is.
+func (h *Handler) rewriteFor(r *http.Request) func([]byte) []byte {
+	if h.bodyFor == nil {
+		return nil
+	}
+	return h.bodyFor(r)
 }
 
 // player registers a player command that answers with the fresh PlayerState.
@@ -914,6 +936,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	if err != nil {
 		status, b = http.StatusInternalServerError, []byte(`{"error":"could not encode response"}`)
 	}
+	writeBody(w, status, b)
+}
+
+// writeBody sends b, which is JSON already.
+func writeBody(w http.ResponseWriter, status int, b []byte) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

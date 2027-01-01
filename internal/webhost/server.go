@@ -362,6 +362,7 @@ func New(cfg Config) *Server {
 			id, _ := websession.FromContext(r.Context())
 			return id.Role == websession.RoleHost
 		},
+		BodyFor: s.deviceBody,
 	})
 	s.static = StaticHandler(cfg.Static)
 	mw := s.sessions.Middleware(websession.Options{

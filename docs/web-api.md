@@ -1038,6 +1038,10 @@ a remote, a party guest) gets playback control over the mixes and no more:
   a style is written, or anything else) the device gets `"Profile"`. A profile
   name that appears as a word in another lane's label or in the name of a mix
   is replaced with `Profile` as well.
+- The same goes for the `lane` of a track, wherever a device reads tracks (the
+  queue, the player state, `GET /api/state`, the answers of the player and
+  queue commands, the event stream): it is the label as `GET /api/mixes` gives
+  it to the device. A label that no saved mix has any more is left out.
 - Creating, editing (name, lanes, weights, learn) and deleting a mix and the
   profile labels are `403 forbidden_for_devices`, as are private mode and the
   Spotify import.
