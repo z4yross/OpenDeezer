@@ -93,6 +93,13 @@ request, on both listeners:
   searches and reads the library (no player, no queue, no writes), and none can
   sign the Deezer account in or out, change the stored settings, start
   downloads, manage the join link or the devices, or mint, list or revoke tokens.
+  A scope limits what the token grants. It is enforced for every caller
+  that presents the token, and it is what stands between a LAN caller and
+  the rest of the API. It does not contain a program running on the
+  owner's own computer: there, any program that sends the client header
+  over loopback is the desktop UI (first row of the table above), token or
+  no token, so on the same machine a scope holds only for an app that
+  sticks to its token.
   `control` is still real control of what the owner hears: it starts and
   stops playback, replaces the queue, and sets the volume, shuffle, repeat
   and the sleep timer (`POST /api/player/volume`, `shuffle`, `repeat`,
@@ -1761,7 +1768,7 @@ host): a joined device gets `403 forbidden_for_devices`, a token `403 forbidden_
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | GET | `/api/remote/tokens` | | `{"tokens":[Token]}` |
-| POST | `/api/remote/tokens` | `{"label":"Home Assistant","scopes":["control","stream"]}` (both optional; scopes are `control`, `stream`, `library`) | `Token` plus `"token":"odt_..."`; `400` unknown scope, `409 too_many_tokens` (16) |
+| POST | `/api/remote/tokens` | `{"label":"Home Assistant","scopes":["control","stream"]}` (`label` optional; `scopes` required, at least one of `control`, `stream`, `library`) | `Token` plus `"token":"odt_..."`; `400` missing, empty or unknown scope, unknown field or no body, `409 too_many_tokens` (16) |
 | DELETE | `/api/remote/tokens/{id}` | | `{"ok":true}`; `404 no_such_token` |
 
 ```jsonc
@@ -1773,7 +1780,9 @@ Token {"id":"9f2c41d07ab35e18","label":"Home Assistant","scopes":["control","str
 - **The secret** is `odt_` followed by 43 base64url characters (256 random
   bits). It is in the answer to `POST` and nowhere else, ever: the file keeps
   its SHA-256. `label` is cleaned like a device label (40 characters).
-  `scopes` defaults to `["control"]`.
+  `scopes` has no default: a body without it, with an empty list, or with a
+  field the route does not know (a mistyped `scope`) is `400`, so a token
+  never gets more than was asked for by name.
 - **Sending it.** `X-OpenDeezer-Session: odt_...` (or
   `Authorization: Bearer odt_...`), over the LAN or loopback. No
   `X-OpenDeezer-Client` header is needed. An unknown or revoked token is

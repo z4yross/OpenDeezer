@@ -32,24 +32,38 @@ A token is scoped. Ask the user for these two scopes and nothing more:
 | `library` | search, browse, the user's playlists and liked tracks; read only |
 | `stream` | the audio itself |
 
-With these two the app cannot see or change what OpenDeezer is playing, its
-queue or its settings, and it cannot edit the library. (`control`, the third
-scope, is for remote controls; a DJ app does not need it.)
+A token with these two grants nothing else: no view of what OpenDeezer is
+playing, no control of its player, queue or settings, no edits to the library.
+(`control`, the third scope, is for remote controls; a DJ app does not need
+it.)
+
+The scope describes what the token grants, and OpenDeezer enforces it on every
+request made with the token, which is what protects the user when the token is
+used from another device. It is not a sandbox for software on the user's own
+computer: there OpenDeezer trusts its own desktop window by a header sent over
+loopback, and any local program could send that header. So on the same machine
+the limit relies on your app using only its token. Do that: never send
+`X-OpenDeezer-Client`.
 
 ## Getting a token
 
 The user creates it once, in the OpenDeezer desktop app:
 
 1. Open **Remote** and find **Other apps**.
-2. Choose **Another app**, name it (for example "DJ app"), untick
-   **See and control**, tick **Play audio elsewhere** and
-   **Search and browse**, then **Create connection**.
-3. Copy the token (`odt_` followed by 43 characters). It is shown once.
+2. Choose **Another app**, name it (for example "DJ app"), tick
+   **Play audio elsewhere** and **Search and browse** (nothing is ticked to
+   begin with), then **Create connection**.
+3. Copy the token (`odt_` followed by 43 characters) and the address shown
+   under it. They are shown once.
 
-The buttons only appear while network access is switched on in the Remote
-screen. The token itself does not need the network: it works over loopback
-whether network access is on or off. A user who prefers to leave network
-access off can create the token from a terminal on the same computer instead:
+Network access does not have to be on. While it is off the dialog shows the
+address for an app on the same computer, `http://127.0.0.1:<port>` with the
+port OpenDeezer is really using, and the token works only from that computer.
+With network access on, the dialog shows the computer's address on the home
+network instead; the token still works over loopback too.
+
+The same can be done from a terminal on that computer. `scopes` is required:
+there is no default.
 
 ```sh
 curl -s -X POST http://127.0.0.1:7655/api/remote/tokens \
@@ -71,7 +85,8 @@ any transfer it has open at once.
   URL a setting. Use `127.0.0.1` or `localhost` as the host name.
 - Send the token on every request: `Authorization: Bearer odt_...` (or
   `X-OpenDeezer-Session: odt_...`). A token is never accepted in the URL.
-- Do not send `X-OpenDeezer-Client` or an `Origin` header.
+- Do not send `X-OpenDeezer-Client` (it would make your app the desktop UI
+  instead of a scoped token, see above) or an `Origin` header.
 - Responses are JSON, errors are `{"error":"..."}`. Ids are strings.
 - From another computer the API is only reachable while the user has network
   access on, at the address the Remote screen shows, over plain HTTP. Prefer
@@ -210,6 +225,13 @@ curl -s -D headers.txt -o track.mp3 \
   quality is then free for 10 minutes, so a `HEAD` followed by the `GET`, or
   several range requests, cost one unit. Preloading dozens of tracks in a
   burst will hit `429`: honour `Retry-After`.
+- The same budget pays for metadata OpenDeezer has to ask Deezer for: a
+  `/api/track/{id}` it has not seen yet, and an `/api/album/{id}/header` or
+  `/api/playlist/{id}/header` that is not cached. Do not call those once per
+  tile. The list responses (search, album, playlist, library) already carry
+  the title, artist, album, duration and cover of every track, and cost
+  nothing from this budget: build your browser from them, and keep the budget
+  for loading decks.
 
 ## Rules of use
 
