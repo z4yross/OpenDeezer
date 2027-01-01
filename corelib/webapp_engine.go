@@ -1363,3 +1363,29 @@ func ensurePreload() {
 		clearEnginePreload()
 	}
 }
+
+// engineRequestAfterFailedStart is for the request whose start just failed
+// while the caller still holds the claim on startsInFlight: when the player is
+// still the caller's to start (stopped, no other row on its way) and another
+// request waits right behind the failed one, the cursor moves onto it and it
+// is returned to be played instead.
+func engineRequestAfterFailedStart(stopped bool) (play deezer.Track, ok bool) {
+	queueMu.Lock()
+	if stopped && startsInFlight.Load() == 1 { // 1: the caller's own claim
+		play, ok = engineQ.AdvanceToRequest()
+	}
+	queueMu.Unlock()
+	if ok {
+		clearEnginePreload()
+		notifyControlState()
+	}
+	return play, ok
+}
+
+// autoAdvanceHasHeld reports whether a pause or the sleep timer holds a track
+// back: the player is stopped, but as a paused one, not an idle one.
+func autoAdvanceHasHeld() bool {
+	autoAdvanceRetry.Lock()
+	defer autoAdvanceRetry.Unlock()
+	return autoAdvanceRetry.hasHeld && !playSuperseded(autoAdvanceRetry.heldSeq)
+}
