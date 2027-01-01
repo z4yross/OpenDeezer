@@ -256,6 +256,27 @@ func TestLANListenerLimits(t *testing.T) {
 	waitFor(t, "a connection slot to free up", func() bool { return get(time.Second) == nil })
 }
 
+// The LAN handler refuses requests once its listener is stopped, and serves
+// them until then.
+func TestLANHandlerRefusesOnceStopped(t *testing.T) {
+	s, _ := newTestServer(t, nil)
+	stop := make(chan struct{})
+	h := s.lanHandler(stop)
+	serve := func() *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest("GET", "http://192.168.1.20:7655/api/session", nil))
+		return rr
+	}
+	if rr := serve(); rr.Code == http.StatusServiceUnavailable {
+		t.Fatalf("a running listener refused a request: %d", rr.Code)
+	}
+	close(stop)
+	rr := serve()
+	if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Connection") != "close" {
+		t.Fatalf("a stopped listener answered %d, Connection %q; want 503 and close", rr.Code, rr.Header().Get("Connection"))
+	}
+}
+
 // A connection the listener accepted before it was stopped gets a moment to
 // finish what it was answering, and no more than that: a request that arrives
 // on it afterwards is not served.
