@@ -46,6 +46,10 @@ func webTestEngine(t *testing.T) (http.Handler, *webEngine) {
 		if old := webHandler.Swap(nil); old != nil {
 			old.Close()
 		}
+		// The Connect sync is asked for with every server and runs a moment
+		// later: stopped here, or it would open its store (connect.json) in
+		// the config directory of whichever test runs by then.
+		stopConnect()
 		config.SetBaseDir("")
 		mu.Lock()
 		client, player = prevClient, prevPlayer
@@ -282,6 +286,9 @@ func TestFailedLoginStatus(t *testing.T) {
 // Finding 10: the ARL file is replaced atomically and leaves no temp files.
 func TestSaveStoredARLIsAtomic(t *testing.T) {
 	webTestEngine(t)
+	// The directory is listed below: the Connect sync this server asked for
+	// must not create connect.json in it meanwhile.
+	stopConnect()
 	path, err := arlPath()
 	if err != nil {
 		t.Fatal(err)

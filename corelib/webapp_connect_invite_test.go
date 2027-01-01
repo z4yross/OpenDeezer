@@ -98,21 +98,11 @@ func TestConnectInviteOverLAN(t *testing.T) {
 	}
 }
 
-// connectQuiesce, called first, stops whatever node a late sync started
-// once every other cleanup has run: a kick queued during the test must not
-// leave a node running into the next one.
+// connectQuiesce, called first, stops the Connect sync and whatever node it
+// started once every other cleanup has run: a sync asked for during the test
+// must not leave a node running into the next one.
 func connectQuiesce(t *testing.T) {
-	t.Cleanup(func() {
-		time.Sleep(400 * time.Millisecond) // past connectSync's coalescing
-		connectMu.Lock()
-		n := connectNode
-		connectNode, connectStore = nil, nil
-		connectLive.Store(nil)
-		connectMu.Unlock()
-		if n != nil {
-			n.Stop()
-		}
-	})
+	t.Cleanup(stopConnect)
 }
 
 func queueLen() int {

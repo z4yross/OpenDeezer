@@ -32,6 +32,10 @@ func webTestHandler(t *testing.T) http.Handler {
 		if old := webHandler.Swap(nil); old != nil {
 			old.Close()
 		}
+		// The Connect sync is asked for with every server and runs a moment
+		// later: stopped here, or it would open its store (connect.json) in
+		// the config directory of whichever test runs by then.
+		stopConnect()
 		config.SetBaseDir("")
 		mu.Lock()
 		client = prevClient
