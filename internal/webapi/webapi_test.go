@@ -784,7 +784,7 @@ func TestLibraryWrites(t *testing.T) {
 
 func TestSettingsAndVersionShape(t *testing.T) {
 	_, body, _ := do(t, &fakeEngine{}, "GET", "/api/settings", "")
-	for _, key := range []string{"quality", "replayGain", "gapless", "crossfadeMs", "adsDisabled", "mediaCacheMb", "downloadDir", "audioDevice"} {
+	for _, key := range []string{"quality", "replayGain", "gapless", "crossfadeMs", "adsDisabled", "mediaCacheMb", "downloadDir", "audioDevice", "lyricsFallback", "automix", "automixAvailable"} {
 		if _, ok := body[key]; !ok {
 			t.Errorf("settings: missing key %q in %v", key, body)
 		}

@@ -165,7 +165,12 @@ func (p *Player) timelinePlayed() int64 {
 func (p *Player) SetTransitionPlan(plan TransitionPlan) error {
 	p.planMu.Lock()
 	defer p.planMu.Unlock()
-	cur, next := p.cur.Load(), p.next.Load()
+	return p.setTransitionPlanLocked(p.cur.Load(), p.next.Load(), plan)
+}
+
+// setTransitionPlanLocked validates and arms plan for cur and next, which the
+// caller read (or checked) under planMu.
+func (p *Player) setTransitionPlanLocked(cur, next *source, plan TransitionPlan) error {
 	if cur == nil || next == nil || cur.dead.Load() || next.dead.Load() {
 		return ErrNoTransitionPair
 	}

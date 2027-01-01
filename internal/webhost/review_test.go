@@ -451,7 +451,7 @@ func TestIntegrationSettingsAndBodyBound(t *testing.T) {
 
 	r := exec(t, s, phone(lanPhone, token, "GET", "/api/settings", ""))
 	want(t, r, 200, "settings as a token")
-	if _, ok := r.body["downloadDir"]; ok || r.body["quality"] != float64(1) || len(r.body) != 7 {
+	if _, ok := r.body["downloadDir"]; ok || r.body["quality"] != float64(1) || len(r.body) != 9 {
 		t.Fatalf("settings as a token: %s", r.raw)
 	}
 	if _, ok := r.body["audioDevice"]; ok {
@@ -464,7 +464,7 @@ func TestIntegrationSettingsAndBodyBound(t *testing.T) {
 	want(t, r, 200, "settings as a device")
 	_, dir := r.body["downloadDir"]
 	_, dev := r.body["audioDevice"]
-	if dir || dev || r.body["quality"] != float64(1) || len(r.body) != 7 ||
+	if dir || dev || r.body["quality"] != float64(1) || len(r.body) != 9 ||
 		strings.Contains(r.raw, "owner") || strings.Contains(r.raw, "Users") {
 		t.Fatalf("settings as a device: %s", r.raw)
 	}
@@ -473,7 +473,7 @@ func TestIntegrationSettingsAndBodyBound(t *testing.T) {
 	}
 	// Only the desktop UI gets all of it.
 	r = exec(t, s, local("GET", "/api/settings", ""))
-	if r.code != 200 || r.str("downloadDir") == "" || r.str("audioDevice") == "" || len(r.body) != 9 {
+	if r.code != 200 || r.str("downloadDir") == "" || r.str("audioDevice") == "" || len(r.body) != 11 {
 		t.Fatalf("settings as the owner: %d %s", r.code, r.raw)
 	}
 

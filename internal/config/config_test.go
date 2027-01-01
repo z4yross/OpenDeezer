@@ -284,6 +284,25 @@ func TestAmbientSettings(t *testing.T) {
 	}
 }
 
+func TestAutomixDefaultsOff(t *testing.T) {
+	isolateConfigDir(t)
+	if LoadAutomix() {
+		t.Fatal("Automix should be off when never set")
+	}
+	if err := SaveAutomix(true); err != nil {
+		t.Fatal(err)
+	}
+	if !LoadAutomix() {
+		t.Fatal("saved on, read off")
+	}
+	if err := SaveAutomix(false); err != nil {
+		t.Fatal(err)
+	}
+	if LoadAutomix() {
+		t.Fatal("saved off, read on")
+	}
+}
+
 func TestLyricsFallbackDefaultsOn(t *testing.T) {
 	isolateConfigDir(t)
 	if !LoadLyricsFallback() {

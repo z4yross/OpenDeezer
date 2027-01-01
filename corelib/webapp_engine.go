@@ -49,6 +49,7 @@ func notifyWebState() {
 	// Queue edits, repeat/shuffle toggles and settings changes all drop the
 	// armed preload and then notify: re-arm for the (possibly new) next track.
 	kickPreload()
+	kickAutomix() // a beat-matched transition is planned or dropped (webapp_automix.go)
 	kickEndless() // an endless source tops the queue up when it runs low
 	kickResume()  // the session is saved for the next start (webapp_resume.go)
 	connectKick() // the other devices see the change (webapp_connect.go)
@@ -82,6 +83,7 @@ func newWebServer(cfg webhost.Config) (*webhost.Server, *webEngine) {
 		old.Close()
 	}
 	startPreloader()
+	startAutomix()
 	startEndless()
 	startResume()
 	startPodMarks()
@@ -1084,6 +1086,9 @@ func (e *webEngine) Settings() webapi.Settings {
 		MediaCacheMB:   config.LoadMedia().MediaCacheMB,
 		DownloadDir:    config.LoadDownloadDir(),
 		LyricsFallback: config.LoadLyricsFallback(),
+
+		Automix:          automixEnabled(),
+		AutomixAvailable: automixSupported(),
 	}
 	if c := curClient(); c != nil {
 		s.Quality, s.AdsDisabled = c.Quality(), c.AdsDisabled()
@@ -1111,6 +1116,9 @@ func (e *webEngine) UpdateSettings(patch webapi.SettingsPatch) error {
 	}
 	if err := patch.Validate(); err != nil { // the handler did this too; keep the adapter safe on its own
 		return err
+	}
+	if patch.Automix != nil && *patch.Automix && !automixSupported() {
+		return webapi.BadRequestf("automix is not available on this device")
 	}
 	if patch.AudioDevice != nil && *patch.AudioDevice != "" {
 		ds, err := p.Devices()
@@ -1173,6 +1181,13 @@ func (e *webEngine) UpdateSettings(patch webapi.SettingsPatch) error {
 		}
 		undo = append(undo, func() { _ = config.SaveLyricsFallback(prev) })
 	}
+	if patch.Automix != nil {
+		prev := config.LoadAutomix()
+		if err := config.SaveAutomix(*patch.Automix); err != nil {
+			return fail(err)
+		}
+		undo = append(undo, func() { _ = config.SaveAutomix(prev) })
+	}
 	if patch.DownloadDir != nil { // last fallible step: nothing after it needs undoing
 		if err := config.SaveDownloadDir(*patch.DownloadDir); err != nil {
 			return fail(err)
@@ -1194,6 +1209,9 @@ func (e *webEngine) UpdateSettings(patch webapi.SettingsPatch) error {
 	}
 	if patch.CrossfadeMS != nil {
 		p.SetCrossfadeMS(*patch.CrossfadeMS)
+	}
+	if patch.Automix != nil {
+		setAutomix(*patch.Automix) // off: drops the job in flight and its plan at once
 	}
 	if !p.Gapless() && p.CrossfadeMS() == 0 {
 		clearEnginePreload() // transitions are off: a track armed earlier must not be swapped in

@@ -438,6 +438,12 @@ type Settings struct {
 	// LyricsFallback: lyrics are looked up on LRCLIB when Deezer has none or
 	// only unsynced ones (on by default).
 	LyricsFallback bool `json:"lyricsFallback"`
+	// Automix: consecutive tracks whose tempos can be matched are blended on
+	// the beat (off by default). AutomixAvailable is false where the engine
+	// does not offer it (Android); automix is then always false and a patch
+	// that turns it on is refused.
+	Automix          bool `json:"automix"`
+	AutomixAvailable bool `json:"automixAvailable"`
 }
 
 // SettingsPatch is the body of PATCH /api/settings; absent keys are untouched.
@@ -451,6 +457,7 @@ type SettingsPatch struct {
 	DownloadDir    *string `json:"downloadDir"`
 	AudioDevice    *string `json:"audioDevice"`
 	LyricsFallback *bool   `json:"lyricsFallback"`
+	Automix        *bool   `json:"automix"`
 }
 
 // Limits enforced by SettingsPatch.Validate.
