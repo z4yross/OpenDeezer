@@ -817,6 +817,27 @@ func (e *webEngine) MixUpdate(id string, w webapi.Mix) (webapi.Mix, error) {
 	return mixToWire(saved), nil
 }
 
+// MixSetMode answers PUT /api/mixes/{id}/mode: the mode and nothing else, so
+// the caller needs no copy of the lanes. A mix that plays takes it like a
+// mode changed by MixUpdate.
+func (e *webEngine) MixSetMode(id, mode string) (webapi.Mix, error) {
+	c, err := session()
+	if err != nil {
+		return webapi.Mix{}, err
+	}
+	saved, before, err := mixStore(c).SetMode(id, flowmix.Mode(mode))
+	if err != nil {
+		return webapi.Mix{}, mixErr(err)
+	}
+	if before != saved.EffectiveMode() {
+		odlog.Info("flow mix: %q now plays %s", saved.Name, saved.EffectiveMode())
+		tasteWarm(c, saved)
+		lanesModeSwitched(c, id)
+		notifyWebState()
+	}
+	return mixToWire(saved), nil
+}
+
 // errLanesReplaced: the run was replaced while a refill fetched for it (a
 // mode switch, another mix, a logout). The refiller reports "changed" and
 // tries again at once (webapp_endless.go); a start sees an empty batch.

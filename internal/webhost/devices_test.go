@@ -55,6 +55,10 @@ var deviceMay = map[string]bool{
 	"POST /api/queue/move":   true,
 	"POST /api/queue/jump":   true,
 	"POST /api/queue/more":   true,
+	// saved mixes: the reduced list, and the mode of the one that plays
+	// (flowmix_test.go says what is left out and which mix)
+	"GET /api/mixes":         true,
+	"PUT /api/mixes/m1/mode": true,
 	// search and browse
 	"GET /api/search?q=x":           true,
 	"GET /api/search/podcasts?q=x":  true,
@@ -105,7 +109,7 @@ var deviceNever = []string{
 	"GET /api/auth/profiles", "POST /api/auth/profile",
 	"PATCH /api/settings", "GET /api/eq", "PATCH /api/eq", "GET /api/audio/devices",
 	"GET /api/discord", "PATCH /api/discord", "GET /api/ambient", "PATCH /api/ambient",
-	"GET /api/mixes", "POST /api/mixes", "PUT /api/mixes/m1", "DELETE /api/mixes/m1", "PATCH /api/mixes/profiles/5",
+	"POST /api/mixes", "PUT /api/mixes/m1", "DELETE /api/mixes/m1", "PATCH /api/mixes/profiles/5",
 	"GET /api/private", "PUT /api/private",
 	"GET /api/spotify/import", "POST /api/spotify/import", "DELETE /api/spotify/import", "GET /api/spotify/callback",
 	"POST /api/downloads/track/1", "POST /api/downloads/album/1", "POST /api/downloads/playlist/1", "POST /api/downloads/offline/1",

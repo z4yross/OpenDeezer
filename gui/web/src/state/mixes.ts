@@ -1,14 +1,17 @@
 /**
  * The varied Flow as the screens see it: the saved mixes, the Family profiles
- * that can be a lane, private mode and the Spotify import. All of it is the
- * computer's own (the engine refuses a joined device), so nothing is asked
- * for on a device. The demo data keeps a small in-memory copy.
+ * that can be a lane, private mode and the Spotify import. Making and editing
+ * mixes, the profiles, private mode and the import are the computer's own. A
+ * joined device gets the list of saved mixes (names, modes and lane labels:
+ * no profiles, seeds, suggestion or import) to start one, and may set Comfy
+ * or Discover on the mix that plays; the engine refuses it the rest. The demo
+ * data keeps a small in-memory copy.
  */
 import { useSyncExternalStore } from 'react';
 import { api, errorText } from '../api/client';
 import { isMock } from '../api/config';
 import type { ApiMix, ApiMixes, ApiPrivate, ApiSpotifyStatus, MixMode } from '../api/types';
-import { ModeSender, mixMode, withMode } from '../data/mixes';
+import { ModeSender, mixMode } from '../data/mixes';
 import { openExternal } from '../desktop/shell';
 import { notify } from './notice';
 import { isDevice } from './role';
@@ -79,7 +82,6 @@ export const mixes = {
   },
 
   reload(): void {
-    if (isDevice()) return;
     if (isMock) {
       set({ status: 'ready', data: state.data === EMPTY ? demo : state.data });
       return;
@@ -123,16 +125,13 @@ export const mixes = {
       show(mode);
       return;
     }
-    // One request at a time per mix, the latest click last; each sends the mix as it is now with that mode.
+    // One request at a time per mix, the latest click last; each sends the mode and nothing else of the mix.
     let sender = modeSenders.get(mix.id);
     if (!sender?.pending) {
       if (mixMode(mix) === mode) return;
       sender = new ModeSender(
         mixMode(mix),
-        (to) => {
-          const latest = (state.data.mixes ?? []).find((m) => m.id === mix.id) ?? mix;
-          return api.mixUpdate(mix.id, withMode(latest, to));
-        },
+        (to) => api.mixSetMode(mix.id, to),
         show,
         fail('The mode was not changed'),
       );

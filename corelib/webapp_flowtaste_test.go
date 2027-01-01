@@ -283,6 +283,36 @@ func TestComfySeedsLanePlaysTheSeedsOwnTracks(t *testing.T) {
 	}
 }
 
+// MixSetMode changes the mode and leaves the lanes, the name and learn alone.
+func TestMixSetModeKeepsTheRest(t *testing.T) {
+	eng, _, _ := lanesTest(t)
+	m := createMix(t, eng, webapi.Mix{Name: "Seeds", Lanes: []webapi.MixLane{
+		{Kind: "flow", Label: "My Flow", Weight: 3},
+		{Kind: "seeds", Label: "Radio", Artists: []webapi.MixSeed{{ID: "27", Name: "A"}}},
+	}})
+	got, err := eng.MixSetMode(m.ID, "comfy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Mode != "comfy" || got.Name != "Seeds" || got.Learn || len(got.Lanes) != 2 || got.Lanes[0].Weight != 3 || len(got.Lanes[1].Artists) != 1 {
+		t.Fatalf("after comfy: %+v", got)
+	}
+	all, err := eng.Mixes()
+	if err != nil || len(all.Mixes) != 1 || all.Mixes[0].Mode != "comfy" {
+		t.Fatalf("saved: %+v %v", all.Mixes, err)
+	}
+	if got, err = eng.MixSetMode(m.ID, "discover"); err != nil || got.Mode != "discover" {
+		t.Fatalf("back to discover: %+v %v", got, err)
+	}
+	var se *webapi.StatusError
+	if _, err := eng.MixSetMode("nope", "comfy"); !errors.As(err, &se) || se.Code != 404 {
+		t.Fatalf("unknown mix: %v", err)
+	}
+	if _, err := eng.MixSetMode(m.ID, "loud"); !errors.As(err, &se) || se.Code != 400 {
+		t.Fatalf("unknown mode: %v", err)
+	}
+}
+
 func TestDiscoverDropsKeptTracks(t *testing.T) {
 	eng, _, _ := lanesTest(t)
 	tasteTest(t, familiarSignals)

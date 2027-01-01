@@ -160,15 +160,15 @@ export function startMix(id: string, name: string): void {
 
 /**
  * Flow, its moods and the listener's saved mixes. Lives at the top of the Flow screen; the top bar is the search
- * field's. Mixes are the computer's: a joined device sees Flow only.
+ * field's. A joined device starts the saved mixes too; making and editing them is the computer's.
  */
 export function MoodChips() {
   const playingFrom = usePlayer((s) => s.source);
   const device = useIsDevice();
   const saved = useMixes((s) => s.data.mixes);
   useEffect(() => {
-    if (!device) mixes.ensure();
-  }, [device]);
+    mixes.ensure();
+  }, []);
   const moods = source.flowMoods();
   const moodChip = (mood: { id: string; label: string }) => {
     const on = playingFrom === mood.label;
@@ -183,21 +183,25 @@ export function MoodChips() {
     <div className="moods" role="group" aria-label="What Flow sends">
       {/* Flow first, then the way to the mixes: a long row is clipped at its end, never there. */}
       {moods.slice(0, 1).map(moodChip)}
-      {!device && (
+      {device ? (
+        <Link className="chip" to="/mixes" aria-label="Mixes: the Flow mixes saved on the computer" title="Mixes">
+          <Icon name="flow" />
+          Mixes
+        </Link>
+      ) : (
         <Link className="chip" to="/mixes" aria-label="Mixes: make and edit your own Flow mixes" title="Your mixes">
           <Icon name="plus" />
           Mixes
         </Link>
       )}
-      {!device &&
-        (saved ?? []).map((mix) => {
-          const on = playingFrom === mix.name;
-          return (
-            <button key={mix.id} type="button" className={`chip${on ? ' is-on' : ''}`} aria-pressed={on} onClick={() => startMix(mix.id, mix.name)}>
-              {mix.name}
-            </button>
-          );
-        })}
+      {(saved ?? []).map((mix) => {
+        const on = playingFrom === mix.name;
+        return (
+          <button key={mix.id} type="button" className={`chip${on ? ' is-on' : ''}`} aria-pressed={on} onClick={() => startMix(mix.id, mix.name)}>
+            {mix.name}
+          </button>
+        );
+      })}
       {moods.slice(1).map(moodChip)}
     </div>
   );

@@ -607,6 +607,7 @@ var apiRoutes = []struct {
 	{"GET", "/api/mixes", false, false},
 	{"POST", "/api/mixes", false, false},
 	{"PUT", "/api/mixes/m1", false, false},
+	{"PUT", "/api/mixes/m1/mode", false, false},
 	{"DELETE", "/api/mixes/m1", false, false},
 	{"PATCH", "/api/mixes/profiles/5", false, false},
 	{"GET", "/api/private", false, false},

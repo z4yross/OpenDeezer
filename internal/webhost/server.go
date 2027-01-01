@@ -200,8 +200,9 @@ var (
 		"GET /api/events",
 	)
 	// localOnlyRoutes are served to the computer's own UI only (local_only).
+	// GET /api/mixes and PUT /api/mixes/{id}/mode are not here: a joined
+	// device has its own, narrower answer to them (mixes.go).
 	localOnlyRoutes = []string{
-		"GET /api/mixes",
 		"POST /api/mixes",
 		"PUT /api/mixes/{id}",
 		"DELETE /api/mixes/{id}",
@@ -279,6 +280,11 @@ var (
 		"GET /api/artist/{id}/top",
 		"GET /api/mix/track/{id}",
 		"GET /api/mix/artist/{id}",
+		// saved mixes: the list to start one from (names and lane labels
+		// only) and the mode of the one that plays; making, editing and
+		// deleting them stay with the host (mixes.go)
+		"GET /api/mixes",
+		"PUT /api/mixes/{id}/mode",
 		"GET /api/podcast/{id}",
 		"GET /api/podcast/{id}/episodes",
 		"GET /api/podcasts/popular",
@@ -808,6 +814,11 @@ func (s *Server) routes() http.Handler {
 	for _, route := range localOnlyRoutes {
 		mux.Handle(route, localAPI)
 	}
+	// A joined device starts a saved mix and sets how the playing one plays:
+	// it gets the list without the profiles and seeds, and the mode of the
+	// mix the queue plays (mixes.go). Integration tokens stay out.
+	mux.Handle("GET /api/mixes", session(s.mixesForDevices(localAPI, s.handleDeviceMixes)))
+	mux.Handle("PUT /api/mixes/{id}/mode", session(s.mixesForDevices(localAPI, s.handleDeviceMixMode)))
 	// Spotify's redirect after the sign-in: a top-level navigation of the
 	// owner's browser, which cannot carry the client header, so the route is
 	// in implicitHostRoutes. It acts only on the single-use state of a

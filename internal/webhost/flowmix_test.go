@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -16,11 +17,34 @@ type mixEngine struct {
 	*fakeEngine
 	calls     atomic.Int32
 	callbacks atomic.Int32
+	// playing is the saved mix the queue plays ("" for none); modes are the
+	// MixSetMode calls ("id=mode"); saved is what Mixes answers with.
+	playing atomic.Value
+	modeMu  sync.Mutex
+	modes   []string
+	saved   *webapi.Mixes
 }
 
 func (m *mixEngine) Mixes() (webapi.Mixes, error) {
 	m.calls.Add(1)
+	if m.saved != nil {
+		return *m.saved, nil
+	}
 	return webapi.Mixes{Mixes: []webapi.Mix{}, Profiles: []webapi.MixProfile{}}, nil
+}
+func (m *mixEngine) MixSetMode(id, mode string) (webapi.Mix, error) {
+	m.calls.Add(1)
+	m.modeMu.Lock()
+	m.modes = append(m.modes, id+"="+mode)
+	m.modeMu.Unlock()
+	return webapi.Mix{ID: id, Mode: mode}, nil
+}
+func (m *mixEngine) PlayerState() webapi.PlayerState {
+	st := m.fakeEngine.PlayerState()
+	if id, _ := m.playing.Load().(string); id != "" {
+		st.QueueSource = webapi.QueueSource{Kind: "flow_lanes", ID: id, Endless: true}
+	}
+	return st
 }
 func (m *mixEngine) MixCreate(x webapi.Mix) (webapi.Mix, error) { m.calls.Add(1); return x, nil }
 func (m *mixEngine) MixUpdate(id string, x webapi.Mix) (webapi.Mix, error) {
@@ -51,8 +75,10 @@ func (m *mixEngine) SpotifyCallback(code, state, errCode string) (string, error)
 }
 func (m *mixEngine) SpotifyCancel() { m.calls.Add(1) }
 
+// mixCalls are the routes of the desktop UI only. GET /api/mixes and PUT
+// /api/mixes/{id}/mode are not among them: a joined device has those, reduced
+// (TestDeviceMixes*).
 var mixCalls = []call{
-	{method: "GET", path: "/api/mixes"},
 	{method: "POST", path: "/api/mixes", body: `{"name":"x","lanes":[{"kind":"flow"}],"learn":true}`},
 	{method: "PUT", path: "/api/mixes/m1", body: `{"name":"x","lanes":[{"kind":"flow"}],"learn":true}`},
 	{method: "DELETE", path: "/api/mixes/m1"},
@@ -104,6 +130,160 @@ func TestFlowMixRoutesAreForTheDesktopUIOnly(t *testing.T) {
 	}
 	if eng.calls.Load() != reached {
 		t.Fatalf("a refused caller reached the engine (%d calls)", eng.calls.Load()-reached)
+	}
+}
+
+// ownerMixes is what the engine holds: a mix with a Family profile lane and a
+// seeds lane, the profiles, a suggestion, an import and lane diagnostics.
+func ownerMixes() *webapi.Mixes {
+	lanes := []webapi.MixLane{
+		{ID: "l1", Kind: "profile", Label: "Techno", ProfileID: "5551234", Weight: 2},
+		{ID: "l2", Kind: "seeds", Label: "Guilty pleasures", Artists: []webapi.MixSeed{{ID: "27", Name: "Secret Artist"}},
+			Tracks: []webapi.MixSeed{{ID: "3135556", Name: "Secret Song"}}},
+	}
+	return &webapi.Mixes{
+		Version: 7,
+		Mixes: []webapi.Mix{
+			{ID: "m1", Name: "Evening", Lanes: lanes, Learn: true, Mode: "comfy", CreatedAt: "2026-01-02T03:04:05Z", UpdatedAt: "2026-01-02T03:04:05Z"},
+			{ID: "m2", Name: "Work", Lanes: lanes[:1], Mode: "discover"},
+		},
+		Profiles:   []webapi.MixProfile{{ID: "5551234", Name: "Kid Profile", Picture: "https://cdn.example/kid.jpg", Label: "Techno"}},
+		Suggestion: &webapi.Mix{Name: "Suggested Secret", Lanes: lanes},
+		Import:     &webapi.MixImport{Source: "spotify", At: "2026-01-02T03:04:05Z", Lanes: lanes, Artists: 40},
+		Playing: &webapi.MixPlaying{MixID: "m1", Mode: "comfy", Lanes: []webapi.MixLaneStatus{
+			{ID: "l1", Label: "Techno", State: "failed", Error: "profile 5551234: gateway said no"},
+		}},
+	}
+}
+
+func newMixServer(t *testing.T) (*Server, *mixEngine) {
+	t.Helper()
+	var eng *mixEngine
+	s, _ := newTestServer(t, func(c *Config) {
+		eng = &mixEngine{fakeEngine: c.Engine.(*fakeEngine), saved: ownerMixes()}
+		c.Engine = eng
+	})
+	return s, eng
+}
+
+// A joined device lists the saved mixes to start one: names, modes and lane
+// labels. The Family profiles, the seeds, the suggestion, the import and the
+// lane diagnostics stay with the computer, which still gets all of it.
+func TestDeviceMixesListIsReduced(t *testing.T) {
+	s, _ := newMixServer(t)
+	device := joinDevice(t, s, lanPhone)
+
+	full := exec(t, s, call{method: "GET", path: "/api/mixes", client: true})
+	want(t, full, 200, "desktop UI: the mixes")
+	for _, owned := range []string{"Kid Profile", "5551234", "Secret Artist", "Secret Song", "Suggested Secret", "spotify", "gateway said no"} {
+		if !strings.Contains(full.raw, owned) {
+			t.Errorf("desktop UI: the mixes lack %q: %s", owned, full.raw)
+		}
+	}
+
+	for _, c := range []call{
+		{method: "GET", path: "/api/mixes", lan: lanPhone, token: device},
+		{method: "GET", path: "/api/mixes", token: device, client: true}, // a device token on loopback is a device still
+	} {
+		r := exec(t, s, c)
+		want(t, r, 200, "device: the mixes")
+		for _, owned := range []string{"Kid Profile", "5551234", "kid.jpg", "Secret", "27", "3135556", "spotify", "gateway", "profileId", "artists", "tracks", "createdAt"} {
+			if strings.Contains(r.raw, owned) {
+				t.Errorf("device: the mixes name %q: %s", owned, r.raw)
+			}
+		}
+		for _, shown := range []string{`"id":"m1"`, `"name":"Evening"`, `"mode":"comfy"`, `"id":"m2"`, `"name":"Work"`, `"mode":"discover"`,
+			`"label":"Techno"`, `"label":"Guilty pleasures"`, `"version":7`, `"suggestion":null`, `"import":null`, `"profiles":[]`,
+			`"playing":{"mixId":"m1","mode":"comfy","lanes":[]}`} {
+			if !strings.Contains(r.raw, shown) {
+				t.Errorf("device: the mixes lack %s: %s", shown, r.raw)
+			}
+		}
+	}
+
+	// An integration token and a caller without a session get nothing.
+	_, token := mintToken(t, s, "everything", "control", "stream")
+	want(t, exec(t, s, call{method: "GET", path: "/api/mixes", lan: "192.168.1.70", token: token}), 403, "integration token: the mixes")
+	want(t, exec(t, s, call{method: "GET", path: "/api/mixes", lan: "192.168.1.80"}), 401, "nobody: the mixes")
+}
+
+// A joined device starts a saved mix like any other source.
+func TestDevicePlaysAMix(t *testing.T) {
+	s, _ := newStreamServer(t, nil)
+	device := joinDevice(t, s, lanPhone)
+	if _, _, reached := outcome(t, s, "POST", "/api/player/play", device); !reached {
+		t.Fatal("a device cannot reach POST /api/player/play")
+	}
+}
+
+// A joined device sets Comfy or Discover on the mix the queue plays, and on
+// no other; it cannot create, edit or delete a mix, whatever plays.
+func TestDeviceMixModeOnlyForThePlayingMix(t *testing.T) {
+	s, eng := newMixServer(t)
+	device := joinDevice(t, s, lanPhone)
+	set := func(id, body string) reply {
+		return exec(t, s, call{method: "PUT", path: "/api/mixes/" + id + "/mode", body: body, lan: lanPhone, token: device})
+	}
+	modes := func() string {
+		eng.modeMu.Lock()
+		defer eng.modeMu.Unlock()
+		return strings.Join(eng.modes, ",")
+	}
+
+	// Nothing plays a mix: refused.
+	if r := set("m1", `{"mode":"discover"}`); r.code != 409 || r.str("error") != "mix_not_playing" {
+		t.Fatalf("no mix playing: %d %s, want 409 mix_not_playing", r.code, r.raw)
+	}
+	eng.playing.Store("m1")
+	// Another mix than the playing one: refused.
+	if r := set("m2", `{"mode":"comfy"}`); r.code != 409 || r.str("error") != "mix_not_playing" {
+		t.Fatalf("another mix: %d %s, want 409 mix_not_playing", r.code, r.raw)
+	}
+	if got := modes(); got != "" {
+		t.Fatalf("a refused mode change reached the engine: %s", got)
+	}
+	// The playing mix: set, and answered with the id and the mode only.
+	r := set("m1", `{"mode":"discover"}`)
+	if r.code != 200 || strings.TrimSpace(r.raw) != `{"id":"m1","mode":"discover"}` {
+		t.Fatalf("the playing mix: %d %s", r.code, r.raw)
+	}
+	// A body that carries more than the mode changes the mode only.
+	want(t, set("m1", `{"mode":"comfy","name":"Mine now","lanes":[],"learn":false}`), 200, "mode with extra fields")
+	if got := modes(); got != "m1=discover,m1=comfy" {
+		t.Fatalf("mode changes that reached the engine: %s", got)
+	}
+	want(t, set("m1", `{"mode":"loud"}`), 400, "an unknown mode")
+	want(t, set("m1", `{"name":"x"}`), 400, "no mode")
+
+	// While its mix plays, the rest is still the owner's.
+	reached := eng.calls.Load()
+	for _, c := range []call{
+		{method: "POST", path: "/api/mixes", body: `{"name":"x","lanes":[{"kind":"flow"}],"learn":true}`},
+		{method: "PUT", path: "/api/mixes/m1", body: `{"name":"x","lanes":[{"kind":"flow"}],"learn":true,"mode":"comfy"}`},
+		{method: "PATCH", path: "/api/mixes/m1", body: `{"mode":"comfy"}`},
+		{method: "DELETE", path: "/api/mixes/m1"},
+		{method: "DELETE", path: "/api/mixes/m1/mode"},
+		{method: "POST", path: "/api/mixes/m1/mode", body: `{"mode":"comfy"}`},
+		{method: "PATCH", path: "/api/mixes/profiles/5", body: `{"label":"Techno"}`},
+	} {
+		c.lan, c.token = lanPhone, device
+		if r := exec(t, s, c); r.code != 403 || r.str("error") != "forbidden_for_devices" {
+			t.Errorf("device: %s %s: %d %s, want 403 forbidden_for_devices", c.method, c.path, r.code, r.raw)
+		}
+	}
+	if eng.calls.Load() != reached {
+		t.Fatalf("a refused call reached the engine (%d calls)", eng.calls.Load()-reached)
+	}
+
+	// The desktop UI sets the mode of any mix, playing or not.
+	want(t, exec(t, s, call{method: "PUT", path: "/api/mixes/m2/mode", body: `{"mode":"comfy"}`, client: true}), 200, "desktop UI: mode of a mix that does not play")
+	// An integration token and a caller without a session: never.
+	_, token := mintToken(t, s, "everything", "control", "stream")
+	want(t, exec(t, s, call{method: "PUT", path: "/api/mixes/m1/mode", body: `{"mode":"comfy"}`, lan: "192.168.1.70", token: token}), 403, "integration token: mode")
+	want(t, exec(t, s, call{method: "PUT", path: "/api/mixes/m1/mode", body: `{"mode":"comfy"}`, lan: "192.168.1.80"}), 401, "nobody: mode")
+	want(t, exec(t, s, call{method: "PUT", path: "/api/mixes/m1/mode", body: `{"mode":"comfy"}`}), 403, "a loopback page without the client header: mode")
+	if got := modes(); got != "m1=discover,m1=comfy,m2=comfy" {
+		t.Fatalf("mode changes that reached the engine: %s", got)
 	}
 }
 

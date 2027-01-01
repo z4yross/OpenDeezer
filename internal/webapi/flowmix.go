@@ -14,12 +14,16 @@ import (
 // play interleaved as one endless queue (POST /api/player/play {"mixId"}).
 // An engine that has it implements this interface next to Engine; without
 // it the /api/mixes routes answer 501. The web host serves them to the
-// computer's own UI only.
+// computer's own UI; a joined device gets a reduced list and the mode of the
+// mix that plays, nothing else (webhost/mixes.go).
 type FlowMixes interface {
 	Mixes() (Mixes, error)
 	MixCreate(m Mix) (Mix, error)
 	MixUpdate(id string, m Mix) (Mix, error)
 	MixDelete(id string) error
+	// MixSetMode changes only the mode ("comfy" or "discover") of a saved
+	// mix. A mix that plays is refilled in the new mode.
+	MixSetMode(id, mode string) (Mix, error)
 	// MixProfileSet stores the style label of a Family profile and whether it
 	// is hidden from the lanes. Unknown profiles are a 404.
 	MixProfileSet(id string, p MixProfilePatch) (Mixes, error)
@@ -201,6 +205,32 @@ func (h *Handler) mixRoutes() {
 			return nil, err
 		}
 		return f.MixUpdate(id, m)
+	})
+	// The mode alone, answered with the id and the mode alone: the one change
+	// to a mix the web host also lets a joined device make.
+	h.handle("PUT /api/mixes/{id}/mode", func(r *http.Request) (any, error) {
+		f, err := h.flowMixes()
+		if err != nil {
+			return nil, err
+		}
+		id, err := pathID(r, "id")
+		if err != nil {
+			return nil, err
+		}
+		var req struct {
+			Mode string `json:"mode"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		if req.Mode != "comfy" && req.Mode != "discover" {
+			return nil, BadRequestf("mode is comfy or discover")
+		}
+		saved, err := f.MixSetMode(id, req.Mode)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"id": saved.ID, "mode": saved.Mode}, nil
 	})
 	h.handle("DELETE /api/mixes/{id}", func(r *http.Request) (any, error) {
 		f, err := h.flowMixes()
